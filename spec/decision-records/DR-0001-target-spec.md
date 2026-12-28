@@ -26,7 +26,7 @@ No draft row is removed. No bound is loosened.
 | Draft item | Change |
 |---|---|
 | Output | Split into 2a (regulator only) and 2b (with the real reference) |
-| Input | Adds the gate-stress limit (see below) |
+| Input | Keeps "3.3 V (HV) devices only" (MOSFETs); adds the gate-stress limit (see below) |
 | Dropout | Adds a measurement definition |
 | Load regulation, Line regulation | State the V_IN points and loads |
 | Load transient | States C_eff and ESR |
@@ -69,8 +69,34 @@ not adopted here. The inherited core's misses are not a reason to narrow or to
 keep this window. A later narrowing needs a record that gives a use-based reason
 and states what the user must then provide.
 
-The margins are read worst case over every crossing. A sweep with no −180°
-crossing is recorded as unmeasured, not as a pass.
+The margins are read worst case over every crossing:
+
+- An observed crossing that misses its bound is a fail.
+- A pass also needs evidence that no further crossing lies above the sweep. The
+  sibling's proposed rule (its DR-0014, applied in [G2-CH]) asks for loop gain
+  at or below −10 dB at the ceiling and not rising over the last decade.
+- Without that evidence the result is unresolved, not a pass, even when every
+  observed crossing clears its bound.
+- A sweep with no −180° crossing does not by itself give a gain margin. It is
+  recorded as unmeasured unless the ceiling is bounded as above.
+
+## Short survival
+
+Row 12 has two clauses. A forced-output sweep can establish the current window,
+but not survival. At the 80 mA ceiling and V_IN = 3.63 V, a short to ground
+dissipates about 290 mW for as long as it lasts. Closing the survival clause
+needs:
+
+- **Thermal**: either integration conditions (thermal resistance and maximum
+  ambient temperature) that keep the junction at or below 125 °C during a
+  continuous short, or a protection circuit, with its bench, that limits the
+  temperature. [GF] delegates thermal resistance and sustained-short
+  survivability to its package and integration spec.
+- **Safe operating area**: foundry or PDK data showing that the pass device and
+  its metal tolerate that voltage, current and temperature continuously. The
+  short puts 3.63 V from source to drain.
+
+Neither is held here, so row 12 stays open.
 
 ## Current: what is counted
 
@@ -131,6 +157,19 @@ amplifier has a PMOS input pair. At the measured crossings V_IN is about
 threshold alone is 0.65–0.70 V typical [PDK], before the tail source. The
 amplifier may stop working before the pass device does. This is a hand estimate,
 not a simulation.
+
+The 1.2 V bench takes these [G2-12] acceptance rules, with the reference
+changed from 0.90 V to 1.200 V:
+
+- A corner whose output at V_IN = 3.30 V, 50 mA is not within 1 % of 1.8 V has
+  no valid baseline and no dropout value (clause 2).
+- V_IN is swept from 3.30 V downward in 5 mV steps, to 1.70 V; the first
+  crossing is interpolated (clauses 4, 5 and 7).
+- The pass decision uses the upper end of the crossing bracket, so a bracket
+  that straddles 300 mV is not a pass (clause 8).
+- All 45 corners must resolve. A missing, malformed, out-of-regulation or
+  upper-bound-only corner forbids a worst-corner claim, and the row passes only
+  if the largest upper value is below 300 mV (clauses 9 and 10).
 
 Ratifying the target says 300 mV is what this block should meet. It does not say
 the inherited circuit meets it. The EE reviewer should decide whether this is
