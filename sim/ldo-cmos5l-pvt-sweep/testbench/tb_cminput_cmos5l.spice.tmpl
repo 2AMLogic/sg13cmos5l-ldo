@@ -1,0 +1,29 @@
+* Error-amplifier input common-mode range (new in this repo, issue #3).
+* Amplifier alone. INN sits at the common-mode voltage VCM; an ideal servo
+* sets INP so that OUT rests at @@TARGET@@ V (supply - 1.0 V), and passes no
+* AC, so the low-frequency gain is v(out)/v(inp,cm) at that operating point.
+* Offset is v(inp) - v(cm), systematic only (no mismatch).
+* corner=@@MOS@@ res=@@RES@@ temp=@@TEMP@@C vin=@@VIN@@V
+
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" @@CAP@@
+
+.options temp=@@TEMP@@ tnom=27
+
+.include "@@NETLIST@@"
+
+Vdd VDD 0 dc @@VIN@@
+Ibias IBIAS 0 dc 2u
+Vcm CM 0 dc 0.9
+Bservo SERVO 0 v = v(cm) + (@@TARGET@@ - v(outf))
+Rf OUT OUTF 1e9
+Cf OUTF 0 1
+Vac INP SERVO dc 0 ac 1
+Xamp INP CM OUT VDD 0 IBIAS VDD ldo_erramp_cmos5l
+
+.control
+@@OSDI@@
+@@ANALYSES@@
+.endc
+.end

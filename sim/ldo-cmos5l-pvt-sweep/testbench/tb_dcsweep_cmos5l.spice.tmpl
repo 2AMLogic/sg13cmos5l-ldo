@@ -1,0 +1,33 @@
+* Closed-loop DC: output, quiescent current, line and load regulation, dropout.
+* Migrated from 2AMLogic/sg13g2-ldo 300cf661 (spec/decision-records/DR-0001).
+* Rendered by ../run.py; do not edit a rendered deck.
+* corner=@@MOS@@ res=@@RES@@ temp=@@TEMP@@C vin=@@VIN@@V
+
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" @@CAP@@
+
+.options temp=@@TEMP@@ tnom=27
+
+.include "@@NETLIST@@"
+
+Vin VIN 0 dc @@VIN@@
+Vref VREF 0 dc @@VREF@@
+Ibias IBIAS 0 dc 2u
+Iload VOUT 0 dc 0
+Cout VOUT 0 1u
+
+* EN tied to VIN (enabled; tracks the swept supply).
+Xtop VIN VOUT 0 VREF IBIAS VIN ldo_core_cmos5l
+
+* Divider standing current: a replica of the core's own divider devices on an
+* ideal copy of VOUT (draws nothing from the circuit under test).
+Erep REPTOP 0 VOUT 0 1.0
+Vdivsense REPTOP REPT dc 0
+@@REPLICA@@
+
+.control
+@@OSDI@@
+@@ANALYSES@@
+.endc
+.end

@@ -1,0 +1,39 @@
+* Loop gain: core flattened one level (generated from the netlist
+* under test), loop broken by a series AC source between FB and the amplifier
+* input FBAMP (a MOSFET gate). L = -v(fb)/v(fbamp).
+* Migrated from 2AMLogic/sg13g2-ldo 300cf661 (spec/decision-records/DR-0001).
+* Rendered by ../run.py; do not edit a rendered deck.
+* corner=@@MOS@@ res=@@RES@@ temp=@@TEMP@@C vin=@@VIN@@V
+
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" @@CAP@@
+
+.options temp=@@TEMP@@ tnom=27
+
+.include "@@NETLIST@@"
+
+Vin VIN 0 dc @@VIN@@
+Vref VREF 0 dc @@VREF@@ ac 0
+Ibias IBIAS 0 dc 2u
+* Operating point (issue #64): load current, effective output capacitance
+* and capacitor ESR are substituted by run_sweep.sh's gen_netlist (defaults
+* 1mA / 1u / 0 ohm = the legacy point). ESR is a series element with Cout:
+* Cout sits between VOUT and a private node, and the line after Cout is
+* either a real series resistor from that node to ground or, for ESR=0, a
+* comment with Cout wired straight to ground -- never a zero-valued
+* resistor (simulator-dependent).
+Iload VOUT 0 dc @@LOAD_A@@
+Cout VOUT @@COUT_BOTTOM@@ @@COUT_F@@
+@@ESR_LINE@@
+
+Vgnd VSS 0 dc 0
+@@CORE_BODY@@
+* EN tied to VIN (enabled).
+Ven EN VIN dc 0
+
+.control
+@@OSDI@@
+@@ANALYSES@@
+.endc
+.end
