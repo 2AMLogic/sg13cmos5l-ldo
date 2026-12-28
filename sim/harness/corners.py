@@ -51,7 +51,7 @@ DEFAULT_NOMINAL_SUPPLY_V: float = 3.3  # draft target, README.md
 #: generated deck (see runner.compose_deck). The generic core sweeps only
 #: "mos" by default; a block adds families (and per-corner sections for them)
 #: as it needs them.
-FAMILIES: tuple[str, ...] = ("mos",)
+FAMILIES: tuple[str, ...] = ("mos", "res", "cap")
 
 
 @dataclass(frozen=True)
@@ -64,15 +64,18 @@ class Corner:
     description: str = ""
 
 
-#: The classic five MOS corners. Section names match FAMILIES = ("mos",).
-#: IHP's cornerMOSlv.lib and cornerMOShv.lib call these sections mos_tt,
-#: mos_ff, mos_ss, mos_fs and mos_sf, so the tuples below use those names.
+#: The classic five MOS corners, with one section per entry in FAMILIES. The
+#: section name's prefix picks the model library (pdk.Pdk.lib_for). ``ff`` and
+#: ``ss`` also move the resistors and capacitors to best / worst case; the
+#: skewed ``fs`` / ``sf`` keep them typical. The cap_* sections at the pinned
+#: PDK commit all map to the same nominal models, so a capacitor corner moves
+#: nothing: sweep a capacitor value explicitly instead.
 CORNERS: dict[str, Corner] = {
-    "tt": Corner("tt", ("mos_tt",), "typical NMOS / typical PMOS"),
-    "ff": Corner("ff", ("mos_ff",), "fast NMOS / fast PMOS"),
-    "ss": Corner("ss", ("mos_ss",), "slow NMOS / slow PMOS"),
-    "fs": Corner("fs", ("mos_fs",), "fast NMOS / slow PMOS"),
-    "sf": Corner("sf", ("mos_sf",), "slow NMOS / fast PMOS"),
+    "tt": Corner("tt", ("mos_tt", "res_typ", "cap_typ"), "typical MOS, R, C"),
+    "ff": Corner("ff", ("mos_ff", "res_bcs", "cap_bcs"), "fast MOS, best-case R, C"),
+    "ss": Corner("ss", ("mos_ss", "res_wcs", "cap_wcs"), "slow MOS, worst-case R, C"),
+    "fs": Corner("fs", ("mos_fs", "res_typ", "cap_typ"), "fast NMOS / slow PMOS, typical R, C"),
+    "sf": Corner("sf", ("mos_sf", "res_typ", "cap_typ"), "slow NMOS / fast PMOS, typical R, C"),
 }
 
 CORNER_SETS: dict[str, tuple[str, ...]] = {

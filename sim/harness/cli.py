@@ -72,6 +72,7 @@ from .corners import (
     select_corner_names,
     supply_points,
 )
+from .batch import BatchError, default_backend, run_grid_batch
 from .pdk import Pdk, PdkConfigError, PdkNotFound, find_pdk
 from .report import (
     RECORDS_DIR,
@@ -373,9 +374,21 @@ def _simulate_and_record(
     snapshot and record. Returns the exit code, or ``None`` if a reserved
     record could not be written. ``raw_evidence`` (report.load_raw_evidence)
     decides whether the record may carry simulator output."""
-    results = run_grid(
-        tb, pdk, points, workdir, jobs=args.jobs, log_dir=log_dir, num_threads=args.num_threads
-    )
+    batch_info: dict = {}
+    if default_backend(args.backend, len(points)) == "batch":
+        try:
+            results, batch_info = run_grid_batch(tb, pdk, points, workdir, log_dir=log_dir)
+        except BatchError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            if log_dir is not None:
+                mark_incomplete(log_dir, f"batch run failed: {exc}")
+            return 1
+        ngspice = batch_info.get("engine_version") or ngspice
+    else:
+        results = run_grid(
+            tb, pdk, points, workdir, jobs=args.jobs, log_dir=log_dir,
+            num_threads=args.num_threads,
+        )
 
     if record_id is None:
         # Disposable run: the same shared analysis the record builder runs
@@ -397,6 +410,8 @@ def _simulate_and_record(
         supersedes=args.supersedes or "", subset_reason=getattr(args, "subset_reason", ""),
         git=git, toolchain=tc_summary, evidence_dir=log_dir, raw_evidence=raw_evidence,
     )
+    if batch_info:
+        record["environment"]["batch"] = batch_info
     # The record already carries the run's one analysis (build_record ran
     # it); print its failures and reconciliation so the terminal output,
     # exit status and saved evidence cannot disagree.
@@ -515,8 +530,17 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         return 1
     if not _freeze_inputs(tb, workdir / FROZEN_DIRNAME):
         return 1
-    normal_results = run_grid(tb, pdk, normal_points, workdir / "normal", jobs=args.jobs)
-    sabotaged_results = run_grid(tb, pdk, sabotaged_points, workdir / "sabotaged", jobs=args.jobs)
+    grids = (("normal", normal_points), ("sabotaged", sabotaged_points))
+    backend = default_backend(args.backend, len(normal_points) + len(sabotaged_points))
+    try:
+        normal_results, sabotaged_results = (
+            run_grid_batch(tb, pdk, points, workdir / label)[0] if backend == "batch"
+            else run_grid(tb, pdk, points, workdir / label, jobs=args.jobs)
+            for label, points in grids
+        )
+    except BatchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     measure_names = list(tb.measure)
     # Simulator failure is not a collapsed sensitivity: both grids must be
@@ -533,6 +557,20 @@ def cmd_selftest(args: argparse.Namespace) -> int:
             return 1
     normal_sensitivity = axis_sensitivity(normal_results, measure_names)
     sabotaged_sensitivity = axis_sensitivity(sabotaged_results, measure_names)
+
+    for label, results in (("normal", normal_results), ("sabotaged", sabotaged_results)):
+        for result in results:
+            print(f"{label:9s} {result.point.corner_id}: " + ", ".join(
+                f"{n}={result.measurements[n]:.10g}" for n in measure_names))
+
+    stuck = [
+        name for name in tb.corner_sensitive
+        if (normal_sensitivity.get(name) or {}).get("process", {}).get("max_pct") in (None, 0)
+    ]
+    if stuck:
+        print("FAIL: corner-sensitive measurement(s) did not move across corners: "
+              + ", ".join(stuck), file=sys.stderr)
+        return 1
 
     process_moved_normally = any(
         (normal_sensitivity.get(name) or {}).get("process", {}).get("max_pct") not in (None, 0)
@@ -607,6 +645,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--no-write", action="store_true", help="simulate but write no record")
     p_run.add_argument("--sabotage", action="store_true",
                         help="force every corner to typical (implies --no-write)")
+    p_run.add_argument("--backend", choices=("auto", "local", "batch"), default="auto",
+                       help="auto: the batch fleet for a multi-point grid when "
+                            "KLT_SIM_BACKEND=batch, else local ngspice")
     p_run.add_argument("--allow-toolchain-drift", action="store_true")
     p_run.set_defaults(func=cmd_run)
 
@@ -619,6 +660,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_selftest.add_argument("--workdir", default="",
                             help="parent directory for this selftest's own scratch "
                                  "workspace (default: sim/<slug>/_selftest/)")
+    p_selftest.add_argument("--backend", choices=("auto", "local", "batch"), default="auto",
+                       help="auto: the batch fleet for a multi-point grid when "
+                            "KLT_SIM_BACKEND=batch, else local ngspice")
     p_selftest.add_argument("--allow-toolchain-drift", action="store_true",
                             help="proceed despite toolchain drift (printed as a warning; "
                                  "malformed pins still fail)")

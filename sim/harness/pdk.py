@@ -51,9 +51,11 @@ has no way to know in advance.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-from dataclasses import dataclass
+import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parent
@@ -116,6 +118,57 @@ class Pdk:
     source: str           # how it was found (for provenance)
     model_lib_rel: str    # relative path to the model .lib file, from config
     design_include_rel: str | None = None
+    #: Section-name prefix ("mos", "res", "cap") -> library, relative to path.
+    model_libs_rel: dict[str, str] = field(default_factory=dict)
+    #: Compiled Verilog-A models, relative to path, loaded before any analysis.
+    osdi_rel: tuple[str, ...] = ()
+
+    def lib_for(self, section: str) -> Path:
+        """The model library that defines ``section``. Without ``model_libs``
+        every section is read from ``model_lib``."""
+        if not self.model_libs_rel:
+            return self.model_lib
+        family = section.split("_", 1)[0]
+        if family not in self.model_libs_rel:
+            raise PdkConfigError(
+                f"corner section {section!r}: sim/pdk.json 'model_libs' has no "
+                f"{family!r} entry"
+            )
+        return self.path / self.model_libs_rel[family]
+
+    @property
+    def osdi(self) -> list[Path]:
+        return [self.path / rel for rel in self.osdi_rel]
+
+    def model_closure(self) -> list[Path]:
+        """Every model file the libraries can pull in (all sections), found by
+        following ``.include`` and ``.lib <file> <section>`` lines."""
+        rels = self.model_libs_rel.values() or [self.model_lib_rel]
+        todo = [self.path / rel for rel in rels]
+        seen: dict[Path, None] = {}
+        while todo:
+            current = todo.pop()
+            if current in seen:
+                continue
+            seen[current] = None
+            for line in current.read_text(errors="replace").splitlines():
+                words = line.split()
+                if not words:
+                    continue
+                directive = words[0].lower()
+                if (directive in (".include", ".inc") and len(words) >= 2) or (
+                    directive == ".lib" and len(words) >= 3
+                ):
+                    todo.append(current.parent / words[1].strip("\"'"))
+        return sorted(seen)
+
+    def file_hashes(self) -> dict[str, str]:
+        """SHA-256 of every model and OSDI file, keyed by variant-relative path."""
+        return {
+            path.relative_to(self.path).as_posix():
+                hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in [*self.model_closure(), *self.osdi]
+        }
 
     @property
     def model_lib(self) -> Path:
@@ -129,12 +182,30 @@ class Pdk:
 
     @property
     def version(self) -> str:
-        """Best-effort install revision, if the PDK records one in SOURCES."""
-        sources = self.path / "SOURCES"
-        if sources.is_file():
-            text = sources.read_text().strip()
-            if text:
-                return text.splitlines()[0].strip()
+        """Installed revision. First hit wins, as in sim/env.sh: a SOURCES
+        file, ``<root>/.pdk-revision``, the root's own git HEAD, then the fleet
+        PDK store marker ``<variant>/.pdk-store.json``. Else ``"unknown"``."""
+        root = self.path.parent
+        for marker in (self.path / "SOURCES", root / ".pdk-revision"):
+            if marker.is_file():
+                text = marker.read_text().strip()
+                if text:
+                    return text.splitlines()[0].strip()
+        if (root / ".git").exists():
+            proc = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=False,
+            )
+            if proc.returncode == 0:
+                return proc.stdout.strip()
+        store = self.path / ".pdk-store.json"
+        if store.is_file():
+            try:
+                data = json.loads(store.read_text())
+                if str(data["name"]).strip() == self.variant:
+                    return str(data["version"]).strip()
+            except (ValueError, KeyError, TypeError):
+                pass
         return "unknown"
 
     def provenance(self) -> dict:
@@ -144,6 +215,7 @@ class Pdk:
             "variant": self.variant,
             "version": self.version,
             "discovered_via": self.source,
+            "file_sha256": self.file_hashes(),
         }
 
 
@@ -184,7 +256,7 @@ def _is_valid_variant_dir(path: Path, model_lib_rel: str) -> bool:
     return (path / model_lib_rel).is_file()
 
 
-def find_pdk(sim_dir: Path | None = None) -> Pdk:
+def _locate_pdk(sim_dir: Path | None = None) -> Pdk:
     """Locate a PDK install, or raise :class:`PdkNotFound` / :class:`PdkConfigError`."""
     sim_dir = sim_dir or SIM_DIR
     config = _load_config(sim_dir)
@@ -198,6 +270,13 @@ def find_pdk(sim_dir: Path | None = None) -> Pdk:
             f"{sim_dir / CONFIG_FILENAME}: missing 'default_variant' (or set $PDK)."
         )
 
+    common = {
+        "model_lib_rel": model_lib_rel,
+        "design_include_rel": design_include_rel,
+        "model_libs_rel": dict(config.get("model_libs") or {}),
+        "osdi_rel": tuple(config.get("osdi") or ()),
+    }
+
     env_var = f"{name.upper()}_PDK_PATH"
     direct = os.environ.get(env_var)
     if direct:
@@ -209,7 +288,7 @@ def find_pdk(sim_dir: Path | None = None) -> Pdk:
             )
         return Pdk(
             name=name, path=path, variant=path.name, source=env_var,
-            model_lib_rel=model_lib_rel, design_include_rel=design_include_rel,
+            **common,
         )
 
     tried: list[str] = []
@@ -221,7 +300,7 @@ def find_pdk(sim_dir: Path | None = None) -> Pdk:
         if _is_valid_variant_dir(path, model_lib_rel):
             return Pdk(
                 name=name, path=path, variant=variant, source="PDK_ROOT",
-                model_lib_rel=model_lib_rel, design_include_rel=design_include_rel,
+                **common,
             )
 
     roots = list(config.get("search_roots") or ()) + list(BUILTIN_SEARCH_ROOTS)
@@ -231,7 +310,7 @@ def find_pdk(sim_dir: Path | None = None) -> Pdk:
         if _is_valid_variant_dir(path, model_lib_rel):
             return Pdk(
                 name=name, path=path, variant=variant, source=f"search_root:{root}",
-                model_lib_rel=model_lib_rel, design_include_rel=design_include_rel,
+                **common,
             )
 
     raise PdkNotFound(
@@ -239,3 +318,36 @@ def find_pdk(sim_dir: Path | None = None) -> Pdk:
         % (name, variant, "\n  ".join(tried), INSTALL_HINT)
     )
 
+
+def _check_complete(pdk: Pdk, sibling: str | None) -> None:
+    """Refuse an install that cannot supply what the block's decks load."""
+    if sibling:
+        # Many model files are links into the sibling PDK. An install that
+        # holds copies instead would pass a per-file test, so ask for the
+        # directory itself.
+        needed = pdk.path.parent / sibling / "libs.tech" / "ngspice" / "models"
+        if not needed.is_dir():
+            raise PdkNotFound(
+                f"SIBLING_MISSING: {sibling} is not installed next to {pdk.path} "
+                f"(expected {needed}). Install both from the same IHP-Open-PDK checkout; "
+                "see sim/README.md."
+            )
+    libs = [pdk.path / rel for rel in pdk.model_libs_rel.values()]
+    missing = [str(path) for path in libs if not path.is_file()]
+    if missing:
+        raise PdkNotFound("model libraries missing: " + ", ".join(missing))
+    missing = [str(path) for path in pdk.osdi if not path.is_file()]
+    if missing:
+        raise PdkNotFound(
+            "compiled (OSDI) models missing: " + ", ".join(missing)
+            + "\nBuild them as described in sim/README.md 'Build the compiled models'."
+        )
+
+
+def find_pdk(sim_dir: Path | None = None) -> Pdk:
+    """Locate a complete PDK install, or raise :class:`PdkNotFound` /
+    :class:`PdkConfigError`."""
+    sim_dir = sim_dir or SIM_DIR
+    pdk = _locate_pdk(sim_dir)
+    _check_complete(pdk, _load_config(sim_dir).get("sibling"))
+    return pdk

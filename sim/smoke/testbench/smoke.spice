@@ -1,0 +1,15 @@
+* PDK bring-up smoke bench (issue #2). Not part of the design; sizes of the
+* pass device and resistor are arbitrary. Three independent branches, so each
+* measurement depends on one device family.
+*
+* pass device: source at the supply, gate 1.5 V below it, drain held at 1.2 V
+Vdd vdd 0 dc {vdd_val}
+Vg g 0 dc {vdd_val-1.5}
+Vd d 0 dc 1.2
+XMP d g vdd vdd sg13_hv_pmos w=100u l=0.5u ng=10 m=1
+* resistor across its own copy of the supply
+Vr r 0 dc {vdd_val}
+XR r 0 0 rhigh w=1u l=10u
+* MoM capacitor at the size sg13g2-ldo DR-0005 states, probed by a 1 V AC source
+Vc c 0 dc 0 ac 1
+XC c 0 cap_cmomi w=170u l=30u

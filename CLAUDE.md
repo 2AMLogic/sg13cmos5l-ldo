@@ -55,12 +55,12 @@ stages model files. Copy the bench half from `2AMLogic/sg13g2-ldo`:
 `sim/ldo-cmos5l-pvt-sweep/` (loop gain, PSRR, DC, startup). Do not start a third
 harness. See issue #2.
 
-Known before the first run:
+Harness notes (see `sim/README.md`):
 
-- `sim/harness` loads one model library file per run. This block needs MOS,
-  resistor and capacitor libraries, which are separate files on this PDK.
-- `sim/harness` does not load the compiled (OSDI) device models. Without
-  `psp103.osdi` every transistor is an unknown model.
+- `sim/harness` loads one model library per device family (`model_libs` in
+  `sim/pdk.json`) and the compiled (OSDI) models, and copies both beside each
+  deck. Do not `.lib` model files straight from an IHP-Open-PDK git checkout:
+  its links into `ihp-sg13g2` make ngspice load the SG13G2 `cap_cmomi` model.
 - Transistor mismatch is off by default at the pinned PDK commit. Set `mm_ok=1`
   on each transistor card, or a Monte Carlo run shows zero spread.
 
