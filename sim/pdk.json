@@ -1,0 +1,27 @@
+{
+  "_comment": [
+    "PDK pin and model files for this repo's benches (issue #2). The pin is the one",
+    "2AMLogic/sg13cmos5l-bandgap sim/pdk.json carries at 8eb0227795c5c33d5b3d1b174757968b6b037618.",
+    "Read by sim/env.sh (pdk, revision) and sim/harness/pdk.py (the other keys).",
+    "revision must equal pdk_version in sim/toolchain.json. A pin bump needs a stated reason."
+  ],
+  "name": "sg13cmos5l",
+  "pdk": "ihp-sg13cmos5l",
+  "default_variant": "ihp-sg13cmos5l",
+  "sibling": "ihp-sg13g2",
+  "source": "IHP-GmbH/IHP-Open-PDK",
+  "branch": "dev",
+  "revision": "f7bca32694fe3d58be0cc7d9df4b9f5db7161a14",
+  "model_lib": "libs.tech/ngspice/models/cornerMOShv.lib",
+  "model_libs": {
+    "mos": "libs.tech/ngspice/models/cornerMOShv.lib",
+    "res": "libs.tech/ngspice/models/cornerRES.lib",
+    "cap": "libs.tech/ngspice/models/cornerCAP.lib"
+  },
+  "osdi": [
+    "libs.tech/ngspice/osdi/psp103.osdi",
+    "libs.tech/ngspice/osdi/psp103_nqs.osdi",
+    "libs.tech/ngspice/osdi/r3_cmc.osdi",
+    "libs.tech/ngspice/osdi/cap_cmomi.osdi"
+  ]
+}

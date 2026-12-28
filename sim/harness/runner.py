@@ -94,6 +94,24 @@ def ngspice_version() -> str:
     return out.strip().splitlines()[0] if out.strip() else "unknown"
 
 
+def stage_inputs(tb: Testbench, pdk: Pdk, workdir: Path) -> None:
+    """Copy what a composed deck names by relative path into ``workdir``: the
+    netlist fragment, ``models/`` and ``osdi/``.
+
+    The model files go into one flat directory of regular files on purpose.
+    In a git checkout of IHP-Open-PDK many ihp-sg13cmos5l model files are links
+    into ihp-sg13g2, and ngspice then finds a later bare ``.include`` in the
+    *SG13G2* directory: cap_cmomi.lib resolved there to the SG13G2 model. Each
+    file is taken by its name in the variant's own model directory.
+    """
+    workdir.mkdir(parents=True, exist_ok=True)
+    for subdir, files in (("models", pdk.model_closure()), ("osdi", pdk.osdi)):
+        (workdir / subdir).mkdir(exist_ok=True)
+        for source in files:
+            shutil.copyfile(source, workdir / subdir / source.name)
+    (workdir / tb.netlist.name).write_bytes(tb.captured_netlist())
+
+
 def compose_deck(
     tb: Testbench,
     pdk: Pdk,
@@ -144,7 +162,7 @@ def compose_deck(
     if pdk.design_include is not None:
         lines.append(f'.include "{absolute_path(pdk.design_include)}"')
     for section in point.corner.sections:
-        lines.append(f'.lib "{absolute_path(pdk.model_lib)}" {section}')
+        lines.append(f'.lib "models/{pdk.lib_for(section).name}" {section}')
 
     if extra_subckts is not None:
         lines += ["", *extra_subckts(pdk)]
@@ -159,7 +177,7 @@ def compose_deck(
     lines += [
         "",
         "* ---- testbench ------------------------------------------------------",
-        f'.include "{absolute_path(tb.include_path)}"',
+        f'.include "{tb.netlist.name}"',
         "",
         "* ---- measurement ----------------------------------------------------",
         ".control",
@@ -168,6 +186,8 @@ def compose_deck(
     ]
     if num_threads:
         lines.append(f"set num_threads={num_threads}")
+    # pre_osdi runs before the circuit is parsed, whatever its position here.
+    lines += [f"  pre_osdi osdi/{path.name}" for path in pdk.osdi]
     lines += [f"  {analysis}" for analysis in tb.analyses]
     for name, expr in tb.measure.items():
         lines.append(f"  let m_{name} = {expr}")
@@ -255,6 +275,7 @@ def run_point(
     log_dir: Path | None = None,
     num_threads: int = 0,
     extra_subckts: ExtraSubckts | None = None,
+    staged: bool = False,
 ) -> PointResult:
     """Simulate one PVT point. Never raises for simulation failure.
 
@@ -273,6 +294,8 @@ def run_point(
     log_dir = workdir if log_dir is None else absolute_path(log_dir)
     workdir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
+    if not staged:
+        stage_inputs(tb, pdk, workdir)
     deck_path = workdir / f"{point.corner_id}.spice"
     log_path = log_dir / f"{point.corner_id}.log"
     deck_text = compose_deck(
@@ -324,6 +347,18 @@ def run_point(
     elapsed = time.monotonic() - started
     log_path.write_text(output)
 
+    return grade_output(tb, point, output, returncode, elapsed, refs)
+
+
+def grade_output(
+    tb: Testbench,
+    point: PvtPoint,
+    output: str,
+    returncode: int | None,
+    elapsed: float,
+    refs: dict,
+) -> PointResult:
+    """Turn one point's simulator output and exit code into its result."""
     measurements = parse_measurements(output)
     missing = [name for name in tb.measure if name not in measurements]
     first_error = next(
@@ -393,12 +428,13 @@ def run_grid(
     workdir = absolute_path(workdir)
     log_dir = None if log_dir is None else absolute_path(log_dir)
     results: list[PointResult | None] = [None] * len(points)
+    stage_inputs(tb, pdk, workdir)  # once, before any worker reads it
 
     def _one(index_point):
         index, point = index_point
         result = run_point(
             tb, pdk, point, workdir, timeout_s=timeout_s, log_dir=log_dir,
-            num_threads=num_threads, extra_subckts=extra_subckts,
+            num_threads=num_threads, extra_subckts=extra_subckts, staged=True,
         )
         results[index] = result
         if on_result is not None:

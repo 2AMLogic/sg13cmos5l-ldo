@@ -211,6 +211,7 @@ CHECK_KEYS = (
 #: ``load(..., extra_keys=(...))`` (or wraps ``load`` with a fixed set).
 MANIFEST_KEYS = (
     "name",
+    "corner_sensitive",
     "netlist",
     "description",
     "claim",
@@ -458,6 +459,8 @@ class Testbench:
     params: dict[str, str | float] = field(default_factory=dict)
     checks: dict[str, dict] = field(default_factory=dict)
     options: tuple[str, ...] = ()
+    #: Measurements ``selftest`` requires to move with the process corner.
+    corner_sensitive: tuple[str, ...] = ()
     evidence: evidence_mod.BaseExtensions = field(default_factory=evidence_mod.BaseExtensions)
     #: The exact bytes of ``tb.json`` / the netlist fragment that :func:`load`
     #: parsed and validated. Every hash, snapshot and frozen
@@ -813,6 +816,15 @@ def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
     if not extensions.is_characterization:
         _require_executable_limits(checks, manifest_path)
 
+    corner_sensitive = _manifest_string_array(
+        manifest, manifest_path, "corner_sensitive", (), True
+    )
+    unknown = [n for n in corner_sensitive if n not in measure]
+    if unknown:
+        raise ValueError(
+            f"{manifest_path}: 'corner_sensitive' names unknown measurement(s) {unknown}"
+        )
+
     netlist_provenance = str(manifest.get("netlist_provenance", "schematic"))
     if not valid_netlist_provenance(netlist_provenance):
         raise ValueError(f"{manifest_path}: {PROVENANCE_RULE}; got {netlist_provenance!r}")
@@ -833,6 +845,7 @@ def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
         params=params,
         checks=checks,
         options=options,
+        corner_sensitive=corner_sensitive,
         evidence=extensions,
         manifest_bytes=manifest_bytes,
         netlist_bytes=netlist_bytes,
