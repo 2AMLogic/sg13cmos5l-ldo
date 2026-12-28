@@ -27,7 +27,7 @@ python3 run.py reduce /tmp/ldo-grid <record-id>     # write records/<record-id>.
 
 | Bench | Stimulus | Grid |
 |---|---|---|
-| DC | VIN 1.80..3.63 V in 5 mV steps at 0, 1 and 50 mA; 1 uF | 5 MOS x 3 res x 3 temp |
+| DC | VIN 1.80..2.20 V in 5 mV steps (dropout) plus 2.97/3.30/3.63 V, at 0, 1 and 50 mA | 5 MOS x 3 res x 3 temp |
 | Loop gain | series break at FB, AC 1 Hz..10 GHz | the same, x VIN 2.97/3.30/3.63 x ESR 0/0.5 ohm x load 0/1/50 mA x C 0.33/1/4.7 uF |
 | PSRR | 1 V AC on VIN, 1 Hz..100 MHz | as loop gain |
 | Cc value | loop gain with XCc width x 0.8, 0.9, 1.1, 1.2 | 45 points, VIN 3.30 V, ESR 0 |

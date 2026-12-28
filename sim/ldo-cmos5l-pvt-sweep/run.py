@@ -97,12 +97,14 @@ def analyses(bench: str) -> tuple[str, list[str]]:
     """The .control analyses of a bench and the files they write."""
     text, outputs = [], []
     if bench == "dcsweep":
+        # A fine sweep around the dropout knee, then the three supplies.
         for n, load in enumerate(LOADS):
-            name = f"dc_l{n}.dat"
-            extra = " i(vdivsense)"
-            text += [f"alter iload dc = {load!r}", "dc Vin 1.80 3.63 0.005",
-                     f"wrdata {name} v(vout) i(vin){extra}"]
-            outputs.append(name)
+            knee, rails = f"dc_l{n}.dat", f"dc_l{n}b.dat"
+            text += [f"alter iload dc = {load!r}", "dc Vin 1.80 2.20 0.005",
+                     f"wrdata {knee} v(vout) i(vin) i(vdivsense)",
+                     "dc Vin 2.97 3.635 0.33",
+                     f"wrdata {rails} v(vout) i(vin) i(vdivsense)"]
+            outputs += [knee, rails]
     elif bench in ("loopgain", "psrr"):
         for n, load in enumerate(LOADS):
             for m, cout in enumerate(COUTS):
@@ -225,7 +227,7 @@ def stage(campaign: str, work: Path) -> Path:
     request = work / "request.json"
     request.write_text(json.dumps(
         {"engine": "ngspice", "models": {"pdk": "ihp-sg13g2"},
-         "batch": {"job_timeout_s": 5400}, "decks": decks}, indent=1) + "\n")
+         "batch": {"job_timeout_s": 2400}, "decks": decks}, indent=1) + "\n")
     return request
 
 

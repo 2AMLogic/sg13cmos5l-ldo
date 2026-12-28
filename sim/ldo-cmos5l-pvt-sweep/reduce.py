@@ -38,11 +38,10 @@ def dc_row(unit, out: Path) -> dict:
     row = {k: unit[k] for k in ("core", "mos", "res", "temp")}
     sweeps = []
     for n in range(3):
-        data = read_wrdata(out / f"dc_l{n}.dat", 6 if n == 0 else 4)
-        data = [r for r in data]
-        if len(data) != 367:
-            raise ValueError(f"{out}: dc_l{n} has {len(data)} rows, expected 367")
-        sweeps.append(data)
+        data = read_wrdata(out / f"dc_l{n}.dat", 6) + read_wrdata(out / f"dc_l{n}b.dat", 6)
+        if len(data) < 84:
+            raise ValueError(f"{out}: dc_l{n} has {len(data)} rows, expected at least 84")
+        sweeps.append(sorted(data, key=lambda r: r[0]))
     for n, load in enumerate(run.LOADS):
         for vin in run.VINS:
             r = at(sweeps[n], vin)
@@ -182,9 +181,8 @@ def reduce(work: Path, record: str) -> None:
         elif unit["bench"] == "psrr":
             psrr += psrr_rows(unit, out)
         else:
-            log = next((out / n for n in ("stdout.log", "stdout") if (out / n).is_file()), None)
-            if log is None or log.name != "stdout.log":
-                (out / "stdout.log").write_text((work / "out" / by_id[uid]["stdout"]).read_text())
+            if not (out / "stdout.log").is_file():
+                (out / "stdout.log").write_text((work / "out" / done["stdout"]).read_text())
             points, summary = cm_rows(unit, out)
             cm += points
             cmsum.append(summary)
@@ -230,7 +228,7 @@ def reduce(work: Path, record: str) -> None:
              lambda v: abs(v) >= LINE_MAX)
     line("load reg 0-50 mA (%)", [f"load_reg_pct_{v:.2f}V" for v in run.VINS], "< 1",
          lambda v: abs(v) >= LOADREG_MAX)
-    line("dropout at 50 mA (V); 0.165 is the 1% edge", ["dropout_v_50mA"], "< 0.3",
+    line("dropout at 50 mA (V): VIN at VOUT = 1.782 V, minus 1.8 V", ["dropout_v_50mA"], "< 0.3",
          lambda v: v >= DROPOUT_MAX)
     line("divider current (uA), 3.30 V", ["i_divider_ua"], "(inside Iq)", lambda v: False)
 
