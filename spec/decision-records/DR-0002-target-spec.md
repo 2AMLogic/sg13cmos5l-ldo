@@ -1,6 +1,8 @@
 # DR-0002: Target specification
 
-- **Status**: proposed
+- **Status**: RATIFIED (partial: the targets of table rows 3 and 5 only; every
+  other row is open). It takes effect when merged, after the EE and market
+  reviews of the merged head and operator ratification.
 - **Date**: 2026-12-28
 - **Issue**: #1
 - **Classification**: changes spec rows and bounds, so it needs an EE review and
@@ -11,13 +13,15 @@
 
 1. The table moves from `README.md` to `spec/target-spec.md`. `README.md` links
    to it, so there is one copy.
-2. **Proposed for ratification: rows 3 (reference input) and 5 (dropout, target
+2. **Ratified: rows 3 (reference input) and 5 (dropout, target
    only).** All other rows stay open, each with its missing evidence named in
    the table file.
-3. A row is proposed only if it is a fixed interface value, or a sibling ratified
+3. A row is ratified only if it is a fixed interface value, or a sibling ratified
    the same target with simulated evidence on the same PDK devices. Ratifying a
    target claims no compliance.
 4. Every stretch value is carried over, unratified, and is not a pass gate.
+5. This repo owns the regulator core, if both reviews accept it (see "Core
+   ownership").
 
 ## Changes from the draft table
 
@@ -136,6 +140,11 @@ meeting it needs circuit work (gate clamps, or a different disable scheme) that
 may cost area and current. The core migration (#3) did not include it. That work
 belongs with soft start (#5) or a follow-up issue. New HV NMOS devices use L ≥ 0.6 µm.
 
+Row 1's check therefore covers gate length as well as device class and voltage:
+HV NMOS L ≥ 0.6 µm and HV PMOS L ≥ 0.5 µm. A shorter device is outside the
+published rating even if it passes the voltage check. The rating is stated at
+27 °C only. Use at −40 and 125 °C needs reliability evidence, which is not held.
+
 **Rejected.**
 
 - *Limit V_IN to 3.3 V*: the block could not sit on a 3.3 V ±10 % rail.
@@ -151,12 +160,28 @@ Row 5 takes the target that [G2-7] ratified, and the definition from [G2-12]:
 loss of 1 % of the regulated output, measured as V_IN − V_OUT. The evidence is
 258 mV (upper bound, 45/45 corners) against 300 mV [G2-DO].
 
-**That evidence used a 0.90 V reference, and may not hold at 1.2 V.** The error
+**Partial local measurement [L].** This core with the 1.2 V reference, 50 mA,
+5 of 45 corners, all tt. The record's summary reports 145–170 mV under its own
+definition: the last regulating V_IN sample minus a fixed 1.8 V. Recomputed from
+the raw `dc_l2.dat` traces with this row's baseline (99 % of each corner's output
+at V_IN = 3.30 V) and the upper end of the crossing bracket:
+
+| Corners (MOS / resistor / °C) | Baseline V_OUT | Upper V_IN | Dropout |
+|---|---|---|---|
+| tt / typ, bcs, wcs / −40 | 1.800086 V | 1.945 V | 162.9 mV |
+| tt / typ, bcs / 27 | 1.800106 V | 1.970 V | 187.9 mV |
+
+This is not a worst-corner result. The bench sweeps 1.80–2.20 V and three supply
+points, not the full downward scan below. The missing 40 corners are tt / wcs /
+27 °C, all three tt corners at 125 °C, and all 36 ff, ss, fs and sf corners.
+
+**The sibling evidence used a 0.90 V reference, and may not hold at 1.2 V.** The error
 amplifier has a PMOS input pair. At the measured crossings V_IN is about
 1.92–2.03 V, leaving about 0.7–0.8 V from V_IN to a 1.2 V input. The HV PMOS
 threshold alone is 0.65–0.70 V typical [PDK], before the tail source. The
 amplifier may stop working before the pass device does. This is a hand estimate,
-not a simulation.
+not a simulation. The five tt corners above stay in regulation down to the knee;
+they do not test the slow-PMOS corners where the risk is greatest.
 
 The 1.2 V bench takes these [G2-12] acceptance rules, with the reference
 changed from 0.90 V to 1.200 V:
@@ -174,6 +199,34 @@ changed from 0.90 V to 1.200 V:
 Ratifying the target says 300 mV is what this block should meet. It does not say
 the inherited circuit meets it. The EE reviewer should decide whether this is
 enough to ratify; if not, row 5 becomes open and its value does not change.
+
+## Core ownership
+
+The operator ruled on 2026-12-28 that the EE and market reviews of the spec
+settle where further work on the core belongs, that the choice and its reason go
+in this record, and that the other repo takes the core by a pinned reference
+([issue #1](https://github.com/2AMLogic/sg13cmos5l-ldo/issues/1#issuecomment-8165526113)).
+
+**Choice put to the reviewers: this repo (`sg13cmos5l-ldo`) owns the core.**
+It takes effect if both reviews accept it, each giving its reason against the
+reviewed head. A reviewer who disagrees requests changes, and this section and
+DR-0001 are then amended. It agrees with DR-0001, decision item 2.
+
+Reasons:
+
+- This block uses a 1.2 V reference. The redrawn divider, netlists, benches and
+  the 1.2 V record are here; `sg13g2-ldo` holds the 0.90 V core.
+- The open work (stability misses, gate rating, soft start) is judged against
+  this repo's table.
+
+Against it: `sg13g2-ldo` holds the 45-corner evidence, the startup bench and the
+layout, none of which is migrated yet.
+
+**Pinned reference.** `sg13g2-ldo` takes the core from this repo at
+`d636e52dc96bf40572a52644f3a2abb153fb7d7d`
+(`design/sg13cmos5l/`). Recording that pin there is follow-up work and is not
+done by this record. This repo's `reuse.lock.json` pin of `sg13g2-ldo` at
+`300cf661` records where the files came from.
 
 ## Open items for reviewers
 

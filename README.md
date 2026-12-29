@@ -67,12 +67,13 @@ result. Where the agents hit friction with the open-source tooling — most ofte
 filed as a public issue against the tool itself, so the fix benefits everyone
 using IHP SG13CMOS5L, not just this repo.
 
-## Target specification (proposed, not ratified)
+## Target specification (partially ratified: rows 3 and 5)
 
 The target table is in [`spec/target-spec.md`](spec/target-spec.md), and only
 there. Each row has a source, a test condition, a type and a status. The reasons
-are in [`DR-0002`](spec/decision-records/DR-0002-target-spec.md), which is
-`proposed`: no row is ratified yet. No row has compliance evidence in this repo.
+are in [`DR-0002`](spec/decision-records/DR-0002-target-spec.md), which ratifies
+the targets of rows 3 and 5 only, effective when merged after the reviews below.
+Every other row is open. No row has compliance evidence in this repo.
 
 A separate EE reviewer and a separate market reviewer, neither the author of the
 PR or of the design, read centrally pinned instructions and record their reviews
