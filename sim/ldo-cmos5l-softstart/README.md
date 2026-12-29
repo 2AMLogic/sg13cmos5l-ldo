@@ -26,8 +26,10 @@ python3 -m unittest                                   # evaluator and wrappers
 Then, only if all seven points pass, `grid` (135 points) and `ext` (24).
 Candidate 2 (core `s2`) has its own campaigns at the same points:
 `seven2`, `quick2` (both with their controls), `css2`, and for its settled state and loop gain `dc2`
-and `lg2`, whose control rows are read from the `ldo-cmos5l-pvt-sweep`
-record of PR #13 instead of being re-run.
+and `lg2`. Each `dc2` deck solves the bare and wrapped cores together. Initial
+voltage guesses help ngspice find the regulating DC solution at cold, heavy
+load. The `lg2` comparison uses the `ldo-cmos5l-pvt-sweep` control rows
+from PR #13.
 A work directory is staged once: `stage` writes `manifest.json` over every
 deck, netlist and model, and `submit`, `probe` and `reduce` refuse changed
 files. Each `submit` snapshots its staged inputs and writes its KLT logs,
@@ -40,6 +42,27 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
 
 `dc` (settled current and output error) and `lg` (loop gain, reusing
 `ldo-cmos5l-pvt-sweep`'s bench) stand alone.
+
+## Reproduce point 6 and the settled comparison
+
+From this bench directory, stage each comparison in a fresh directory.
+
+```sh
+record=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)
+python3 run.py stage  /tmp/ss-point6 p6start p6quick p6loop
+python3 run.py submit /tmp/ss-point6 p6start p6quick p6loop
+python3 run.py reduce /tmp/ss-point6 "$record-point6" p6start p6quick p6loop
+python3 run.py stage  /tmp/ss-dc2 dc2
+python3 run.py submit /tmp/ss-dc2 dc2
+python3 run.py reduce /tmp/ss-dc2 "$record-dc2" dc2
+```
+
+All nine point-6 decks use 36 Ω, 0.33 µF, zero ESR, tt/typ, 27 °C and 3.63 V.
+`p6start` (2 ms off) and `p6quick` (5 µs off) each run the bare core (`c`),
+candidate 1 (`ss`) and candidate 2 (`s2`). Their CSVs include late output
+ripple in each enable window. `p6loop` holds EN high, measures feedback loop
+gain and applies a 1 µA load pulse to the closed loop. Its resistor-loaded AC
+results have their own control. The startup verdicts use the original limits.
 
 ## Result so far
 
@@ -58,10 +81,11 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
   ([record](records/20261229-163310-b4d4942.summary.md)).
   The kick is
   sized for one ramp capacitor value: at x 0.8 the ss / -40 C re-enable peaks
-  at 13.6 mA, at x 1.2 the tt and ff re-enable drop 1.1 to 1.3 mV. The settled
-  current and output of candidate 2 are still unmeasured (the fleet had no
-  capacity, see
-  [records/20261229-193700-b4d4942.status.md](records/20261229-193700-b4d4942.status.md)).
+  at 13.6 mA, at x 1.2 the tt and ff re-enable drop 1.1 to 1.3 mV. The new
+  point-6 probes find ripple with EN held high on the bare core and both
+  wrappers. Candidate 2 meets the settled limits in 270 local DC comparisons.
+  Fleet certification of these new runs is pending. [Measurements and decision
+  (DR-0006)](../../spec/decision-records/DR-0006-soft-start-point-six.md).
 
 ## How it works
 
