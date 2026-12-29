@@ -14,11 +14,14 @@ Limits: LIMITS.md.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +52,8 @@ PROFILES = {
     "off5us": ("0 0 1m 0 1.001m V 7m V 7.0002m 0 7.005m 0 7.0052m V", "12.2m"),
 }
 CHUNK = 120
+#: Hashes of everything staged, and the per-submission copy of its own hash.
+MANIFEST, RECEIPT = "manifest.json", "manifest.sha256"
 
 
 def seven_points() -> list[dict]:
@@ -169,7 +174,34 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
     return fill("startup.spice.tmpl", fields), ["wave.dat"]
 
 
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_manifest(work: Path) -> None:
+    files = {p.relative_to(work).as_posix(): sha256(p)
+             for p in sorted(work.rglob("*")) if p.is_file()}
+    with open(work / MANIFEST, "x") as f:
+        json.dump({"files": files}, f, indent=1)
+
+
+def verify(work: Path) -> tuple[str, dict[str, str]]:
+    """(manifest hash, file hashes), only if every staged file is unchanged."""
+    path = work / MANIFEST
+    if not path.is_file():
+        raise SystemExit(f"{work}: no {MANIFEST}; run stage into a new directory")
+    files = json.loads(path.read_text())["files"]
+    changed = [n for n, digest in files.items()
+               if not (work / n).is_file() or sha256(work / n) != digest]
+    if changed:
+        raise SystemExit(f"{work}: staged files changed since stage: {', '.join(changed)}")
+    return sha256(path), files
+
+
 def stage(work: Path, campaigns: list[str]) -> None:
+    if work.exists() and any(work.iterdir()):
+        raise SystemExit(f"{work} is not empty: a staged run is never overwritten")
+    work.mkdir(parents=True, exist_ok=True)
     pdk = pdk_mod.find_pdk(SIM)
     if pdk.version != toolchain.load_pins(SIM)["pdk_version"]:
         raise SystemExit(f"PDK {pdk.version} is not the pin")
@@ -209,29 +241,57 @@ def stage(work: Path, campaigns: list[str]) -> None:
     print(name, len(decks), "decks")
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "file_sha256": pdk.file_hashes()}, indent=1) + "\n")
+    write_manifest(work)
 
 
-def probe(work: Path, uid: str) -> None:
+def probe(work: Path, uid: str) -> int:
+    """Run one staged unit in its own directory; file it only if it succeeded."""
+    files = verify(work)[1]
+    deck = f"{uid}.spice"
+    if deck not in files:
+        raise SystemExit(f"{uid}: no staged deck")
     out = work / "out" / "local" / uid
-    out.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(["ngspice", "-b", f"{uid}.spice"], cwd=work,
+    if out.exists():
+        raise SystemExit(f"{out} exists: an earlier probe is never overwritten")
+    (work / "probe").mkdir(exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{uid}.", dir=work / "probe"))
+    for name in files:
+        (run_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(work / name, run_dir / name)
+    proc = subprocess.run(["ngspice", "-b", deck], cwd=run_dir,
                           capture_output=True, text=True, timeout=1800)
-    (out / "stdout.log").write_text(proc.stdout + proc.stderr)
-    for produced in work.glob("*.dat"):
-        produced.replace(out / produced.name)
-    print(uid, "exit", proc.returncode, out)
+    (run_dir / "stdout.log").write_text(proc.stdout + proc.stderr)
+    expected = re.findall(r"(?m)^wrdata (\S+)", (run_dir / deck).read_text())
+    missing = [n for n in expected if not (run_dir / n).is_file()]
+    if proc.returncode or missing:
+        print(uid, "FAILED: exit", proc.returncode, "missing", missing, "see", run_dir,
+              file=sys.stderr)
+        return proc.returncode or 1
+    out.mkdir(parents=True)
+    for name in ["stdout.log", *expected]:
+        shutil.copyfile(run_dir / name, out / name)
+    print(uid, "exit 0", out)
+    return 0
 
 
 def submit(work: Path, campaigns: list[str], wait: int) -> int:
+    manifest = verify(work)[0]
     name = "-".join(campaigns)
     requests = sorted(str(p) for p in work.glob(f"{name}.[0-9]*.request.json"))
+    receipt = work / "out" / name / RECEIPT
+    receipt.unlink(missing_ok=True)
     with open(work / f"klt-{name}.json", "w") as report, \
             open(work / f"klt-{name}.log", "w") as err:
-        return subprocess.run(
+        code = subprocess.run(
             ["klt", "sim", "--batch-set", *requests, "--backend", "batch",
              "--max-in-flight", "4", "--capacity-retries", "3", "--retry-interrupted", "2",
              "--wait-for-capacity", str(wait), "-o", str(work / "out" / name),
              "--format", "json"], stdout=report, stderr=err).returncode
+    # The receipt is what lets reduce count these results.
+    verify(work)
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text(manifest + "\n")
+    return code
 
 
 def main() -> None:
@@ -244,10 +304,9 @@ def main() -> None:
     opts = ap.parse_args()
     work = opts.work.resolve()
     if opts.command == "stage":
-        work.mkdir(parents=True, exist_ok=True)
         stage(work, opts.args)
     elif opts.command == "probe":
-        probe(work, opts.args[0])
+        sys.exit(probe(work, opts.args[0]))
     elif opts.command == "submit":
         sys.exit(submit(work, opts.args, opts.wait))
     else:

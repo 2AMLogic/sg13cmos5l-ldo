@@ -47,6 +47,12 @@ It is not integrated into `design/`.
   next ramp high.
 - `XMen` and `XMbdis` still see `VIN - EN` = 3.63 V with `EN` low at 3.63 V.
   A soft start does not change that.
+- The wrapper's added devices also see the full supply. At `VIN` = 3.63 V the
+  inverter puts 3.63 V between gate and source of `XMssinvp` while disabled and
+  of `XMssinvn` while enabled. By connectivity the switch NMOS `XMssswn` (gate
+  on `RENB` = `VIN` while disabled) approaches the same as `FB` discharges.
+  These exceed the 3.3 V figure used for the pass device; the bench does not
+  measure or limit them.
 - Integration needs schematic changes to the amplifier and the core, and then
   re-runs of loop gain and PSRR.
 

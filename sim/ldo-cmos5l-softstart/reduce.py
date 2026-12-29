@@ -26,10 +26,17 @@ sys.path.append(str(run.SIM / "ldo-cmos5l-pvt-sweep"))  # ac_metrics
 sweep_reduce = run._load("pvt_reduce", run.SIM / "ldo-cmos5l-pvt-sweep/reduce.py")
 
 
-def found_units(work: Path) -> tuple[dict, list[str]]:
-    """unit id -> output directory, from every klt report under work/out."""
+def found_units(work: Path, manifest: str) -> tuple[dict, list[str]]:
+    """unit id -> output directory, from every klt report under work/out.
+
+    Only a submission whose receipt names this staged manifest is read.
+    """
     found, jobs = {}, []
-    for report in sorted((work / "out").rglob("*.json")):
+    reports = []
+    for receipt in sorted((work / "out").glob(f"*/{run.RECEIPT}")):
+        if receipt.read_text().strip() == manifest:
+            reports += receipt.parent.rglob("*.json")
+    for report in sorted(reports):
         try:
             data = json.loads(report.read_text())
         except ValueError:
@@ -55,13 +62,62 @@ def read_trace(path: Path) -> dict:
     return {name: list(col) for name, col in zip(TRACE_COLS, zip(*rows))}
 
 
-def ramp_time(tr: dict) -> float | None:
-    """SSR 10 to 90 % of 1.2 V in the start window, divided by 0.8."""
+def seconds(word: str) -> float:
+    scale = {"m": 1e-3, "u": 1e-6}.get(word[-1])
+    return float(word[:-1]) * scale if scale else float(word)
+
+
+def en_profile(unit: dict) -> tuple[list[tuple[float, float]], float]:
+    """The EN PWL points and stop time the unit's deck was rendered with."""
+    pwl, tstop = run.PROFILES[unit["profile"]]
+    words = pwl.split()
+    return ([(seconds(t), unit["vin"] if v == "V" else float(v))
+             for t, v in zip(words[::2], words[1::2])], seconds(tstop))
+
+
+def expected_edges(points: list[tuple[float, float]]) -> list[tuple[str, float]]:
+    """EN = VIN/2 crossings of the PWL (every transition is full swing)."""
+    return [("rise" if b > a else "fall", (s + t) / 2)
+            for (s, a), (t, b) in zip(points, points[1:]) if a != b]
+
+
+def trace_problems(unit: dict, tr: dict) -> list[str]:
+    """Why this trace is not the run the unit specifies ([] if it is)."""
+    bad = startup_eval.validate_trace(tr, startup_eval.Config())
+    if bad:
+        return bad
+    t, en = tr["t"], tr["en"]
+    points, tstop = en_profile(unit)
+    cap = seconds(unit["dt"]) * startup_eval.Config().dt_slack
+    out = []
+    want, got = expected_edges(points), startup_eval.en_edges(tr)
+    if [k for k, _ in got] != [k for k, _ in want] \
+            or any(abs(a - b) > 10e-9 for (_, a), (_, b) in zip(got, want)):
+        out.append(f"EN edges are not those of profile {unit['profile']}")
+    times = [p[0] for p in points]
+    levels = [p[1] for p in points]
+    if any(abs(v - (levels[-1] if x >= times[-1]
+                    else startup_eval._interp(times, levels, x))) > 0.05
+           for x, v in zip(t, en)):
+        out.append(f"EN levels are not those of profile {unit['profile']}")
+    if t[0] > cap or t[-1] < tstop - cap:
+        out.append(f"trace does not cover 0 to {tstop:g} s")
+    gap = max(b - a for a, b in zip(t, t[1:]))
+    if gap > cap:
+        out.append(f"sample gap {gap:.6g} s exceeds the {unit['dt']} step cap")
+    return out
+
+
+def ramp_time(tr: dict, enable: float, disable: float) -> float | None:
+    """SSR 10 to 90 % of 1.2 V, divided by 0.8. Both crossings must happen,
+    in order, within the first enable window."""
     t, y = tr["t"], tr["ssr"]
-    i0 = next(i for i, x in enumerate(t) if x >= 1e-3)
+    i0 = next((i for i, x in enumerate(t) if x >= enable), len(t))
     lo = startup_eval._cross_up(t, y, 0.12, i0)
-    hi = startup_eval._cross_up(t, y, 1.08, i0)
-    return None if not lo or not hi else (hi[0] - lo[0]) / 0.8
+    hi = lo and startup_eval._cross_up(t, y, 1.08, lo[1])
+    if not hi or not lo[0] < hi[0] <= disable:
+        return None
+    return (hi[0] - lo[0]) / 0.8
 
 
 def drop_after_minimum(tr: dict, edge: float) -> float:
@@ -71,9 +127,11 @@ def drop_after_minimum(tr: dict, edge: float) -> float:
 
 
 def startup_row(unit: dict, tr: dict) -> dict:
-    res = startup_eval.evaluate(tr)
+    problems = trace_problems(unit, tr)
+    res = startup_eval.evaluate(
+        tr, startup_eval.Config(max_dt_s=seconds(unit["dt"])))
     quick = unit["profile"] == "off5us"
-    reasons = list(res["reasons"])
+    reasons = problems + res["reasons"]
     edges = [when for _, when in res.get("en_edges", [])]
     after_min = None
     if quick and len(edges) == 3:
@@ -82,7 +140,9 @@ def startup_row(unit: dict, tr: dict) -> dict:
         if after_min > MONO_TOL:
             reasons.append(f"reen_drop after minimum {after_min * 1e3:.3f} mV > 1 mV")
     ss = unit["core"] == "ss"
-    tramp = ramp_time(tr) if ss else None
+    points = en_profile(unit)[0]
+    (_, enable), (_, disable) = expected_edges(points)[:2]
+    tramp = ramp_time(tr, enable, disable) if ss and not problems else None
     bound = None
     if tramp:
         bound = 1.25 * (unit["cout"] * 1.8 / tramp + unit["load"]) + 1e-3
@@ -90,6 +150,7 @@ def startup_row(unit: dict, tr: dict) -> dict:
     vsg = [res.get("start_max_vsg_pass_v"), res.get("reen_max_vsg_pass_v")]
     ipk = [res.get("start_peak_supply_current_a"), res.get("reen_peak_supply_current_a")]
     clause = {
+        "trace": not problems,
         "start": res["verdict"] != "insufficient" and not any(r.startswith("start_") for r in reasons),
         "reen": "reen_final_vout_v" in res and not any(r.startswith("reen_") for r in reasons),
         "vsg": None not in vsg and max(vsg) <= VSG_MAX,
@@ -128,8 +189,23 @@ def dc_row(unit: dict, text: str) -> dict:
             "ssr_v": vals["ssr"]}
 
 
+def reserve_record(out: Path, record: str) -> Path:
+    """Claim a record id before any member is written; return its summary.
+
+    Records are append-only: an id with any file already there is refused.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", record):
+        raise SystemExit(f"record id {record!r}: use letters, digits, - and _")
+    taken = sorted(p.name for p in out.glob(f"{record}.*"))
+    if taken:
+        raise SystemExit(f"record {record} already exists: {', '.join(taken)}")
+    summary = out / f"{record}.summary.md"
+    summary.touch(exist_ok=False)  # atomic against a concurrent reduce
+    return summary
+
+
 def write_csv(path: Path, rows: list[dict]) -> None:
-    with open(path, "w", newline="") as f:
+    with open(path, "x", newline="") as f:
         w = csv.DictWriter(f, list(rows[0]), lineterminator="\n")
         w.writeheader()
         for row in rows:
@@ -194,9 +270,63 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
     return out
 
 
+def dc_summary(rows: list[dict]) -> list[str]:
+    # An unmodified core far from 1.8 V is a non-physical solver solution,
+    # not a result for either circuit. It is listed, never counted.
+    bad = [r for r in rows if abs(r["vout_without_v"] - 1.8) > 0.1]
+    good = [r for r in rows if r not in bad]
+    md = ["## dc (settled, with against without)", "",
+          f"{len(rows)} of {len(run.units('dc'))} units ran; {len(bad)} invalid "
+          "(the unmodified core is not near 1.8 V): " + (", ".join(
+              f"{r['mos']}/{r['res']}/{r['temp']}C/{r['vin']}V/{r['load_ma']:g}mA "
+              f"(without {r['vout_without_v']:.3f} V, with {r['vout_with_v']:.3f} V)"
+              for r in bad) or "none") + ".", ""]
+    if not good:
+        return md + ["No valid unit: quiescent current, output error and ramp "
+                     "node are unavailable.", ""]
+    worst = max(good, key=lambda r: abs(r["error_uv"]))
+    return md + [
+        f"Over the {len(good)} valid units:", "",
+        f"- quiescent current: without {span(good, 'iq_without_ua')} uA, with "
+        f"{span(good, 'iq_with_ua')} uA (limit < {IQ_MAX_UA:g}); "
+        f"{sum(r['iq_with_ua'] >= IQ_MAX_UA for r in good)} units over",
+        f"- VOUT with minus without: {span(good, 'error_uv')} uV (limit +/-1000); "
+        f"worst {abs(worst['error_uv']):.1f} uV; "
+        f"{sum(abs(r['error_uv']) > 1000 for r in good)} units over",
+        f"- settled ramp node {span(good, 'ssr_v')} V", ""]
+
+
+def lg_summary(rows: list[dict]) -> list[str]:
+    md = ["## lg (loop gain, VIN 3.30 V, 45 corners x ESR 0/0.5 x 3 loads x 3 Cout)", ""]
+    key = lambda r: tuple(r[k] for k in ("mos", "res", "temp", "esr", "load", "cout"))
+    base = {key(r): r for r in rows if r["core"] == "c"}
+    ss = [r for r in rows if r["core"] == "ss"]
+    pairs = [(base[key(r)], r) for r in ss if key(r) in base]
+    md += [f"- conditions run: with soft start {len(ss)} ({sum(r['miss'] for r in ss)} "
+           f"miss), without {len(base)} ({sum(r['miss'] for r in base.values())} miss)",
+           f"- {len(pairs)} paired conditions"]
+    if not pairs:
+        return md + ["- misses compared, phase and gain margin change: unavailable "
+                     "(no paired condition)", ""]
+
+    def change(k: str, unit: str) -> str:
+        d = [b[k] - a[k] for a, b in pairs if a[k] is not None and b[k] is not None]
+        return f"{min(d):+.3f} to {max(d):+.3f} {unit}" if d else "unavailable"
+
+    return md + [
+        f"- misses (PM < 45 deg or GM < 10 dB): without "
+        f"{sum(a['miss'] for a, _ in pairs)}, with {sum(b['miss'] for _, b in pairs)}; "
+        f"new misses {sum(b['miss'] and not a['miss'] for a, b in pairs)}, "
+        f"removed {sum(a['miss'] and not b['miss'] for a, b in pairs)}",
+        f"- phase margin change {change('pm_min_deg', 'deg')}",
+        f"- gain margin change {change('gm_db', 'dB')}", ""]
+
+
 def reduce(work: Path, record: str, campaigns: list[str]) -> None:
-    found, jobs = found_units(work)
+    manifest, staged = run.verify(work)
+    found, jobs = found_units(work, manifest)
     out = HERE / "records"
+    tables = {}
     md = [f"# Soft-start record {record}", "",
           "Simulated, schematic level. Limits: [LIMITS.md](../LIMITS.md) (draft spec rows).",
           "Every point's Vsg is in the CSVs.", ""]
@@ -220,49 +350,23 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
                          sweep_reduce.lg_rows({**unit, "cc": 1.0}, d)]
         if not rows:
             continue
-        write_csv(out / f"{record}.{campaign}.csv", rows)
+        tables[campaign] = rows
         if campaign in ("seven", "quick", "css", "grid", "ext"):
             md += startup_tables(campaign, rows)
         elif campaign == "dc":
-            # An unmodified core far from 1.8 V is a non-physical solver solution,
-            # not a result for either circuit. It is listed, never counted.
-            bad = [r for r in rows if abs(r["vout_without_v"] - 1.8) > 0.1]
-            good = [r for r in rows if r not in bad]
-            worst = max(good, key=lambda r: abs(r["error_uv"]))
-            md += ["## dc (settled, with against without)", "",
-                   f"{len(rows)} of {len(run.units('dc'))} units ran; {len(bad)} invalid "
-                   "(the unmodified core is not near 1.8 V): " + (", ".join(
-                       f"{r['mos']}/{r['res']}/{r['temp']}C/{r['vin']}V/{r['load_ma']:g}mA "
-                       f"(without {r['vout_without_v']:.3f} V, with {r['vout_with_v']:.3f} V)"
-                       for r in bad) or "none") + ".", "",
-                   f"Over the {len(good)} valid units:", "",
-                   f"- quiescent current: without {span(good, 'iq_without_ua')} uA, with "
-                   f"{span(good, 'iq_with_ua')} uA (limit < {IQ_MAX_UA:g}); "
-                   f"{sum(r['iq_with_ua'] >= IQ_MAX_UA for r in good)} units over",
-                   f"- VOUT with minus without: {span(good, 'error_uv')} uV (limit +/-1000); "
-                   f"worst {abs(worst['error_uv']):.1f} uV; "
-                   f"{sum(abs(r['error_uv']) > 1000 for r in good)} units over",
-                   f"- settled ramp node {span(good, 'ssr_v')} V", ""]
+            md += dc_summary(rows)
         else:
-            md += ["## lg (loop gain, VIN 3.30 V, 45 corners x ESR 0/0.5 x 3 loads x 3 Cout)", ""]
-            key = lambda r: tuple(r[k] for k in ("mos", "res", "temp", "esr", "load", "cout"))
-            base = {key(r): r for r in rows if r["core"] == "c"}
-            ss = [r for r in rows if r["core"] == "ss"]
-            pairs = [(base[key(r)], r) for r in ss if key(r) in base]
-            d = lambda k: [b[k] - a[k] for a, b in pairs if a[k] is not None and b[k] is not None]
-            md += [f"- {len(pairs)} paired conditions",
-                   f"- misses (PM < 45 deg or GM < 10 dB): without "
-                   f"{sum(a['miss'] for a, _ in pairs)}, with {sum(b['miss'] for _, b in pairs)}; "
-                   f"new misses {sum(b['miss'] and not a['miss'] for a, b in pairs)}, "
-                   f"removed {sum(a['miss'] and not b['miss'] for a, b in pairs)}",
-                   f"- phase margin change {min(d('pm_min_deg')):+.3f} to {max(d('pm_min_deg')):+.3f} deg",
-                   f"- gain margin change {min(d('gm_db')):+.3f} to {max(d('gm_db')):+.3f} dB", ""]
+            md += lg_summary(rows)
     md += ["## Provenance", "", f"- PDK {json.loads((work / 'provenance.json').read_text())['pdk_version']}",
            "- fleet jobs: " + "; ".join(jobs),
+           f"- staged manifest (sha256): {manifest}",
            "- netlists (sha256): " + "; ".join(
-               f"{n} {hashlib.sha256((work / n).read_bytes()).hexdigest()}"
-               for n in ("control.spice", "softstart_core.spice")),
+               f"{n} {staged[n]}" for n in ("control.spice", "softstart_core.spice")),
            f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""), ""]
-    (out / f"{record}.summary.md").write_text("\n".join(md))
-    (out / f"{record}.waves.sha256").write_text("\n".join(shas) + "\n")
+    summary = reserve_record(out, record)
+    for campaign, rows in tables.items():
+        write_csv(out / f"{record}.{campaign}.csv", rows)
+    with open(out / f"{record}.waves.sha256", "x") as f:
+        f.write("\n".join(shas) + "\n")
+    summary.write_text("\n".join(md))  # empty until reserved above
     print("\n".join(md))

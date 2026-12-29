@@ -15,13 +15,19 @@ changed. Every figure is **simulated**, at schematic level.
 ```bash
 source sim/env.sh
 cd sim/ldo-cmos5l-softstart
-python3 run.py stage  /tmp/ss seven quick css        # render
+python3 run.py stage  /tmp/ss seven quick css        # render; new directory
 python3 run.py submit /tmp/ss seven quick css        # same list; batch fleet
 python3 run.py reduce /tmp/ss <record-id> seven quick css
 python3 -m unittest                                   # evaluator and wrapper
 ```
 
 Then, only if all seven points pass, `grid` (135 points) and `ext` (24).
+A work directory is staged once: `stage` writes `manifest.json` over every
+deck, netlist and model, and `submit`, `probe` and `reduce` refuse changed
+files. `reduce` counts only submissions whose receipt names that manifest, and
+refuses a record id that already has any file in `records/`. `probe` runs in
+its own directory and files nothing if ngspice fails.
+
 `dc` (settled current and output error) and `lg` (loop gain, reusing
 `ldo-cmos5l-pvt-sweep`'s bench) stand alone.
 
