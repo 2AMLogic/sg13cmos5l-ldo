@@ -67,4 +67,4 @@ Limits of the method:
 - The MoM capacitor has one model value at every corner, and it is not
   validated on CMOS5L silicon. The value sweep bounds sensitivity only.
 - No mismatch, no layout parasitics, ideal reference and bias current.
-- The startup bench is not migrated (issue #5).
+- The startup bench is in [`../ldo-cmos5l-softstart`](../ldo-cmos5l-softstart/README.md).

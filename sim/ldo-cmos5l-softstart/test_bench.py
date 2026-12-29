@@ -1,0 +1,356 @@
+"""Fixture tests for run.py and reduce.py. Synthetic data; no simulator."""
+import contextlib
+import csv
+import gzip
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import reduce
+import run
+import startup_eval
+
+QUIET = contextlib.redirect_stdout
+
+
+def unit(campaign="seven", index=0):
+    return run.units(campaign)[index]
+
+
+def trace(u, step=None, profile=None, ramp_at=None):
+    """A well-behaved run of ``u``. ``ramp_at`` lists the SSR ramp starts."""
+    points, tstop = reduce.en_profile(dict(u, profile=profile or u["profile"]))
+    times, levels = [p[0] for p in points], [p[1] for p in points]
+    step = step or reduce.seconds(u["dt"])
+    grid = {round(i * step, 10) for i in range(int(round(tstop / step)) + 1)}
+    t = sorted(grid | {round(x, 10) for x in times} | {tstop})
+    en = [levels[-1] if x >= times[-1] else startup_eval._interp(times, levels, x)
+          for x in t]
+    starts = ramp_at or [times[1], times[-2]]
+
+    def ssr(x):
+        if points[3][0] < x < starts[-1]:  # disabled: output discharged
+            return 0.0
+        done = [s for s in starts if x >= s]
+        return min(1.2, (x - done[-1]) * 1.2 / 300e-6) if done else 0.0
+
+    y = [ssr(x) for x in t]
+    return {"t": t, "en": en, "vin": [u["vin"]] * len(t),
+            "vout": [1.5 * v for v in y], "eaout": [u["vin"] - 1.0] * len(t),
+            "ivin": [-2e-3] * len(t), "ssr": y}
+
+
+def wave_text(u, tr=None):
+    width = len(reduce.TRACE_COLS) - (u["core"] == "c")
+    tr = tr or trace(u)
+    lines = [" ".join(reduce.TRACE_HEADER[:width])]
+    lines.extend(" ".join(map(str, row)) for row in zip(*(tr[k] for k in reduce.TRACE_COLS[:width])))
+    return "\n".join(lines) + "\n"
+
+
+def dc_text(iq, vout=1.8):
+    return f"v(outc) = {vout}\nv(outs) = {vout}\niqc = {iq}\niqs = {iq}\nssr = 3.0\n"
+
+
+class Grading(unittest.TestCase):
+    def rejected(self, u, tr, why):
+        row = reduce.startup_row(u, tr)
+        self.assertEqual(row["verdict"], "fail")
+        self.assertIn(why, row["reasons"])
+        return row
+
+    def test_good_trace_passes(self):
+        row = reduce.startup_row(unit(), trace(unit()))
+        self.assertEqual(row["verdict"], "pass", row["reasons"])
+
+    def test_ramp_only_after_second_enable(self):
+        row = reduce.startup_row(unit(), trace(unit(), ramp_at=[9.0005e-3]))
+        self.assertEqual(row["verdict"], "fail")
+        self.assertIsNone(row["tramp_s"])
+        self.assertIsNone(row["current_bound_a"])
+        self.assertIn("ramp", row["failed_clauses"])
+
+    def test_lower_ramp_crossing_before_enable_is_rejected(self):
+        u = unit()
+        tr = trace(u, ramp_at=[1.00025e-3 - 30e-6, 9e-3])
+        lo, _ = startup_eval._cross_up(tr["t"], tr["ssr"], 0.12)
+        enable = startup_eval.en_edges(tr)[0][1]
+        self.assertAlmostEqual(lo, 1.00025e-3, places=10)
+        self.assertAlmostEqual(enable, 1.00050e-3, places=10)
+        row = reduce.startup_row(u, tr)
+        self.assertIsNone(row["tramp_s"])
+        self.assertIsNone(row["current_bound_a"])
+        self.assertIn("ramp", row["failed_clauses"].split())
+
+    def test_ramp_uses_interpolated_enable_from_trace(self):
+        u = unit()
+        tr = trace(u, ramp_at=[1.000502e-3 - 30e-6, 9e-3])
+        tr["en"][tr["t"].index(1.001e-3)] -= 0.032
+        lo, _ = startup_eval._cross_up(tr["t"], tr["ssr"], 0.12)
+        self.assertGreater(lo, reduce.expected_edges(reduce.en_profile(u)[0])[0][1])
+        self.assertLess(lo, startup_eval.en_edges(tr)[0][1])
+        row = reduce.startup_row(u, tr)
+        self.assertIsNone(row["tramp_s"])
+        self.assertEqual(set(row["failed_clauses"].split()), {"ramp", "current"})
+
+    def test_nonfinite_ssr_samples_are_unusable(self):
+        u = unit()
+        tr = trace(u)
+        tr["ssr"] = [float("nan") if 1.035e-3 < t < 1.266e-3 else v
+                     for t, v in zip(tr["t"], tr["ssr"])]
+        with self.assertRaisesRegex(ValueError, "SSR samples must be finite"):
+            reduce.startup_row(u, tr)
+
+    def test_long_off_time_is_not_the_quick_case(self):
+        u = unit("quick")
+        self.rejected(u, trace(u, profile="off2ms"), "EN edges")
+
+    def test_coarse_samples_exceed_the_point_cap(self):
+        u = unit(index=1)
+        self.assertEqual(u["dt"], "0.5u")
+        self.rejected(u, trace(u, step=1e-6), "sample gap")
+
+    def test_committed_point_one_is_unchanged(self):
+        records = run.HERE / "records"
+        stem = "20261229-091333-884724a.probe"
+        want = (records / f"{stem}.csv").read_text().splitlines()[1:]
+        for core, line in zip(("ss", "c"), want):
+            u = next(x for x in run.units("seven") if x["core"] == core)
+            wave = records / f"{stem}.{u['id']}.wave.dat.gz"
+            with tempfile.TemporaryDirectory() as d:
+                path, out = Path(d) / "wave.dat", Path(d) / "row.csv"
+                path.write_bytes(gzip.decompress(wave.read_bytes()))
+                reduce.write_csv(out, [reduce.startup_row(u, reduce.read_trace(path))])
+                self.assertEqual(out.read_text().splitlines()[1], line)
+
+
+class Staged(unittest.TestCase):
+    """A hand-made staged directory with one finished fleet DC unit."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work, self.here = Path(tmp.name) / "work", Path(tmp.name) / "here"
+        self.work.mkdir()
+        (self.here / "records").mkdir(parents=True)
+        self.uid, self.dc_peer = (unit("dc", i)["id"] for i in range(2))
+        self.start, self.control = unit(), unit(index=7)
+        self.lg, self.lg_peer = unit("lg"), unit("lg", 1)
+        for name in ("control.spice", "softstart_core.spice"):
+            (self.work / name).write_text("* staged\n")
+        self.request("dc", 0, [self.uid])
+        self.request("dc", 1, [self.dc_peer])
+        self.request("seven", 0, [self.start["id"], self.control["id"]])
+        self.request("lg", 0, [self.lg["id"], self.lg_peer["id"]])
+        (self.work / "provenance.json").write_text(json.dumps({"pdk_version": "x"}))
+        run.write_manifest(self.work)
+        self.finish(21e-6)
+        patch = mock.patch.object(reduce, "HERE", self.here)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def request(self, campaign, chunk, uids):
+        decks = []
+        for uid in uids:
+            name = f"{uid}.spice"
+            (self.work / name).write_text("* staged\n")
+            decks.append({"id": uid, "deck": name})
+        (self.work / f"{campaign}.{chunk}.request.json").write_text(json.dumps({"decks": decks}))
+
+    def submit(self, campaign, members=None, code=0, interruption_retry=True):
+        def launch(cmd, **_):
+            if cmd[-1] == "--help":
+                opts = "--retry-interrupted" if interruption_retry else ""
+                return subprocess.CompletedProcess(cmd, 0, opts)
+            self.assertEqual("--retry-interrupted" in cmd, interruption_retry)
+            requests = cmd[cmd.index("--batch-set") + 1:cmd.index("--backend")]
+            self.launched_requests = [Path(p) for p in requests]
+            self.attempt = Path(cmd[cmd.index("-o") + 1]).parent
+            for chunk, units in (members or {}).items():
+                report = run.member_report(self.attempt, f"{campaign}.{chunk}.request.json")
+                results = []
+                for uid, artifacts in units.items():
+                    dest = report.parent / uid
+                    dest.mkdir(parents=True)
+                    stdout = "stdout.bin" if "stdout.bin" in artifacts else "stdout.log"
+                    (dest / stdout).touch()
+                    for name, text in artifacts.items():
+                        (dest / name).write_text(text)
+                    results.append({"id": uid, "exit_code": 0, "stdout": f"{uid}/{stdout}"})
+                report.write_text(json.dumps({"units": results}))
+            return subprocess.CompletedProcess(cmd, code)
+
+        with mock.patch.object(run.subprocess, "run", launch), QUIET(io.StringIO()):
+            self.assertEqual(run.submit(self.work, [campaign], 0), code)
+        return self.attempt / run.RECEIPT
+
+    def finish(self, iq, vout=1.8):
+        return self.submit("dc", {0: {self.uid: {"stdout.log": dc_text(iq, vout)}}})
+
+    def reduce(self, record="r1", campaign="dc"):
+        with QUIET(io.StringIO()):
+            reduce.reduce(self.work, record, [campaign])
+        return (self.here / "records" / f"{record}.summary.md").read_text()
+
+    def csv_rows(self, campaign, record="r1"):
+        with open(self.here / "records" / f"{record}.{campaign}.csv") as f:
+            return list(csv.DictReader(f))
+
+    def test_changed_staged_netlist_is_refused(self):
+        (self.work / "softstart_core.spice").write_text("* other\n")
+        with self.assertRaisesRegex(SystemExit, "changed since stage"):
+            self.reduce()
+
+    def test_result_of_another_staging_is_not_counted(self):
+        receipt = self.attempt / run.RECEIPT
+        record = json.loads(receipt.read_text())
+        receipt.write_text(json.dumps({**record, "manifest": "another"}))
+        self.assertIn(self.uid, self.reduce().split("units not run")[1])
+
+    def test_failed_retry_cannot_certify_earlier_output(self):
+        earlier = self.attempt / run.RECEIPT
+        record = json.loads(earlier.read_text())
+        earlier.write_text(json.dumps({**record, "manifest": "another"}))
+        old_receipt = earlier.read_bytes()
+        (self.work / "dc.99.request.json").write_text('{"decks": []}')
+        retry = self.submit("dc", code=2, interruption_retry=False)
+        self.assertNotEqual(retry.parent, earlier.parent)
+        self.assertEqual(earlier.read_bytes(), old_receipt)
+        self.assertEqual(json.loads(retry.read_text())["reports"], {})
+        self.assertEqual([p.name for p in self.launched_requests],
+                         ["dc.0.request.json", "dc.1.request.json"])
+        self.assertTrue(all(p.parent == retry.parent / "inputs" for p in self.launched_requests))
+        self.assertIn(self.uid, self.reduce().split("units not run")[1])
+        self.assertFalse((self.here / "records" / "r1.dc.csv").exists())
+
+    def test_partial_batch_keeps_only_its_member_successes(self):
+        receipt = self.submit("dc", {
+            1: {self.dc_peer: {"stdout.bin": dc_text(22e-6)},
+                self.uid: {"stdout.log": dc_text(47e-6)}},
+            99: {self.uid: {"stdout.log": dc_text(48e-6)}},
+        }, code=4)
+        self.assertEqual(list(json.loads(receipt.read_text())["reports"]), ["dc.1.request.json"])
+        self.submit("dc", code=2)
+        self.reduce()
+        self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc")], ["21", "22"])
+
+    def test_replaced_member_report_is_not_counted(self):
+        report = run.member_report(self.attempt, "dc.0.request.json")
+        report.write_text(report.read_text() + "\n")
+        self.assertIn(self.uid, self.reduce().split("units not run")[1])
+
+    def test_used_directory_is_not_restaged(self):
+        with self.assertRaisesRegex(SystemExit, "not empty"):
+            run.stage(self.work, ["dc"])
+
+    def test_record_is_never_overwritten(self):
+        self.reduce()
+        records = self.here / "records"
+        before = {p.name: p.read_bytes() for p in records.iterdir()}
+        self.finish(47e-6)
+        with self.assertRaisesRegex(SystemExit, "already exists"):
+            self.reduce()
+        self.assertEqual(before, {p.name: p.read_bytes() for p in records.iterdir()})
+
+    def test_any_member_reserves_the_id(self):
+        (self.here / "records" / "r1.status.md").write_text("kept")
+        with self.assertRaisesRegex(SystemExit, "already exists"):
+            self.reduce()
+        self.assertEqual(len(list((self.here / "records").iterdir())), 1)
+
+    def test_all_controls_invalid_still_reports(self):
+        self.finish(21e-6, vout=2.5)
+        self.assertIn("No valid unit", self.reduce())
+
+    def test_nonfinite_dc_leaves_intact_unit_in_report(self):
+        self.submit("dc", {
+            0: {self.uid: {"stdout.log": dc_text(float("inf"))}},
+            1: {self.dc_peer: {"stdout.log": dc_text(22e-6)}},
+        })
+        summary = self.reduce()
+        self.assertIn(f"{self.uid}: non-finite DC measurement iqc", summary)
+        self.assertIn("Over the 1 valid units", summary)
+        self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc")], ["22"])
+
+    def test_unusable_startup_trace_leaves_intact_control_in_report(self):
+        original = wave_text(self.start).splitlines()
+        invalid = (
+            ([" ".join(original[0].split()[:-1] + ["v(vref)"]), *original[1:]],
+             "unexpected startup trace columns"),
+            ([*original[:-1], " ".join(original[-1].split()[:-1])], "expected 7 columns, got 6"),
+            ([*original[:1100], " ".join(original[1100].split()[:-1] + ["NaN"]),
+              *original[1101:]], "non-finite ssr"),
+        )
+        for index, (wave, reason) in enumerate(invalid):
+            with self.subTest(reason=reason):
+                self.submit("seven", {0: {
+                    self.start["id"]: {"wave.dat": "\n".join(wave) + "\n"},
+                    self.control["id"]: {"wave.dat": wave_text(self.control)},
+                }})
+                record = f"startup-{index}"
+                summary = self.reduce(record, "seven")
+                self.assertIn("units with unusable output: 1", summary)
+                self.assertIn(reason, summary)
+                self.assertEqual([r["core"] for r in self.csv_rows("seven", record)], ["c"])
+                waves = (self.here / "records" / f"{record}.waves.sha256").read_text()
+                self.assertTrue(waves.rstrip().endswith(self.control["id"]))
+                self.assertNotIn(self.start["id"], waves)
+
+    def test_invalid_loop_gain_rows_leave_intact_unit_in_report(self):
+        freqs = (10 ** (i / 20) for i in range(201))
+        trace_text = "".join(f"{f:g} {60 - i * 0.5:g} {f:g} {-i * 0.65:g}\n"
+                             for i, f in enumerate(freqs))
+        good = dict.fromkeys(reduce.LG_OUTPUTS, trace_text)
+        invalid = (("1 2 3\n", "expected 4 columns, got 3"),
+                   ("1 2 1 Inf\n", "non-finite phase"))
+        for index, (line, reason) in enumerate(invalid):
+            with self.subTest(reason=reason):
+                broken = {**good, reduce.LG_OUTPUTS[-1]: trace_text + line}
+                self.submit("lg", {0: {self.lg["id"]: broken, self.lg_peer["id"]: good}})
+                record = f"lg-{index}"
+                self.assertIn(reason, self.reduce(record, "lg"))
+                rows = self.csv_rows("lg", record)
+                self.assertEqual(len(rows), 9)
+                self.assertEqual({r["esr"] for r in rows}, {"0.5"})
+
+    def test_loop_gain_without_controls_still_reports(self):
+        row = {"core": "ss", "miss": 1}
+        row.update(dict.fromkeys(("mos", "res", "temp", "esr", "load", "cout"), 0))
+        self.assertIn("unavailable", "\n".join(reduce.lg_summary([row])))
+
+    def test_loop_gain_names_ambiguous_margin_pairs(self):
+        row = dict.fromkeys(("mos", "res", "temp", "esr", "load", "cout"), 0)
+        row.update(miss=0, pm_min_deg=46.0, gm_db=11.0,
+                   dr0014_pm="ambiguous", dr0014_gm="ambiguous")
+        summary = reduce.lg_summary([dict(row, core="ss"), dict(row, core="c")])
+        self.assertIn("- phase and gain margins both ambiguous on both circuits in 1 of 1 pairs",
+                      summary)
+
+    def probe(self, returncode, produce):
+        def fake(cmd, cwd, **_):
+            if produce:
+                (Path(cwd) / "wave.dat").write_text("new")
+            return subprocess.CompletedProcess(cmd, returncode, "", "")
+        with mock.patch.object(run.subprocess, "run", fake), QUIET(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return run.probe(self.work, "p")
+
+    def test_probe_failure_files_nothing(self):
+        (self.work / "manifest.json").unlink()
+        (self.work / "p.spice").write_text("wrdata wave.dat v(x)\n")
+        run.write_manifest(self.work)
+        (self.work / "wave.dat").write_text("leftover")
+        out = self.work / "out" / "local" / "p"
+        self.assertEqual(self.probe(1, False), 1)
+        self.assertNotEqual(self.probe(0, False), 0)
+        self.assertFalse(out.exists())
+        self.assertEqual(self.probe(0, True), 0)
+        self.assertEqual((out / "wave.dat").read_text(), "new")
+
+
+if __name__ == "__main__":
+    unittest.main()

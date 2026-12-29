@@ -1,0 +1,34 @@
+* Settled quiescent current and output, with (s) and without (c) the soft
+* start, same deck, EN = VIN. Unit @@ID@@
+* Rendered by ../run.py; do not edit a rendered deck.
+
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" cap_typ
+
+.options temp=@@TEMP@@ tnom=27
+
+.include "control.spice"
+.include "softstart_renamed.spice"
+
+Vref VREF 0 dc 1.2
+Vinc VINC 0 dc @@VIN@@
+Ibc IBC 0 dc 2u
+Xc VINC OUTC 0 VREF IBC VINC ldo_core_cmos5l
+Ilc OUTC 0 dc @@LOAD@@
+Vins VINS 0 dc @@VIN@@
+Ibs IBS 0 dc 2u
+Xs VINS OUTS 0 VREF IBS VINS ldo_core_cmos5l_ss
+Ils OUTS 0 dc @@LOAD@@
+
+.control
+set num_threads=1
+set numdgt=10
+@@OSDI@@
+op
+let iqc = -i(vinc) - @@LOAD@@
+let iqs = -i(vins) - @@LOAD@@
+let ssr = v(xs.ssr)
+print v(outc) v(outs) iqc iqs ssr
+.endc
+.end

@@ -36,6 +36,19 @@
       "sha256": {
         "design/sg13cmos5l/netlist/bandgap_top.spice": "10fb13281939846214a6754e51939f5fa30710187ed321b7acc2d123cc8cfe5e"
       }
+    },
+    {
+      "repo": "2AMLogic/sg13g2-ldo",
+      "commit": "300cf6612be73f5ca95165cdaf3dfd8053eab4c3",
+      "read_date": "2026-12-29",
+      "mode": "migrate",
+      "decision_record": "spec/decision-records/DR-0004-soft-start.md",
+      "local_dir": "sim/ldo-cmos5l-softstart",
+      "paths": [
+        "sim/ldo-cmos5l-pvt-sweep/startup_eval.py",
+        "sim/ldo-cmos5l-pvt-sweep/test_startup_eval.py",
+        "sim/ldo-cmos5l-pvt-sweep/testbench/tb_startup_cmos5l.spice.tmpl"
+      ]
     }
   ]
 }
