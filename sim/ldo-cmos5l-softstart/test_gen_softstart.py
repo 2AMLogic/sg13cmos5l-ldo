@@ -17,6 +17,35 @@ class Wrapper(unittest.TestCase):
                 self.assertIn(line + "\n", wrapped)
         self.assertEqual(wrapped.count("XMinss N1 INSS TAIL TAIL "), 1)
 
+    def test_candidate_2_netlist_is_current(self):
+        committed = (gen_softstart.HERE / "softstart2_core.spice").read_text()
+        self.assertEqual(committed, gen_softstart.generate2())
+
+    def test_candidate_2_changes_only_the_soft_start_cell(self):
+        """Candidate 2 is candidate 1 with its cell replaced; core and amplifier are the same."""
+        one, two = gen_softstart.generate().splitlines(), gen_softstart.generate2().splitlines()
+        def split(lines):
+            head = next(i for i, line in enumerate(lines) if "test-only soft start" in line)
+            tail = next(i for i, line in enumerate(lines) if "end soft start" in line)
+            return lines[:head], lines[head + 1:tail], lines[tail + 1:]
+        one_head, one_cell, one_tail = split(one)
+        two_head, two_cell, two_tail = split(two)
+        self.assertEqual(one_head, two_head)
+        self.assertEqual(one_tail, two_tail)
+        self.assertEqual(sum(line.startswith("X") for line in two_cell), 9)
+        for line in one_cell:
+            if line.startswith("XMssi "):
+                self.assertNotIn(line, two_cell)  # the charging mirror's gate moves to SSRBIAS
+            else:
+                self.assertIn(line, two_cell)
+
+    def test_candidate_2_capacitor_sweep_moves_only_the_ramp_capacitor(self):
+        a = gen_softstart.generate2().splitlines()
+        b = gen_softstart.generate2(gen_softstart.CSS_SIDE * 1.2 ** 0.5).splitlines()
+        self.assertEqual(len(a), len(b))
+        self.assertEqual(sum(x != y for x, y in zip(a, b)), 1)
+        self.assertIn("XCss SSR VSS", next(y for x, y in zip(a, b) if x != y))
+
     def test_changed_core_is_refused(self):
         with self.assertRaises(SystemExit):
             gen_softstart.once("no such card", "Xamp", "")

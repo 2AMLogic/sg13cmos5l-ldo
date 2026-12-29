@@ -1,12 +1,14 @@
 # ldo-cmos5l-softstart
 
-A test-only soft start around the unmodified 1.2 V core (issue #5,
-[DR-0004](../../spec/decision-records/DR-0004-soft-start.md)). `design/` is not
-changed. Every figure is **simulated**, at schematic level.
+Two test-only soft starts around the unmodified 1.2 V core (issue #5,
+[DR-0004](../../spec/decision-records/DR-0004-soft-start.md) and
+[DR-0005](../../spec/decision-records/DR-0005-soft-start-slow-bias-kick.md)).
+`design/` is not changed. Every figure is **simulated**, at schematic level.
 
 | Path | What |
 |---|---|
-| `gen_softstart.py`, `softstart_core.spice` | The wrapper: committed core plus one amplifier input and six devices |
+| `gen_softstart.py`, `softstart_core.spice` | Candidate 1: committed core plus one amplifier input and six devices |
+| `softstart2_core.spice` | Candidate 2: candidate 1 with a slow-start bias and an enable kick (nine devices) |
 | `LIMITS.md` | Pass limits, committed before the candidate was simulated |
 | `run.py`, `testbench/`, `reduce.py` | Decks, fleet submission, records |
 | `startup_eval.py` | The source's startup evaluator, unchanged |
@@ -18,10 +20,14 @@ cd sim/ldo-cmos5l-softstart
 python3 run.py stage  /tmp/ss seven quick css        # render; new directory
 python3 run.py submit /tmp/ss seven quick css        # same list; batch fleet
 python3 run.py reduce /tmp/ss <record-id> seven quick css
-python3 -m unittest                                   # evaluator and wrapper
+python3 -m unittest                                   # evaluator and wrappers
 ```
 
 Then, only if all seven points pass, `grid` (135 points) and `ext` (24).
+Candidate 2 (core `s2`) has its own campaigns at the same points:
+`seven2`, `quick2`, `css2`, and for its settled state and loop gain `dc2`
+and `lg2`, whose control rows are read from the `ldo-cmos5l-pvt-sweep`
+record of PR #13 instead of being re-run.
 A work directory is staged once: `stage` writes `manifest.json` over every
 deck, netlist and model, and `submit`, `probe` and `reduce` refuse changed
 files. Each `submit` snapshots its staged inputs and writes its KLT logs,
@@ -37,8 +43,10 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
 
 ## Result so far
 
-**Not passed, and incomplete**: see
-[records/20261229-091333-884724a.status.md](records/20261229-091333-884724a.status.md).
+- **Candidate 1: not passed**: see
+  [records/20261229-091333-884724a.status.md](records/20261229-091333-884724a.status.md).
+  It misses the start-up peak current at point 1 (15.0 mA against 10.3 mA).
+- **Candidate 2**: see the latest `records/*.summary.md`.
 
 ## How it works
 
@@ -49,3 +57,11 @@ gated by a ramp node `SSR`. The lower of `VREF` and `SSR` sets the reference.
   present output.
 - Enabled: the switch opens and a mirror of `IBIAS` charges `SSR` to `VIN`.
 - Done: the added PMOS is off. There is no clamp and no hand-over event.
+
+Candidate 2 adds two things to that. The charging mirror's gate sits on
+`SSRBIAS`, an RC on `IBIAS` (4.5 Mohm, 1 pF), so the charging current starts
+after about 10 us and grows over the next 15 us: the amplifier, which must
+bring its output down by 0.87 V at every enable, finishes that descent before
+the reference moves. And a 17 fF capacitor from `EN` to `SSR` lifts the
+reference by about 15 mV over the enable edge, which turns the pass device on
+within 2 us of a re-enable onto a charged output.

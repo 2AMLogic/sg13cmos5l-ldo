@@ -1,0 +1,87 @@
+# DR-0005: Soft start with a slow-start bias and an enable kick
+
+**Status:** proposed
+**Class:** process record (no spec row or bound is set or changed)
+**Issue:** #5
+**Supersedes:** the candidate of [DR-0004](DR-0004-soft-start.md), not its record
+
+## Context
+
+DR-0004's candidate (a second reference input, ramped from the present
+feedback voltage) removes the overshoot and the gate stress but fails the
+start-up peak current at point 1: 15.0 mA against 10.3 mA. On the bench the
+cause is the wake-up of the core's amplifier, not the ramp's slope:
+
+- While disabled, `XMen` holds `EAOUT` at `VIN`. At every enable the
+  amplifier must bring it down by about 0.87 V before the pass device
+  conducts.
+- That descent is slow when the reference stands still (about 0.05 V/us at a
+  6 mV error) and fast when the reference moves: the `Rz`-`Cc` zero feeds the
+  reference's slope through, so a 4 mV/us ramp gives 0.15 V/us on a cold
+  amplifier and 0.4 V/us on a re-enable, and a 56 mV step over the enable
+  edge drives `EAOUT` from `VIN` to 0.2 V in 0.3 us (209 mA).
+- With a ramp from the first moment, the reference runs 36 mV ahead of the
+  feedback by the time the output moves. The loop then over-corrects and the
+  pass device takes 7.6 mA more than the ramp needs.
+
+A ramp that is ten times slower cuts the excess to 1.3 mA, so the excess
+follows the slope, but a uniform slow ramp cannot meet the 150 to 600 us
+ramp clause.
+
+## Candidate
+
+Kept as a **test-only wrapper** (`sim/ldo-cmos5l-softstart/softstart2_core.spice`),
+next to DR-0004's. `design/` is not changed. It is DR-0004's wrapper with its
+soft-start cell changed in two places:
+
+- **Slow-start bias.** The charging mirror `XMssi` keeps its size, but its
+  gate is on `SSRBIAS`, tied to `IBIAS` through `XRsb` (4.5 Mohm as modelled)
+  with `XCsb` (1 pF) to `VIN`. At an enable `SSRBIAS` falls from `VIN` with a
+  4.5 us time constant, so the charging current starts after the threshold
+  delay of `XMssi` (about 10 us) and reaches its full value about 15 us later.
+  During the delay the amplifier completes its own descent with no error, and
+  the reference then never runs more than about 10 mV ahead.
+- **Enable kick.** `XCk` (about 17 fF as modelled) from `EN` to `SSR` lifts
+  the reference by about 15 mV over the enable edge. Without it a re-enable
+  onto a charged output takes 11 us to turn the pass device on, and a 1 mA
+  load on 1 uF discharges the output by 3.3 mV (clause: 1 mV). With it the
+  output turns within 2 us. The kick is a capacitive divider, so its size
+  does not depend on a resistor or capacitor corner.
+
+## Options not taken (all on the bench at point 1, DR-0004's wrapper otherwise unchanged)
+
+| Option | Result | Why not |
+|---|---|---|
+| 10 pF on `IBIAS` (slow bias) | 14.5 mA | Barely helps: the amplifier wakes a little later, the ramp does not wait |
+| PMOS pull-up on `EAOUT`, gate on `SSR` | 36.7 mA | Holds the output up, so more error accumulates before the output moves |
+| Ramp capacitor x 2 (Tramp 560 us) | 8.2 mA against 6.3 mA | The excess falls with the slope, but the bound falls faster |
+| Charging current x 0.1 (Tramp 2.8 ms) | 2.9 mA against 3.0 mA | Excess 1.3 mA, but far outside the ramp clause |
+| Charging current x 10 | 150 mA | The slope feeds straight through |
+| Slow-start bias with 0.25 to 1 Mohm | 12 to 13 mA | The resistor loads `IBIAS` while it charges (0.9 to 3.5 uA), so the amplifier wakes slowly and the error builds |
+| Slow-start bias coupled through 10 pF, no delay | 12 to 13 mA | Without the delay the ramp runs during the descent |
+| Slow-start bias alone (5 Mohm, 1 pF) | 7.2 mA start and re-enable | Passes the current clauses; re-enable drop 3.3 mV at 1 mA, fails |
+| Kick 0.025 to 0.04 pF | 17 to 295 mA | The descent overshoots the equilibrium; at ss / -40 C 0.025 pF already gives 20 mA |
+| Options rejected in DR-0004 | - | Unchanged |
+
+## Consequences and open points
+
+- **The kick has a narrow window.** At point 1 the re-enable drop is 0.89 mV
+  with 0.02 pF and the clause is 1 mV; at ss / -40 C the re-enable peak is
+  7.7 mA with 0.02 pF and 20.5 mA with 0.025 pF. The amplifier's response to
+  the kick scales with its transconductance and with `Rz`, so a resistor
+  corner can move it by about 20 %. This candidate is a bench result, not a
+  circuit to integrate; an integrated design would need a kick that is
+  closed-loop (for example a reference step that the loop itself removes).
+- The threshold delay of `XMssi` is part of the design: at a corner where its
+  threshold exceeds the `IBIAS` swing the ramp current falls exponentially.
+  The DR-0004 wrapper has the same dependence.
+- The enable edge's own coupling (about 5 mV) adds to the kick.
+- `XMen`, `XMbdis` and the wrapper's inverter and switch devices see the full
+  supply between gate and source, as in DR-0004. The bench does not measure
+  or limit them.
+- The core itself is unstable at 50 mA and 0.33 uF with ESR 0 (PR #13 loop
+  gain: phase margin -18 deg). A soft start cannot pass that point.
+
+## Results
+
+See the record named in `sim/ldo-cmos5l-softstart/README.md`.

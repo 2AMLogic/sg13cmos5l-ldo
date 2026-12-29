@@ -128,6 +128,60 @@ class Grading(unittest.TestCase):
                 self.assertEqual(out.read_text().splitlines()[1], line)
 
 
+class Candidate2(unittest.TestCase):
+    """The ``2`` campaigns run candidate 2 (``s2``) at candidate 1's points."""
+
+    def test_same_points_as_candidate_1(self):
+        for two, one in (("seven2", "seven"), ("quick2", "quick"), ("css2", "css")):
+            a = [u for u in run.units(two) if u["core"] == "s2"]
+            b = [u for u in run.units(one) if u["core"] == "ss"]
+            self.assertEqual(len(a), len(b))
+            for x, y in zip(a, b):
+                self.assertEqual({k: v for k, v in x.items() if k not in ("id", "core")},
+                                 {k: v for k, v in y.items() if k not in ("id", "core")})
+                self.assertIn("-s2-", x["id"])
+        self.assertEqual((len(run.units("seven2")), len(run.units("quick2")),
+                          len(run.units("css2")), len(run.units("dc2")), len(run.units("lg2"))),
+                         (7, 7, 14, 270, 90))
+        self.assertTrue(all(u["core"] == "s2" for c in ("seven2", "quick2", "css2", "dc2", "lg2")
+                            for u in run.units(c)))
+
+    def test_candidate_2_decks_and_names(self):
+        u = unit("seven2")
+        deck, outputs = run.render(u, Path("."), mock.Mock(osdi=[]))
+        self.assertIn('.include "softstart2_core.spice"', deck)
+        self.assertIn("v(xtop.ssr)", deck)
+        self.assertEqual(outputs, ["wave.dat"])
+        v = next(x for x in run.units("css2") if x["css"] == 1.2)
+        self.assertEqual(run.netlist_name(v), "softstart2_css120.spice")
+        self.assertEqual(run.netlist_name(unit("css", 0)), "softstart_css80.spice")
+        self.assertEqual(run.netlist_name(unit("seven")), "softstart_core.spice")
+        d = unit("dc2")
+        fields = {k: "" for k in ("ID", "MOS", "RES", "TEMP", "VIN", "OSDI")}
+        text = run.fill("dc.spice.tmpl", {**fields, "LOAD": repr(d["load"]), "SSNL": run.renamed(d)})
+        self.assertIn('.include "softstart2_renamed.spice"', text)
+        self.assertEqual(run.renamed(unit("dc")), "softstart_renamed.spice")
+
+    def test_candidate_2_trace_keeps_its_ramp_column(self):
+        u = unit("seven2")
+        row = reduce.startup_row(u, trace(u))
+        self.assertEqual(row["verdict"], "pass")
+        with self.assertRaises(ValueError):
+            reduce.startup_row(u, {k: v for k, v in trace(u).items() if k != "ssr"})
+
+    def test_candidate_2_loop_gain_pairs_with_the_recorded_control(self):
+        """Without a re-run control, the #13 record's control rows are paired and named."""
+        rows = reduce.control_loopgain()
+        self.assertEqual(len(rows), 810)
+        self.assertEqual(rows[0]["core"], "c")
+        self.assertIsInstance(rows[0]["miss"], int)
+        mine = dict(rows[0], core="s2")
+        summary = "\n".join(reduce.lg_summary([mine], "lg2"))
+        self.assertIn("not re-run", summary)
+        self.assertIn("- 1 paired conditions", summary)
+        self.assertIn("new misses 0, removed 0", summary)
+
+
 class Staged(unittest.TestCase):
     """A hand-made staged directory with one finished fleet DC unit."""
 
