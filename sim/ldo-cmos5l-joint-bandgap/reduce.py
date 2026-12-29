@@ -350,7 +350,14 @@ def summarize(data: dict[str, list[dict]], add) -> None:
         add("\n## Monte Carlo\n")
         add(f"VIN 3.30 V, no load unless stated; base seed {run.SEED}, seed per deck in the CSV. "
             "`mmoff`/`mmon`: mismatch sections, typ global, mm_ok 0/1. `global`: global "
-            "statistical sections, mm_ok 0. `joint`: global plus mismatch.\n")
+            "statistical sections, mm_ok 0. `joint`: global plus mismatch. `jointrt`: as "
+            "`joint` but resistors carry mismatch only (`res_typ_mismatch`).\n")
+        add("**Read `jointrt` as the joint spread.** The PDK's `res_stat` draws its "
+            "resistor process spread separately for every resistor (with mm_ok 0 it "
+            "moves the ideal-reference output far more than mismatch does), so the "
+            "divider does not track in `global` and `joint`; those two are upper "
+            "bounds. `jointrt` in turn omits resistor process spread, which the 45 "
+            "corners cover.\n")
         add("| config | temp | draws | VREF mean V / sigma mV | VOUT joint mean V / sigma mV | "
             "VOUT ideal mean / sigma mV | VOUT - 1.5 VREF mean / sigma mV | joint outside +/-2 % | "
             "ideal outside |\n|---|---|---|---|---|---|---|---|---|")
@@ -374,7 +381,7 @@ def summarize(data: dict[str, list[dict]], add) -> None:
             if rows:
                 lo, hi = rng(rows, "vout_joint_0ma_v")
                 add(f"\n- `{key}` VOUT joint spread (max - min): {(hi - lo) * 1e3:.6g} mV")
-        part = {(r["seed"], r["draw"], r["temp"]): r for r in mc if r["config"] == "joint"}
+        part = {(r["seed"], r["draw"], r["temp"]): r for r in mc if r["config"] == "jointrt"}
         for temp in (-40, 125):
             pairs = [(r, part[(s, n, 27)]) for (s, n, t), r in part.items()
                      if t == temp and (s, n, 27) in part]
@@ -384,9 +391,9 @@ def summarize(data: dict[str, list[dict]], add) -> None:
                     add(f"- same part, {label} at {temp} C minus at 27 C: mean "
                         f"{st.fmean(d):.2f} mV, sigma {st.pstdev(d):.2f} mV, range {min(d):.2f} "
                         f"to {max(d):.2f} mV ({len(d)} parts)")
-        rows = [r for r in mc if r["config"] == "joint"]
+        rows = [r for r in mc if r["config"] == "jointrt"]
         d = [r["vout_joint_50ma_v"] - r["vout_joint_0ma_v"] for r in rows]
-        add(f"- 50 mA against no load, joint draws: {min(d) * 1e3:.3f} to {max(d) * 1e3:.3f} mV")
+        add(f"- 50 mA against no load, jointrt draws: {min(d) * 1e3:.3f} to {max(d) * 1e3:.3f} mV")
         bad = [r for r in mc if not 0.9 < r["vref_v"] < 1.5]
         add(f"- draws with VREF outside 0.9..1.5 V (degenerate solution): {len(bad)}")
 

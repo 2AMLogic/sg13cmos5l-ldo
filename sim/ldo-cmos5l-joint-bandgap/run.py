@@ -54,11 +54,15 @@ MC_CONFIGS = {
     "mmon": ("cornerMOShv.lib", "mos_tt_mismatch", "res_typ_mismatch", "typ", 1),
     "global": ("cornerMOShv.lib", "mos_tt_stat", "res_stat", "stat", 0),
     "joint": ("joint_mos_mc.lib", "mos_tt_stat_mm", "res_stat_mismatch", "stat", 1),
+    # As `joint`, but resistors carry mismatch only: the PDK's res_stat redraws
+    # its process spread for every resistor, which does not track in a ratio.
+    "jointrt": ("joint_mos_mc.lib", "mos_tt_stat_mm", "res_typ_mismatch", "stat", 1),
 }
 #: (config, temp) -> decks of DRAWS_PER_DECK draws
 DRAWS_PER_DECK = 100
 MC_DECKS = {("mmoff", 27): 1, ("mmon", 27): 5, ("global", 27): 5,
-            ("joint", 27): 20, ("joint", -40): 5, ("joint", 125): 5}
+            ("joint", 27): 20, ("joint", -40): 5, ("joint", 125): 5,
+            ("jointrt", 27): 20, ("jointrt", -40): 5, ("jointrt", 125): 5}
 BENCHES = ("dc", "psrr", "startup", "loadstep", "mc")
 CHUNK = 120
 
@@ -156,7 +160,7 @@ def units() -> list[dict]:
                         "temp": temp, "vin": 3.30,
                         # joint decks share seeds across temperature: draw i of
                         # deck k is the same simulated part at -40, 27 and 125 C.
-                        "seed": SEED + k + (0 if config == "joint" else 1000 * n),
+                        "seed": SEED + k + (0 if config.startswith("joint") else 1000 * n),
                         "draws": DRAWS_PER_DECK})
     return out
 
