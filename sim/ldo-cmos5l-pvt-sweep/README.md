@@ -20,6 +20,7 @@ source sim/env.sh
 cd sim/ldo-cmos5l-pvt-sweep
 python3 run.py probe                                  # one corner, local ngspice
 python3 run.py grid --wait 600 --out /tmp/ldo-grid    # the campaign, batch fleet
+python3 run.py grid corners --wait 600 --out /tmp/ldo-grid  # DC, loop gain, input range
 python3 run.py reduce /tmp/ldo-grid <record-id>     # write records/<record-id>.*
 ```
 
@@ -57,7 +58,7 @@ the outer loop closed at DC through an inductor and AC-grounded.
 | Loop gain | series break at FB, AC 1 Hz..10 GHz | the same, x VIN 2.97/3.30/3.63 x ESR 0/0.5 ohm x load 0/1/50 mA x C 0.33/1/4.7 uF |
 | PSRR | 1 V AC on VIN, 1 Hz..100 MHz | as loop gain |
 | Cc value | loop gain with XCc width x 0.8, 0.9, 1.1, 1.2 | 45 points, VIN 3.30 V, ESR 0 |
-| Amplifier input range | amplifier alone, input 0.30..2.40 V, output held at VIN - 1.0 V | 5 MOS x 3 temp x 3 VIN, res_typ |
+| Amplifier input range | amplifier alone, input 0.30..2.40 V, output held at VIN - 1.0 V | 5 MOS x 3 temp x 3 VIN, res_typ (`grid corners`: x 3 res) |
 
 Limits of the method:
 

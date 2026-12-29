@@ -22,7 +22,7 @@ from dc_metrics import read_wrdata
 VOUT, BAND = 1.8, 0.02
 DROPOUT_MAX, LINE_MAX, LOADREG_MAX, IQ_MAX = 0.300, 5.0, 1.0, 30e-6
 PSRR_1K, PSRR_100K, PM_MIN, GM_MIN = 50.0, 20.0, 45.0, 10.0
-CM_REF, CM_NEED = 0.9, (1.13, 1.27)
+CM_REF, CM_NEED, CM_VREF = 0.9, (1.13, 1.27), 1.2
 LOAD_NAME = ("0mA", "1mA", "50mA")
 COUT_NAME = ("0.33uF", "1uF", "4.7uF")
 
@@ -111,7 +111,7 @@ def cm_rows(unit, out: Path) -> tuple[list[dict], dict]:
         words = line.split()
         if words[:1] == ["CM"]:
             vcm, off, tail, idd, vo, gain = map(float, words[1:7])
-            points.append({**{k: unit[k] for k in ("mos", "temp", "vin")}, "vcm_v": vcm,
+            points.append({**{k: unit[k] for k in ("mos", "res", "temp", "vin")}, "vcm_v": vcm,
                            "offset_mv": off * 1e3, "tail_v": tail, "idd_ua": idd * 1e6,
                            "out_v": vo, "gain_db": gain})
     if len(points) != len(run.VCM):
@@ -130,13 +130,15 @@ def cm_rows(unit, out: Path) -> tuple[list[dict], dict]:
         lo -= 1
     while hi < len(points) - 1 and points[hi + 1]["ok"]:
         hi += 1
-    summary = {**{k: unit[k] for k in ("mos", "temp", "vin")},
+    summary = {**{k: unit[k] for k in ("mos", "res", "temp", "vin")},
                "vcm_ok_min_v": points[lo]["vcm_v"] if ref["ok"] else None,
                "vcm_ok_max_v": points[hi]["vcm_v"] if ref["ok"] else None,
                "gain_db_at_1v2": at([[p["vcm_v"], p["gain_db"]] for p in points], 1.2)[1]}
     summary["covers_1v13_1v27"] = int(
         ref["ok"] and summary["vcm_ok_min_v"] <= CM_NEED[0]
         and summary["vcm_ok_max_v"] >= CM_NEED[1])
+    summary["covers_1v2"] = int(
+        ref["ok"] and summary["vcm_ok_min_v"] <= CM_VREF <= summary["vcm_ok_max_v"])
     return points, summary
 
 
@@ -231,7 +233,7 @@ def reduce(work: Path, record: str) -> None:
              "Coverage (units with a result / units planned): " +
              ", ".join(f"{k} {a}/{b}" for k, (a, b) in total.items()) +
              f". **{len(missing)} of {len(units)} planned units have no result** "
-             f"(listed in `{record}.not-run.txt`).", "",
+             + (f"(listed in `{record}.not-run.txt`)." if missing else "(none missing)."), "",
              "## DC, redrawn core (5 MOS x 3 res x 3 temp planned)", "",
              "| quantity | limit (draft) | min .. max | misses |", "|---|---|---|---|"]
 
@@ -302,42 +304,50 @@ def reduce(work: Path, record: str) -> None:
               "trace end 10 dB under unity): " +
               "; ".join(f"{k}: {v}" for k, v in sorted(counts.items())) + "."]
 
-    lines += ["", "## Compensation capacitor value sweep (XCc width; its model has no corners)", "",
-              "ESR 0, VIN 3.30 V, 45 points planned per cell. Entry: worst PM deg / worst GM dB / misses/points run.",
-              "", "| load | C | 0.8 | 0.9 | 1.0 | 1.1 | 1.2 |", "|---|---|---|---|---|---|---|"]
-    for load in LOAD_NAME:
-        for cout in COUT_NAME:
-            cells = []
-            for cc in (0.8, 0.9, 1.0, 1.1, 1.2):
-                s = [r for r in nlg if (r["load"], r["cout"], r["esr"], r["vin"], r["cc"])
-                     == (load, cout, 0.0, 3.30, cc)]
-                pm = [r["pm_min_deg"] for r in s if r["pm_min_deg"] is not None]
-                gm = [r["gm_db"] for r in s if r["gm_db"] is not None]
-                cells.append(f"{min(pm):.1f} / {min(gm):.1f} / {sum(r['miss'] for r in s)}/{len(s)}"
-                             if pm and gm else "n/a")
-            lines.append(f"| {load} | {cout} | " + " | ".join(cells) + " |")
+    if any(r["cc"] != 1.0 for r in nlg):
+        lines += ["", "## Compensation capacitor value sweep (XCc width; its model has no corners)", "",
+                  "ESR 0, VIN 3.30 V, 45 points planned per cell. Entry: worst PM deg / worst GM dB / misses/points run.",
+                  "", "| load | C | 0.8 | 0.9 | 1.0 | 1.1 | 1.2 |", "|---|---|---|---|---|---|---|"]
+        for load in LOAD_NAME:
+            for cout in COUT_NAME:
+                cells = []
+                for cc in (0.8, 0.9, 1.0, 1.1, 1.2):
+                    s = [r for r in nlg if (r["load"], r["cout"], r["esr"], r["vin"], r["cc"])
+                         == (load, cout, 0.0, 3.30, cc)]
+                    pm = [r["pm_min_deg"] for r in s if r["pm_min_deg"] is not None]
+                    gm = [r["gm_db"] for r in s if r["gm_db"] is not None]
+                    cells.append(f"{min(pm):.1f} / {min(gm):.1f} / {sum(r['miss'] for r in s)}/{len(s)}"
+                                 if pm and gm else "n/a")
+                lines.append(f"| {load} | {cout} | " + " | ".join(cells) + " |")
 
-    lines += ["", "## PSRR, redrawn core", "",
-              "| load | C | ESR | 1 kHz min (dB, > 50) | misses | 100 kHz min (dB, > 20) | misses |",
-              "|---|---|---|---|---|---|---|"]
-    for load in LOAD_NAME:
-        for cout in COUT_NAME:
-            for esr in run.ESRS:
-                s = [r for r in npsrr if (r["load"], r["cout"], r["esr"]) == (load, cout, esr)]
-                if not s:
-                    lines.append(f"| {load} | {cout} | {esr} | not run | - | - | - |")
-                    continue
-                lines.append(
-                    f"| {load} | {cout} | {esr} | {min(r['psrr_db_1khz'] for r in s):.2f} | "
-                    f"{sum(r['psrr_db_1khz'] <= PSRR_1K for r in s)}/{len(s)} | "
-                    f"{min(r['psrr_db_100khz'] for r in s):.2f} | "
-                    f"{sum(r['psrr_db_100khz'] <= PSRR_100K for r in s)}/{len(s)} |")
+    if npsrr:
+        lines += ["", "## PSRR, redrawn core", "",
+                  "| load | C | ESR | 1 kHz min (dB, > 50) | misses | 100 kHz min (dB, > 20) | misses |",
+                  "|---|---|---|---|---|---|---|"]
+        for load in LOAD_NAME:
+            for cout in COUT_NAME:
+                for esr in run.ESRS:
+                    s = [r for r in npsrr if (r["load"], r["cout"], r["esr"]) == (load, cout, esr)]
+                    if not s:
+                        lines.append(f"| {load} | {cout} | {esr} | not run | - | - | - |")
+                        continue
+                    lines.append(
+                        f"| {load} | {cout} | {esr} | {min(r['psrr_db_1khz'] for r in s):.2f} | "
+                        f"{sum(r['psrr_db_1khz'] <= PSRR_1K for r in s)}/{len(s)} | "
+                        f"{min(r['psrr_db_100khz'] for r in s):.2f} | "
+                        f"{sum(r['psrr_db_100khz'] <= PSRR_100K for r in s)}/{len(s)} |")
 
-    lines += ["", "## Amplifier input range (5 MOS x 3 temp x 3 supply planned, res_typ)", ""]
+    n_cm = sum(u["bench"] == "cminput" for u in units)
+    res_run = sorted({r["res"] for r in cmsum})
+    lines += ["", f"## Amplifier input range ({n_cm} points planned: MOS x res x temp x supply; "
+              f"resistor corners with a result: {', '.join(res_run) or 'none'})", ""]
     if cmsum:
         lines += ["Sweep 0.30 .. 2.40 V in 0.05 V steps. A step passes if, against 0.90 V: gain "
                   "within 3 dB, systematic offset within 1 mV, supply current within 5 %, "
-                  "output held.", "",
+                  "output (at supply - 1.0 V) within 10 mV. The range is the contiguous "
+                  "passing run around 0.90 V.", "",
+                  f"- points whose passing range covers 1.2 V: "
+                  f"{sum(r['covers_1v2'] for r in cmsum)}/{len(cmsum)} run",
                   f"- points whose passing range covers 1.13 .. 1.27 V: "
                   f"{sum(r['covers_1v13_1v27'] for r in cmsum)}/{len(cmsum)} run",
                   f"- highest passing input (V): {extreme(cmsum, 'vcm_ok_max_v', 'min')}",
@@ -346,33 +356,34 @@ def reduce(work: Path, record: str) -> None:
     else:
         lines.append("Not run.")
 
-    lines += ["", "## Before / after: inherited core (0.9 V) vs redrawn (1.2 V)", "",
-              "Only the units with a result on both sides are paired. VIN 3.30 V, ESR 0, "
-              "1 uF.", "",
-              "| quantity | pairs | redrawn - inherited, per point (min .. max) |", "|---|---|---|"]
+    if any(r["core"] == "inherited" for r in dc + lg + psrr):
+        lines += ["", "## Before / after: inherited core (0.9 V) vs redrawn (1.2 V)", "",
+                  "Only the units with a result on both sides are paired. VIN 3.30 V, ESR 0, "
+                  "1 uF.", "",
+                  "| quantity | pairs | redrawn - inherited, per point (min .. max) |", "|---|---|---|"]
 
-    def pair(label, rows, key):
-        ident = lambda r: (r["mos"], r["res"], r["temp"])
-        base = {ident(r): r[key] for r in rows if r["core"] == "inherited"}
-        d = [r[key] - base[ident(r)] for r in rows
-             if r["core"] == "redrawn" and ident(r) in base
-             and r[key] is not None and base[ident(r)] is not None]
-        lines.append(f"| {label} | {len(d)} | " +
-                     (f"{min(d):+.3f} .. {max(d):+.3f} |" if d else "not run |"))
+        def pair(label, rows, key):
+            ident = lambda r: (r["mos"], r["res"], r["temp"])
+            base = {ident(r): r[key] for r in rows if r["core"] == "inherited"}
+            d = [r[key] - base[ident(r)] for r in rows
+                 if r["core"] == "redrawn" and ident(r) in base
+                 and r[key] is not None and base[ident(r)] is not None]
+            lines.append(f"| {label} | {len(d)} | " +
+                         (f"{min(d):+.3f} .. {max(d):+.3f} |" if d else "not run |"))
 
-    pair("Iq no load (uA)", dc, "iq_ua_0mA_3.30V")
-    pair("divider current (uA)", dc, "i_divider_ua")
-    pair("dropout 50 mA (V)", dc, "dropout_v_50mA")
-    for load in LOAD_NAME:
-        a = [r for r in lg if r["cc"] == 1.0 and
-             (r["load"], r["cout"], r["esr"], r["vin"]) == (load, "1uF", 0.0, 3.30)]
-        for key, label in (("dc_gain_db", "DC gain (dB)"), ("pm_min_deg", "PM (deg)"),
-                           ("gm_db", "GM (dB)")):
-            pair(f"{label}, {load}", a, key)
-        b = [r for r in psrr if
-             (r["load"], r["cout"], r["esr"], r["vin"]) == (load, "1uF", 0.0, 3.30)]
-        pair(f"PSRR 1 kHz (dB), {load}", b, "psrr_db_1khz")
-        pair(f"PSRR 100 kHz (dB), {load}", b, "psrr_db_100khz")
+        pair("Iq no load (uA)", dc, "iq_ua_0mA_3.30V")
+        pair("divider current (uA)", dc, "i_divider_ua")
+        pair("dropout 50 mA (V)", dc, "dropout_v_50mA")
+        for load in LOAD_NAME:
+            a = [r for r in lg if r["cc"] == 1.0 and
+                 (r["load"], r["cout"], r["esr"], r["vin"]) == (load, "1uF", 0.0, 3.30)]
+            for key, label in (("dc_gain_db", "DC gain (dB)"), ("pm_min_deg", "PM (deg)"),
+                               ("gm_db", "GM (dB)")):
+                pair(f"{label}, {load}", a, key)
+            b = [r for r in psrr if
+                 (r["load"], r["cout"], r["esr"], r["vin"]) == (load, "1uF", 0.0, 3.30)]
+            pair(f"PSRR 1 kHz (dB), {load}", b, "psrr_db_1khz")
+            pair(f"PSRR 100 kHz (dB), {load}", b, "psrr_db_100khz")
 
     with open(records / f"{record}.summary.md", "x") as handle:
         handle.write("\n".join(lines) + "\n")
