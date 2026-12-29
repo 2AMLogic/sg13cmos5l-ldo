@@ -1033,10 +1033,17 @@ def render_markdown(record: dict) -> str:
         f"- ngspice: {env['ngspice']}",
         (f"- PDK: {env['pdk'].get('name')} {env['pdk'].get('variant')} "
          f"({env['pdk'].get('version')}, via {env['pdk'].get('discovered_via')})"),
+    ]
+    for rel, digest in (env["pdk"].get("file_sha256") or {}).items():
+        lines.append(f"  - `{rel}` sha256 `{digest}`")
+    lines += [
         f"- Python: {env['python']} on {env['platform']}",
         f"- git: {env['git'].get('short')} on {env['git'].get('branch')}"
         + (" (dirty)" if env["git"].get("dirty") else ""),
     ]
+    if env.get("batch"):
+        lines.append(f"- Batch job: `{env['batch'].get('job_id')}` "
+                     "(model and OSDI files above staged with the job)")
     toolchain = env.get("toolchain") or {}
     if toolchain.get("pinned"):
         state = "satisfied" if toolchain.get("conforms") else "DRIFTED"

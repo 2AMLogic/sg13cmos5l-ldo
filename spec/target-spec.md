@@ -1,12 +1,15 @@
 # Target specification
 
 This file holds the only target table for this block. The reasons behind it are
-in [`DR-0001`](decision-records/DR-0001-target-spec.md), which also carries the
+in [`DR-0002`](decision-records/DR-0002-target-spec.md), which also carries the
 record status. While that record reads `proposed`, **no row is ratified**.
 
-A row is a target, not a result. No circuit exists in this repo yet, so **no row
-has compliance evidence here**. Evidence cited from a sibling repo was taken on
-the inherited core with a 0.90 V ideal reference. This block uses 1.2 V.
+A row is a target, not a result. **No row has compliance evidence here.** The
+core is in `design/sg13cmos5l/`, and a partial 1.2 V record of it
+([253 of 945 units](../sim/ldo-cmos5l-pvt-sweep/records/20261229-001006-e4c63bf.summary.md))
+is not graded against this table. The evidence listed below was taken in sibling
+repos; the regulator figures there are for the inherited core with a 0.90 V ideal
+reference. This block uses 1.2 V.
 
 ## Conditions that apply to every row
 
@@ -34,7 +37,7 @@ mismatch (`mm_ok=1` on each transistor card) and is read at mean ± 3σ.
 
 ## Table
 
-Status: **proposed** means DR-0001 proposes this target for ratification.
+Status: **proposed** means DR-0002 proposes this target for ratification.
 **Open** means unratified; the missing evidence is named in the next section.
 No stretch value is proposed for ratification, and no stretch value is a pass
 gate.
@@ -46,7 +49,7 @@ gate.
 | 2b | Output, regulator plus reference | no number set | — | As 2a, with the pinned sg13cmos5l-bandgap output in place of the ideal source | statistical | [BG] | Open |
 | 3 | Reference input | 1.2 V nominal, from sg13cmos5l-bandgap | — | typ, 27 °C, V_IN = 3.30 V | corner | [BG]: 1.19696 V simulated | proposed |
 | 4 | Load | 0–50 mA, no external preload | 100 mA | DC and dynamic, over the stability window | corner | [G2], [GF] | Open |
-| 5 | Dropout at 50 mA | < 300 mV, worst corner | < 200 mV | V_IN − V_OUT where V_OUT has fallen 1 % from its value at V_IN = 3.30 V, 50 mA; V_IN swept downward; corner acceptance as in DR-0001, "Dropout" | corner | [G2] ratified the target; definition from [G2-12] | proposed |
+| 5 | Dropout at 50 mA | < 300 mV, worst corner | < 200 mV | V_IN − V_OUT where V_OUT has fallen 1 % from its value at V_IN = 3.30 V, 50 mA; V_IN swept downward; corner acceptance as in DR-0002, "Dropout" | corner | [G2] ratified the target; definition from [G2-12] | proposed |
 | 6 | Line regulation | < 5 mV/V | — | V_IN 2.97–3.63 V, at 1 mA and at 50 mA | corner | [GF] | Open |
 | 7 | Load regulation | < 1 % (18 mV), inside the row 2a window | — | 0–50 mA, at each V_IN | corner | [G2], [GF] | Open |
 | 8 | Load transient | ≤ 150 mV peak; back within ±1 % in ≤ 20 µs | ≤ 100 mV peak | 1 ↔ 50 mA, 1 µs edges; C_eff 0.33–4.7 µF; ESR 0–500 mΩ | corner | [GF] | Open |
@@ -68,16 +71,16 @@ gate.
 | 2b | Reference alone: ±5.59 % (3σ), untrimmed; its mismatch run omits the bipolar term [BG] | A trimmed bandgap line with its Monte Carlo, then a number set by a new record, then a joint run |
 | 3 | 1.19696 V nominal; 1.18874–1.20039 V over corners [BG] | None for the interface value. Accuracy is rows 2a and 2b |
 | 4 | DC regulation at 0–50 mA [G2-7] | Dynamic evidence that passes at 0 mA and across the window. The inherited core fails phase margin at 0 mA [G2-15], and misses the PSRR target there at one sampled point (rows 9 and 14). Stretch (100 mA): no evidence |
-| 5 | 255 mV interpolated, 258 mV upper bound, 45/45 corners, 0.90 V reference [G2-DO] | **Re-measurement with the 1.2 V reference on this core.** See DR-0001, "Dropout". Stretch: not met |
+| 5 | 255 mV interpolated, 258 mV upper bound, 45/45 corners, 0.90 V reference [G2-DO] | **Re-measurement with the 1.2 V reference on this core.** See DR-0002, "Dropout". Stretch: not met |
 | 6 | Worst 0.244 mV/V at 0 mA, 0.176 at 25 mA and 0.178 at 50 mA; 45 corners, 0.90 V reference [G2-R5] | Re-measurement on this core with the 1.2 V reference, adding the 1 mA point, which was not sampled |
 | 7 | Worst 0.024 %, 0–50 mA at V_IN = 2.97, 3.30 and 3.63 V; 45 corners, 0.90 V reference [G2-R5] | Re-measurement on this core with the 1.2 V reference |
 | 8 | none | A transient bench |
 | 9 | 53.6–57.4 dB at 1 kHz, 33.2–37.0 dB at 100 kHz at 1 mA, 1 µF, 0 Ω, 3.30 V [G2-7]; 43.55 dB at 1 kHz at 0 mA, 3.45 µF, 0 Ω [G2-15] | The window on this core, with a capacitance sweep. The inherited core misses at 0 mA |
 | 10 | Worst 24.50 µA at no load and 24.67 µA at 50 mA, including the bias sink; 45 corners, 0.90 V reference, no current limiter [G2-R7] | Re-measurement at 0 and 50 mA on this core with the 1.2 V reference, including any limiter and soft start |
 | 11 | 2.00–2.26 µA before the enable edge in transient runs over 135 points, including the bias sink [G2-SU] | A settled off-state DC bench, including the pass-device leakage at 125 °C |
-| 12 | none; no limiter exists | A limiter, its corner grid and its Monte Carlo. For survival, the thermal and safe-operating-area evidence or integration conditions in DR-0001, "Short survival" |
+| 12 | none; no limiter exists | A limiter, its corner grid and its Monte Carlo. For survival, the thermal and safe-operating-area evidence or integration conditions in DR-0002, "Short survival" |
 | 13 | Inherited core fails 135 of 135 points on overshoot and monotonicity; every point settles within 3 ms [G2-SU] | A soft start and its bench over the load, capacitor and ESR window |
-| 14 | No pass at any point. At 1 mA, 1 µF, 0 Ω, 3.30 V, phase and gain margin are each 0 passes and 45 ambiguous [G2-CH]: loop gain is still above unity at the 10 GHz sweep ceiling. The 53.9–76.9° and ≥ 13.9 dB in [G2-7] are superseded first-crossing readings at that point. Misses elsewhere in the window [G2-15] | A bench that rules out further crossings above the sweep (DR-0001, "Stability"); then the window on this core with the 1.2 V reference and a compensation-capacitor sweep |
+| 14 | No pass at any point. At 1 mA, 1 µF, 0 Ω, 3.30 V, phase and gain margin are each 0 passes and 45 ambiguous [G2-CH]: loop gain is still above unity at the 10 GHz sweep ceiling. The 53.9–76.9° and ≥ 13.9 dB in [G2-7] are superseded first-crossing readings at that point. Misses elsewhere in the window [G2-15] | A bench that rules out further crossings above the sweep (DR-0002, "Stability"); then the window on this core with the 1.2 V reference and a compensation-capacitor sweep |
 | 15 | Inherited flow output 212.98 × 281.18 µm (0.060 mm²), no limiter or soft start [G2-LY]; that page also gives an older 163.10 µm width | A layout of this block |
 | 16 | none | Layout, DRC, LVS and extraction of this block |
 

@@ -1,0 +1,22 @@
+{
+  "name": "smoke",
+  "netlist": "smoke.spice",
+  "description": "One DC point of an sg13_hv_pmos, an rhigh and a cap_cmomi, plus a short AC run that reads the capacitance.",
+  "claim": "The pinned PDK's MOS, resistor and MoM capacitor models load and solve. cap_cmomi at w=170u l=30u is within 2 % of 5.5 pF (the model's value; not silicon).",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.0,
+  "temperatures_c": [27],
+  "corners": ["tt"],
+  "analyses": ["op", "ac lin 1 1meg 1meg"],
+  "measure": {
+    "i_pass_a": "abs(op1.vd#branch)",
+    "r_rhigh_ohm": "3.3 / abs(op1.vr#branch)",
+    "c_cmomi_f": "abs(imag(ac1.vc#branch)) / (2 * 3.14159265358979 * 1e6)"
+  },
+  "corner_sensitive": ["i_pass_a", "r_rhigh_ohm"],
+  "checks": {
+    "i_pass_a": {"min": 1e-6},
+    "r_rhigh_ohm": {"min": 1.0},
+    "c_cmomi_f": {"min": 5.39e-12, "max": 5.61e-12}
+  }
+}

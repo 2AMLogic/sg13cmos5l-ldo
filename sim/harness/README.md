@@ -177,6 +177,19 @@ stderr and exits 1. A recorded run still writes its error record first.
   "characterization", "data_provenance": "..."}`; its successful report reads
   `CHARACTERIZED` (status `characterized`), never "all spec checks satisfied".
 
+## Changes made in this repo
+
+- `pdk.py`: one model library per device family (`model_libs`), compiled
+  models (`osdi`), a required sibling PDK (`sibling`), and the installed
+  revision read the same way `sim/env.sh` reads it.
+- `corners.py`: every corner names one MOS, resistor and capacitor section.
+- `runner.py`: decks name `models/`, `osdi/` and the netlist by relative path
+  (`stage_inputs`).
+- `batch.py`: a grid runs on the batch fleet as a `klt sim` deck list
+  (`--backend`).
+- `testbench.py` / `cli.py`: `corner_sensitive` lists the measurements
+  `selftest` requires to move with the corner.
+
 ## Running it
 
 From `sim/`:

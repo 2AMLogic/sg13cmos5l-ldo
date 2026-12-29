@@ -1,4 +1,4 @@
-# DR-0001: Target specification
+# DR-0002: Target specification
 
 - **Status**: proposed
 - **Date**: 2026-12-28
@@ -133,8 +133,8 @@ gate-to-body, which stress the same oxide. No overshoot waiver is granted.
 
 **Consequences.** Row 1 stays open. The inherited core does not meet it, and
 meeting it needs circuit work (gate clamps, or a different disable scheme) that
-may cost area and current. That work belongs with the core migration (#3) and
-soft start (#5) or a follow-up issue. New HV NMOS devices use L ≥ 0.6 µm.
+may cost area and current. The core migration (#3) did not include it. That work
+belongs with soft start (#5) or a follow-up issue. New HV NMOS devices use L ≥ 0.6 µm.
 
 **Rejected.**
 

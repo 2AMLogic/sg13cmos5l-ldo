@@ -71,7 +71,7 @@ using IHP SG13CMOS5L, not just this repo.
 
 The target table is in [`spec/target-spec.md`](spec/target-spec.md), and only
 there. Each row has a source, a test condition, a type and a status. The reasons
-are in [`DR-0001`](spec/decision-records/DR-0001-target-spec.md), which is
+are in [`DR-0002`](spec/decision-records/DR-0002-target-spec.md), which is
 `proposed`: no row is ratified yet. No row has compliance evidence in this repo.
 
 A separate EE reviewer and a separate market reviewer, neither the author of the

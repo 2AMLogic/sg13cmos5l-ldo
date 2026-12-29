@@ -1,0 +1,27 @@
+{
+  "_comment": "Reuse of the SG13CMOS5L regulator core from 2AMLogic/sg13g2-ldo (decision record 0001). Paths are read at the pinned commit. `migrate` files are copies in this tree and are changed here from now on. Bump only with a decision record naming the old and new commit.",
+  "schema_version": 1,
+  "sources": [
+    {
+      "repo": "2AMLogic/sg13g2-ldo",
+      "commit": "300cf6612be73f5ca95165cdaf3dfd8053eab4c3",
+      "read_date": "2026-12-28",
+      "mode": "migrate",
+      "decision_record": "spec/decision-records/DR-0001-migrate-sg13cmos5l-ldo-core.md",
+      "paths": [
+        "design/xschemrc",
+        "design/sg13cmos5l/ldo_core_cmos5l.sch",
+        "design/sg13cmos5l/ldo_core_cmos5l.sym",
+        "design/sg13cmos5l/ldo_erramp_cmos5l.sch",
+        "design/sg13cmos5l/ldo_erramp_cmos5l.sym",
+        "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice",
+        "design/sg13cmos5l/netlist/ldo_erramp_cmos5l.spice",
+        "sim/ldo-cmos5l-pvt-sweep/ac_metrics.py",
+        "sim/ldo-cmos5l-pvt-sweep/dc_metrics.py",
+        "sim/ldo-cmos5l-pvt-sweep/testbench/tb_dcsweep_cmos5l.spice.tmpl",
+        "sim/ldo-cmos5l-pvt-sweep/testbench/tb_loopgain_cmos5l.spice.tmpl",
+        "sim/ldo-cmos5l-pvt-sweep/testbench/tb_psrr_cmos5l.spice.tmpl"
+      ]
+    }
+  ]
+}
