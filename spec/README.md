@@ -9,3 +9,4 @@ Ratified specification and decision records. No specification is ratified yet
 | [DR-0003](decision-records/DR-0003-load-following-zero-screen.md) | Screen of a load-following compensation zero (proposed) |
 | [DR-0004](decision-records/DR-0004-soft-start.md) | Soft start by a second reference input (test-only, proposed) |
 | [DR-0005](decision-records/DR-0005-soft-start-slow-bias-kick.md) | Soft start with a slow-start bias and an enable kick (test-only, proposed) |
+| [DR-0006](decision-records/DR-0006-soft-start-point-six.md) | Point-6 startup and enabled-loop comparison under a 36 Ω load, with candidate 2 settled DC results (proposed) |
