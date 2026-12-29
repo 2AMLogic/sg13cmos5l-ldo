@@ -9,6 +9,7 @@ reference (issue #6). Every figure is **simulated**, at schematic level.
 | `run.py` | Renders decks, checks the bandgap hash, submits to the batch fleet |
 | `reduce.py` | Raw outputs to `records/` |
 | `testbench/` | Bench templates (`head.spice.tmpl` is shared) |
+| `trim_study.py` | Ideal trim applied to the Monte Carlo parts |
 | `records/` | Append-only results |
 
 ```bash
@@ -19,6 +20,27 @@ python3 run.py probe  /tmp/joint dc-tt-typ-27c-330   # one unit, local ngspice
 python3 run.py submit /tmp/joint                 # all benches, batch fleet
 python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 ```
+
+## Result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
+
+Against the draft limits in the repo README. Simulated.
+
+| row | with the real bandgap |
+|---|---|
+| Output at 45 corners | inside +/-2 %: 1.782 to 1.798 V (ideal reference 1.800 to 1.8005 V) |
+| Output with mismatch and process draws | **miss**: 1210 of 2000 parts outside +/-2 % untrimmed; sigma 70 mV, of which the regulator is 7.7 mV |
+| Quiescent current | regulator 20.0 to 22.6 uA (< 30), bandgap 19.4 to 40.7 uA, bias 2 uA |
+| PSRR 1 kHz > 50 dB | met at 1 and 50 mA (worst 51.6 dB). **Miss** at no load: 103 of 810 points (ideal reference 34), worst 41.5 dB |
+| PSRR 100 kHz > 20 dB | met (worst 27.3 dB) |
+| PSRR at DC (no limit) | worst 53.8 dB joint, 73.4 dB ideal |
+| Startup, overshoot <= 2 % | **miss**, with the real and the ideal reference; at no load the output stays high (up to 2.18 V). Monotonicity misses in 2 of 90 (together, 50 mA; real reference only) |
+| Load step, 1 to 50 mA | **miss** at 0.33 uF, ESR 0 (peaks to 173 mV; rising edge never settles in 31 of 45 corners, ideal 30); met at every other C and ESR |
+| Reference pin | no DC current; under 36 fF; under 2 mV kick in the load step |
+
+Trim the reference would need:
+[record](records/20261229-045414-751b8a4.trim.md), sent as
+[sg13cmos5l-bandgap#340](https://github.com/2AMLogic/sg13cmos5l-bandgap/issues/340).
+Bias source: [record](records/20261229-045414-751b8a4.bias-source.md).
 
 ## The joint netlist
 

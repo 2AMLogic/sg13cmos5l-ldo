@@ -358,6 +358,8 @@ def summarize(data: dict[str, list[dict]], add) -> None:
             "divider does not track in `global` and `joint`; those two are upper "
             "bounds. `jointrt` in turn omits resistor process spread, which the 45 "
             "corners cover.\n")
+        add("**Mismatch terms missing:** the bandgap's `pnpMPA` bipolars (no model); MOS "
+            "and PNP statistics away from typ; layout gradients; the 2 uA bias sink.\n")
         add("| config | temp | draws | VREF mean V / sigma mV | VOUT joint mean V / sigma mV | "
             "VOUT ideal mean / sigma mV | VOUT - 1.5 VREF mean / sigma mV | joint outside +/-2 % | "
             "ideal outside |\n|---|---|---|---|---|---|---|---|---|")
