@@ -79,8 +79,16 @@ soft-start cell changed in two places:
 - `XMen`, `XMbdis` and the wrapper's inverter and switch devices see the full
   supply between gate and source, as in DR-0004. The bench does not measure
   or limit them.
-- The core itself is unstable at 50 mA and 0.33 uF with ESR 0 (PR #13 loop
-  gain: phase margin -18 deg). A soft start cannot pass that point.
+- At 50 mA and 0.33 uF with ESR 0 the PR #13 loop gain of the unmodified core
+  has negative margin (phase margin -18 deg). That bench loads the output with
+  an ideal DC current sink; the start-up bench uses a 36 ohm resistor. The
+  figure is a reason to investigate the core there. It does not show that every
+  soft start fails that point.
+- DR-0004's candidate has one loop-gain miss that the control does not, outside
+  the 270 rows paired in its own record: at sf / typ / 125 C, 3.30 V, 50 mA,
+  1 uF, ESR 0 the gain margin is 9.991 dB with it and 10.032 dB without
+  (`20261229-091333-884724a.lg.csv` against the PR #13 record
+  `20261229-114230-c941be7.loopgain.csv`; limit 10 dB).
 
 ## Results
 
@@ -97,16 +105,17 @@ and the local probes that preceded it:
   (control 3.63 V); Tramp 262 to 284 us; re-enable drop 0.29 to 0.89 mV
   against 1 mV.
 - **Point 6** (tt, 27 C, 3.63 V, 50 mA, 0.33 uF, ESR 0) **fails**: 148 mA,
-  peak 1.848 V, 76 mV excursion, ringing at 1 MHz. The unmodified core is
-  unstable there (PR #13 loop gain at the same point: phase margin -18 deg,
-  gain margin -3.4 dB). Candidate 1 fails it identically. No soft start passes
-  it, so the seven-point gate does not pass and `grid` and `ext` were not
-  submitted.
+  peak 1.848 V, 76 mV excursion, ringing at 1 MHz. The seven-point gate does
+  not pass, so `grid` and `ext` were not submitted. The PR #13 loop gain of the
+  unmodified core at the same corner, supply, load and capacitor is negative
+  (phase margin -18 deg, gain margin -3.4 dB), with a current-sink load instead
+  of this bench's resistor. An unfiled local probe of candidate 1 rang the same
+  way (148.1 mA, 1.848 V).
 - **Quick off-and-on: 6 of 7.** At 1 mA / 1 uF the re-enable peaks at 3.6 to
   3.9 mA with the output at 1.795 V on the edge; at 50 mA / 4.7 uF / 0.5 ohm
   62 mA against 101 mA and the output is back 28 us after the edge. At point 6
-  the quick re-enable peaks at 444 mA with Vsg 3.61 V, at the unstable
-  operating point.
+  the quick re-enable peaks at 444 mA with Vsg 3.61 V. Candidate 1 was not run
+  in this case, so the kick's share of that peak is not known.
 - **Ramp-capacitor sweep: 9 of 14.** At x 0.8 the ss / -40 C re-enable peaks at
   13.6 mA against 12.9 mA; at x 1.2 the tt and ff / 27 C re-enables drop 1.06
   and 1.32 mV against 1 mV. The kick is sized for one ramp capacitor value,

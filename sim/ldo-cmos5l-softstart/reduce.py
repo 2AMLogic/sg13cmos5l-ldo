@@ -48,10 +48,12 @@ def member_reports(work: Path, manifest: str, staged: dict[str, str]):
             if request not in staged or not request.endswith(".request.json") \
                     or not isinstance(digest, str):
                 continue
-            report = run.member_report(receipt.parent, request)
-            if not report.resolve().is_relative_to(receipt.parent.resolve()):
+            for report in run.member_report_paths(receipt.parent, request):
+                data = read_object(report, digest)
+                if data:
+                    break
+            else:
                 continue
-            data = read_object(report, digest)
             if not isinstance(data.get("units"), list):
                 continue
             request_data = read_object(work / request, staged[request])
@@ -395,7 +397,10 @@ def control_loopgain() -> list[dict]:
                     return float(v)
                 except ValueError:
                     return None
-            return int(v) if k == "miss" else v
+            if k == "vin":
+                return float(v)
+            # The join keys must have the types ``lg_rows`` gives a parsed deck.
+            return int(v) if k in ("temp", "miss") else v
         return [{"core": "c", **{k: typed(k, v) for k, v in r.items() if k != "core"}}
                 for r in csv.DictReader(f) if float(r["vin"]) == 3.30 and float(r["cc"]) == 1.0]
 

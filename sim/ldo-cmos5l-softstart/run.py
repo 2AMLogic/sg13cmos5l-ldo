@@ -113,8 +113,10 @@ def units(campaign: str) -> list[dict]:
             su(seven_points(), "ss", css=css)
     elif campaign == "seven2":
         su(seven_points(), "s2")
+        su(seven_points(), "c")
     elif campaign == "quick2":
         su(seven_points(), "s2", "off5us")
+        su(seven_points(), "c", "off5us")
     elif campaign == "css2":
         for css in (0.8, 1.2):
             su(seven_points(), "s2", css=css)
@@ -151,7 +153,7 @@ def units(campaign: str) -> list[dict]:
                                     "kind": "lg", "core": "s2", "mos": m, "res": r,
                                     "temp": t, "vin": 3.30, "esr": esr})
     elif campaign == "lg":
-        for core in CORES:
+        for core in ("ss", "c"):  # candidate 2 has its own campaign, lg2
             for m in MOS:
                 for r in RES:
                     for t in TEMPS:
@@ -324,20 +326,16 @@ def probe(work: Path, uid: str) -> int:
     return 0
 
 
-def member_report(attempt: Path, request: str) -> Path:
-    """A request's member report: where the attempt's klt.json names it, as long
-    as that is inside the attempt; else under the request's filename stem
-    (klt 0.10.0 wrote ``<stem>.request/report.json``, 0.10.15 ``<stem>/``)."""
-    try:
-        entries = json.loads((attempt / "klt.json").read_text())["requests"]
-        for entry in entries:
-            report = entry.get("report") if isinstance(entry, dict) else None
-            if isinstance(report, str) and entry.get("request", "").endswith("/" + request) \
-                    and Path(report).resolve().is_relative_to(attempt.resolve()):
-                return Path(report)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
-    return attempt / "results" / Path(request).stem / "report.json"
+def member_report_paths(attempt: Path, request: str) -> list[Path]:
+    """Where a request's member report can be, resolved inside the attempt so
+    that a copied work directory still reduces. klt 0.10.0 names the directory
+    ``<stem>.request``, klt 0.10.15 ``<stem>``; the receipt's digest says which
+    file was certified."""
+    stem = Path(request).stem
+    paths = [attempt / "results" / name / "report.json"
+             for name in (stem, stem.removesuffix(".request"))]
+    return [p for p in paths
+            if p.is_file() and p.resolve().is_relative_to(attempt.resolve())]
 
 
 def submit(work: Path, campaigns: list[str], wait: int) -> int:
@@ -369,8 +367,8 @@ def submit(work: Path, campaigns: list[str], wait: int) -> int:
     # Publish the receipt atomically after that attempt has finished writing.
     reports = {}
     for request in requests:
-        path = member_report(attempt, request)
-        if path.is_file() and path.resolve().is_relative_to(attempt.resolve()):
+        # The attempt is new, so only this launch can have written a report.
+        for path in member_report_paths(attempt, request):
             reports[request] = sha256(path)
     pending = attempt / (RECEIPT + ".tmp")
     pending.write_text(json.dumps({"manifest": manifest, "reports": reports}, indent=2) + "\n")

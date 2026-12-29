@@ -4,6 +4,7 @@ import csv
 import gzip
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -128,33 +129,32 @@ class Grading(unittest.TestCase):
                 self.assertEqual(out.read_text().splitlines()[1], line)
 
 
-class MemberReport(unittest.TestCase):
-    """The member report is where klt.json names it, inside the attempt, or under the stem."""
+def report_path(attempt, request, layout=""):
+    """A member report as klt writes it: 0.10.15 by default, 0.10.0 with ``.request``."""
+    return attempt / "results" / (request.removesuffix(".request.json") + layout) / "report.json"
 
-    def test_named_report_inside_the_attempt_is_used(self):
+
+class MemberReport(unittest.TestCase):
+    """Both klt layouts are found inside the attempt, and nothing outside it."""
+
+    def test_both_layouts_inside_the_attempt(self):
         with tempfile.TemporaryDirectory() as d:
             attempt = Path(d)
-            (attempt / "results/req.0").mkdir(parents=True)
-            (attempt / "results/req.0/report.json").write_text("{}")
-            (attempt / "klt.json").write_text(json.dumps({"requests": [
-                {"request": "/x/inputs/req.0.request.json",
-                 "report": str(attempt / "results/req.0/report.json")}]}))
-            self.assertEqual(run.member_report(attempt, "req.0.request.json"),
-                             attempt / "results/req.0/report.json")
+            self.assertEqual(run.member_report_paths(attempt, "r.0.request.json"), [])
+            for layout in ("", ".request"):
+                want = report_path(attempt, "r.0.request.json", layout)
+                want.parent.mkdir(parents=True)
+                want.write_text("{}")
+                self.assertIn(want, run.member_report_paths(attempt, "r.0.request.json"))
 
-    def test_report_outside_the_attempt_or_unnamed_falls_back_to_the_stem(self):
+    def test_report_linked_from_outside_the_attempt_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
-            attempt = Path(d) / "attempt"
-            attempt.mkdir()
-            (attempt / "klt.json").write_text(json.dumps({"requests": [
-                {"request": "/x/inputs/req.0.request.json", "report": "/elsewhere/report.json"},
-                {"request": "/x/inputs/req.1.request.json", "report": None}]}))
-            want = attempt / "results" / "req.0.request" / "report.json"
-            self.assertEqual(run.member_report(attempt, "req.0.request.json"), want)
-            self.assertEqual(run.member_report(attempt, "req.1.request.json"),
-                             attempt / "results" / "req.1.request" / "report.json")
-            self.assertEqual(run.member_report(Path(d) / "none", "r.request.json"),
-                             Path(d) / "none/results/r.request/report.json")
+            outside = Path(d) / "report.json"
+            outside.write_text("{}")
+            path = report_path(Path(d) / "attempt", "r.0.request.json")
+            path.parent.mkdir(parents=True)
+            path.symlink_to(outside)
+            self.assertEqual(run.member_report_paths(Path(d) / "attempt", "r.0.request.json"), [])
 
 
 class Candidate2(unittest.TestCase):
@@ -171,9 +171,22 @@ class Candidate2(unittest.TestCase):
                 self.assertIn("-s2-", x["id"])
         self.assertEqual((len(run.units("seven2")), len(run.units("quick2")),
                           len(run.units("css2")), len(run.units("dc2")), len(run.units("lg2"))),
-                         (7, 7, 14, 270, 90))
-        self.assertTrue(all(u["core"] == "s2" for c in ("seven2", "quick2", "css2", "dc2", "lg2")
+                         (14, 14, 14, 270, 90))
+        self.assertTrue(all(u["core"] == "s2" for c in ("css2", "dc2", "lg2")
                             for u in run.units(c)))
+
+    def test_every_startup_point_has_a_matched_control(self):
+        for campaign in ("seven2", "quick2"):
+            by_core = {core: [{k: v for k, v in u.items() if k not in ("id", "core")}
+                              for u in run.units(campaign) if u["core"] == core]
+                       for core in ("s2", "c")}
+            self.assertEqual(by_core["s2"], by_core["c"])
+
+    def test_loop_gain_campaigns_stay_disjoint(self):
+        one, two = ([u["id"] for u in run.units(c)] for c in ("lg", "lg2"))
+        self.assertEqual((len(one), len(two)), (180, 90))
+        self.assertEqual(len(set(one + two)), 270)
+        self.assertEqual({u["core"] for u in run.units("lg")}, {"ss", "c"})
 
     def test_candidate_2_decks_and_names(self):
         u = unit("seven2")
@@ -210,9 +223,20 @@ class Candidate2(unittest.TestCase):
         self.assertIn("- 1 paired conditions", summary)
         self.assertIn("new misses 0, removed 0", summary)
 
+    def test_parsed_candidate_deck_pairs_all_its_rows(self):
+        text = "".join(f"{10 ** (i / 20):g} {60 - i * 0.5:g} {10 ** (i / 20):g} {-i * 0.65:g}\n"
+                       for i in range(201))
+        with tempfile.TemporaryDirectory() as d:
+            for name in reduce.LG_OUTPUTS:
+                (Path(d) / name).write_text(text)
+            rows = reduce.lg_rows(unit("lg2"), Path(d))
+        self.assertIn("- 9 paired conditions", "\n".join(reduce.lg_summary(rows, "lg2")))
+
 
 class Staged(unittest.TestCase):
     """A hand-made staged directory with one finished fleet DC unit."""
+
+    layout = ""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -254,7 +278,9 @@ class Staged(unittest.TestCase):
             self.launched_requests = [Path(p) for p in requests]
             self.attempt = Path(cmd[cmd.index("-o") + 1]).parent
             for chunk, units in (members or {}).items():
-                report = run.member_report(self.attempt, f"{campaign}.{chunk}.request.json")
+                report = report_path(self.attempt, f"{campaign}.{chunk}.request.json",
+                                     self.layout)
+                report.parent.mkdir(parents=True, exist_ok=True)
                 results = []
                 for uid, artifacts in units.items():
                     dest = report.parent / uid
@@ -287,6 +313,21 @@ class Staged(unittest.TestCase):
         (self.work / "softstart_core.spice").write_text("* other\n")
         with self.assertRaisesRegex(SystemExit, "changed since stage"):
             self.reduce()
+
+    def test_copied_work_directory_keeps_its_certified_results(self):
+        for index, layout in enumerate(("", ".request")):
+            with self.subTest(layout=layout):
+                self.layout = layout
+                self.finish(21e-6)
+                copy = self.work.with_name(f"copy{index}")
+                shutil.copytree(self.work, copy)
+                original = self.work.rename(self.work.with_name(f"gone{index}"))
+                try:
+                    with QUIET(io.StringIO()):
+                        reduce.reduce(copy, f"copy-{index}", ["dc"])
+                finally:
+                    original.rename(self.work)
+                self.assertEqual(len(self.csv_rows("dc", f"copy-{index}")), 1)
 
     def test_result_of_another_staging_is_not_counted(self):
         receipt = self.attempt / run.RECEIPT
@@ -322,7 +363,7 @@ class Staged(unittest.TestCase):
         self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc")], ["21", "22"])
 
     def test_replaced_member_report_is_not_counted(self):
-        report = run.member_report(self.attempt, "dc.0.request.json")
+        report = report_path(self.attempt, "dc.0.request.json")
         report.write_text(report.read_text() + "\n")
         self.assertIn(self.uid, self.reduce().split("units not run")[1])
 
