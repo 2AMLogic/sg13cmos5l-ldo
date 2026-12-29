@@ -123,6 +123,10 @@ and the local probes that preceded it:
 - **Not run:** the settled current and output of candidate 2 (`dc2`) and its
   loop gain (`lg2`); the fleet refused those launches. Candidate 2 has no
   figures of its own for them, and DR-0004's do not carry over.
+- **Controls are incomplete.** Control rows exist at 3 of the 7 points with
+  EN off for 2 ms and 1 of 7 for 5 us, so the comparison with the control holds
+  only there:
+  `sim/ldo-cmos5l-softstart/records/20261229-151000-be91078.status.md`.
 
 This record therefore states a bench result and its mechanism, not a circuit
 to integrate.

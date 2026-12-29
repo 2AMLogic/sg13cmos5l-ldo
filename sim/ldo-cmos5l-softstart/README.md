@@ -25,7 +25,7 @@ python3 -m unittest                                   # evaluator and wrappers
 
 Then, only if all seven points pass, `grid` (135 points) and `ext` (24).
 Candidate 2 (core `s2`) has its own campaigns at the same points:
-`seven2`, `quick2`, `css2`, and for its settled state and loop gain `dc2`
+`seven2`, `quick2` (both with their controls), `css2`, and for its settled state and loop gain `dc2`
 and `lg2`, whose control rows are read from the `ldo-cmos5l-pvt-sweep`
 record of PR #13 instead of being re-run.
 A work directory is staged once: `stage` writes `manifest.json` over every
@@ -50,8 +50,11 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
   ([record](records/20261229-143400-cda9a4d.summary.md), 28 decks; the quick
   case 6 of 7; the ramp-capacitor sweep 9 of 14): see
   [records/20261229-141500-cda9a4d.status.md](records/20261229-141500-cda9a4d.status.md).
-  Point 6 (50 mA, 0.33 uF, ESR 0) fails on the core's own instability, which
-  the PR #13 loop-gain record shows at the same operating point. The kick is
+  Point 6 (50 mA, 0.33 uF, ESR 0) fails; the PR #13 loop-gain record shows
+  negative margin for the unmodified core there (current-sink load, not the
+  resistor used here). Controls are missing at most points, see
+  [records/20261229-151000-be91078.status.md](records/20261229-151000-be91078.status.md).
+  The kick is
   sized for one ramp capacitor value: at x 0.8 the ss / -40 C re-enable peaks
   at 13.6 mA, at x 1.2 the tt and ff re-enable drop 1.1 to 1.3 mV. The settled
   state and loop gain of candidate 2 have not run (the fleet had no capacity).

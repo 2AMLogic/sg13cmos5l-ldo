@@ -9,7 +9,7 @@
 ``submit`` takes the same campaign list as the ``stage`` call that wrote it.
 Campaigns: seven, quick, css (ramp-capacitor value sweep), grid, ext, dc, lg,
 and the same seven points, quick case, capacitor sweep, settled state and loop
-gain for candidate 2 (``s2``): seven2, quick2, css2, dc2, lg2. Only ``ss``
+gain for candidate 2 (``s2``): seven2, quick2 (with controls), css2, dc2, lg2. Only ``ss``
 (candidate 1) has ``grid`` and ``ext``: a candidate goes there after its seven
 points pass. Limits: LIMITS.md.
 """
