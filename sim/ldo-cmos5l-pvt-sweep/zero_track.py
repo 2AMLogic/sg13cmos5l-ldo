@@ -3,6 +3,7 @@
 
     zero_track.py stage <dir> <screen> [--local ID]   # render decks + request
     zero_track.py submit <dir> [wait_s]               # klt sim, batch fleet
+    zero_track.py tran <dir> <candidate> <point>      # one local transient
     zero_track.py reduce <dir> <record-id>            # records/<record-id>.zero.*
 
 Candidates edit only the line(s) named in ``candidate_netlist``; the committed
@@ -70,6 +71,13 @@ def candidates(screen: str) -> dict[str, dict]:
             for length in (2, 8, 20):
                 out[f"{drive}-l{length}-r8"] = c(drive, length, 8)
             out[f"{drive}-l8-r1"] = c(drive, 8, 1)
+        return out
+    if screen == "screen2":
+        # Intermediate maxima, and tracking devices across the unchanged XRz.
+        out = {"fix2": c(None, rmax=2), "fix4": c(None, rmax=4)}
+        for drive in ("dio", "res"):
+            for length in (20, 30):
+                out[f"{drive}-l{length}-r1"] = c(drive, length, 1)
         return out
     raise SystemExit(f"unknown screen {screen}")
 
@@ -275,11 +283,75 @@ def reduce_unit(unit: dict, out: Path, log: str) -> dict:
     return row
 
 
+def summary(rows: list[dict], report: dict, missing: list[str]) -> str:
+    """Per-point verdict tables. A unit without a result never counts as a pass."""
+    def num(v, fmt=".1f"):
+        return "unmeasured" if v is None else format(v, fmt)
+
+    remote = report.get("environment", {}).get("remote") or {}
+    outer = {(r["cand"], r["cc"], r["point"]): r for r in rows if r["bench"] == "outer"}
+    inner = {(r["cand"], r["cc"], r["point"]): r for r in rows if r["bench"] == "inner"}
+    names = list(dict.fromkeys(r["cand"] for r in rows))
+    out = [f"Job `{remote.get('job_id')}`, state {remote.get('state')}, worker ngspice "
+           f"{report.get('environment', {}).get('engine_version')}. {len(rows)} units reduced, "
+           f"{len(missing)} without a result.", "",
+           "## Points passed, of six (all of PM >= 45 deg, GM >= 10 dB, PSRR 1 kHz > 50 dB)", "",
+           "| candidate | Cc | PM | GM | PSRR | all three | inner loop stable | all three and inner stable "
+           "| DR-0014 PM / GM pass |", "|---|---|---|---|---|---|---|---|---|"]
+    for name in names:
+        for cc in (1.0, 0.65):
+            got = [outer[k] for k in ((name, cc, p) for p in POINTS) if k in outer]
+            n = lambda key, rs=got: sum(r[key] == "pass" for r in rs)
+            every = sum(all(r[k] == "pass" for k in ("pm_verdict", "gm_verdict", "psrr_verdict"))
+                        for r in got)
+            stable = sum(inner[k]["inner_verdict"] == "stable"
+                         for k in ((name, cc, p) for p in POINTS) if k in inner)
+            valid = sum(
+                all(outer[k][v] == "pass" for v in ("pm_verdict", "gm_verdict", "psrr_verdict"))
+                and inner.get(k, {}).get("inner_verdict") == "stable"
+                for k in ((name, cc, p) for p in POINTS) if k in outer)
+            out.append(f"| {name} | {cc:g}x | {n('pm_verdict')} | {n('gm_verdict')} | "
+                       f"{n('psrr_verdict')} | {every} | {stable}/6 | **{valid}** | "
+                       f"{n('dr14_pm')} / {n('dr14_gm')} |")
+    for point, (mos, temp, res, load, cout, esr) in POINTS.items():
+        out += ["", f"## {point}: {mos} / {temp} C / res_{res}, load {load * 1e3:g} mA, "
+                f"C {cout * 1e6:g} uF, ESR {esr * 1e3:g} mohm, VIN {VIN} V", "",
+                "| candidate | Cc | PM two / single (deg) | GM two / single (dB) | PSRR 1k (dB) "
+                "| PM | GM | PSRR | LF two-vs-single | R triode (ohm) | Iq (uA) | inner PM (deg) |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        for name in names:
+            for cc in (1.0, 0.65):
+                r = outer.get((name, cc, point))
+                if not r:
+                    out.append(f"| {name} | {cc:g}x | no result | | | | | | | | | |")
+                    continue
+                i = inner.get((name, cc, point))
+                lf = f"{r['lf_disagreement'] * 100:.3f} %" + ("" if r["certified"] else " (uncertified)")
+                out.append(
+                    f"| {name} | {cc:g}x | {num(r['pm'])} / {num(r['pm_1inj'])} | "
+                    f"{num(r['gm'])} / {num(r['gm_1inj'])} | {num(r['psrr_1khz'], '.2f')} | "
+                    f"{r['pm_verdict']} | {r['gm_verdict']} | {r['psrr_verdict']} | {lf} | "
+                    f"{num(r['r_triode_ohm'], '.3g')} | {num(r['iq_ua'], '.2f')} | "
+                    + (f"{num(i['pm'])} ({i['inner_verdict']}) |" if i else "no result |"))
+    return "\n".join(out) + "\n"
+
+
+def loaded_model_check(work: Path, outdir: Path) -> tuple[int, list[str]]:
+    """Compare the model and OSDI files each worker recorded as loaded with the
+    pinned files staged here. Returns (files compared, mismatches)."""
+    pinned = {Path(k).name: v for k, v in json.loads(
+        (work / "provenance.json").read_text())["file_sha256"].items()}
+    key = json.loads((outdir / "unit.json").read_text())["key"]
+    loaded = {k: v for k, v in {**key["inputs"], **key["includes"]}.items()
+              if k.startswith(("models/", "osdi/"))}
+    return len(loaded), [k for k, v in loaded.items() if pinned.get(Path(k).name) != v]
+
+
 def reduce(work: Path, record: str) -> None:
     units = json.loads((work / "units.json").read_text())
     report = json.loads((work / "klt-report.json").read_text())
     by_id = {u["id"]: u for u in report["units"]}
-    rows, missing, hashes = [], [], {}
+    rows, missing, compared, differ = [], [], 0, set()
     for unit in units:
         u = by_id.get(unit["id"])
         if not u or u.get("exit_code") != 0 or u.get("missing_outputs"):
@@ -289,6 +361,8 @@ def reduce(work: Path, record: str) -> None:
         out = (work / "out" / u["stdout"]).parent
         if not (out / "v.dat").is_file():
             out = work / "out" / unit["id"]
+        count, bad = loaded_model_check(work, out)
+        compared, differ = compared + count, differ | set(bad)
         rows.append(reduce_unit(unit, out, log))
     records = HERE / "records"
     keys = list(dict.fromkeys(k for r in rows for k in r))
@@ -297,20 +371,53 @@ def reduce(work: Path, record: str) -> None:
         w.writeheader()
         for r in rows:
             w.writerow({k: f"{v:.6g}" if isinstance(v, float) else v for k, v in r.items()})
+    (records / f"{record}.zero.md").write_text(
+        f"# {record} -- load-following zero screen (generated by zero_track.py)\n\n"
+        "**Simulated**, schematic level. Draft limits from the repo README; nothing is ratified.\n\n"
+        f"Loaded model and OSDI files against the pinned PDK: {compared} hashes compared, "
+        f"{'differ: ' + ', '.join(sorted(differ)) if differ else 'all identical'} "
+        "(hashes in `provenance.json` inside the raw archive).\n\n"
+        + summary(rows, report, missing))
     with tarfile.open(records / f"{record}.zero.raw.tar.xz", "w:xz") as tar:
         for name in ("units.json", "request.json", "klt-report.json", "provenance.json", "out"):
-            tar.add(work / name, name)
+            # Model and OSDI copies are the pinned PDK's; their hashes are kept.
+            tar.add(work / name, name, filter=lambda t: None if re.search(
+                r"/(models|osdi)(/|$)", t.name) else t)
         for path in sorted(work.glob("*.spice")):
             tar.add(path, path.name)
     print(f"{len(rows)} reduced, {len(missing)} missing", *missing[:10], sep="\n")
 
 
+def tran(work: Path, name: str, point: str) -> None:
+    """One closed-loop transient on local ngspice: a 0 -> 1 uA -> 0 load kick at
+    a zero-load point, to confirm an inner-loop instability in the time domain."""
+    deck = (work / f"{name}--{point}--cc100--outer.spice").read_text()
+    head, rest = deck.split(".control\n")
+    osdi = [line for line in rest.splitlines() if line.startswith("pre_osdi")]
+    out = f"tran_{name}_{point}.dat"
+    control = [".control", "set num_threads=1", *osdi, "tran 0.2u 3m 0 0.2u",
+               f"wrdata {out} v(vout) v(eaout)", ".endc", ".end", ""]
+    old, new = "Iload VOUT 0 dc 0.0\n", "Iload VOUT 0 dc 0 pulse(0 1u 10u 1u 1u 20u)\n"
+    if old not in head:
+        raise SystemExit(f"{point} is not a zero-load point")
+    (work / f"tran_{name}_{point}.spice").write_text(head.replace(old, new) + "\n".join(control))
+    subprocess.run(["ngspice", "-b", f"tran_{name}_{point}.spice"], cwd=work, check=True,
+                   capture_output=True, timeout=600)
+    rows = [[float(x) for x in line.split()] for line in (work / out).read_text().splitlines()]
+    for lo, hi in ((10e-6, 200e-6), (1e-3, 1.5e-3), (2.5e-3, 3e-3)):
+        window = [r for r in rows if lo <= r[0] <= hi]
+        pp = [max(r[i] for r in window) - min(r[i] for r in window) for i in (1, 3)]
+        print(f"{name} {point} {lo * 1e3:g}-{hi * 1e3:g} ms: VOUT {pp[0]:.3g} Vpp, "
+              f"EAOUT {pp[1]:.3g} Vpp")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("stage", "submit", "reduce"))
+    ap.add_argument("command", choices=("stage", "submit", "reduce", "tran"))
     ap.add_argument("dir", type=Path)
     ap.add_argument("arg", nargs="?")
+    ap.add_argument("point", nargs="?")
     opts = ap.parse_args()
     work = opts.dir.resolve()
     if opts.command == "stage":
@@ -318,6 +425,8 @@ def main() -> None:
         stage(work, opts.arg)
     elif opts.command == "submit":
         sys.exit(submit(work, opts.arg or "600"))
+    elif opts.command == "tran":
+        tran(work, opts.arg, opts.point)
     else:
         reduce(work, opts.arg)
 

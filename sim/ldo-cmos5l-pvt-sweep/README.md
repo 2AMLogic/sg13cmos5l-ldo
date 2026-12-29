@@ -23,6 +23,31 @@ python3 run.py grid --wait 600 --out /tmp/ldo-grid    # the campaign, batch flee
 python3 run.py reduce /tmp/ldo-grid <record-id>     # write records/<record-id>.*
 ```
 
+## Load-following zero (issue #4)
+
+`zero_track.py` screens test-only copies of the core at `sg13g2-ldo` DR-0015's
+six points. Result and verdict rule:
+[DR-0003](../../spec/decision-records/DR-0003-load-following-zero-screen.md).
+
+```bash
+source sim/env.sh
+cd sim/ldo-cmos5l-pvt-sweep
+python3 zero_track.py stage /tmp/zero screen1        # or screen2
+python3 zero_track.py submit /tmp/zero               # batch fleet
+python3 zero_track.py reduce /tmp/zero <record-id>
+python3 zero_track.py tran /tmp/zero fix8 P1         # one local transient (screen1 dir)
+```
+
+**Two-injection method.** One deck, two AC analyses on the same circuit: a
+series voltage source at `FB` (`Tv = -v(fb)/v(fbamp)`), then a shunt current
+injected on the amplifier side with that source held at 0 V
+(`Ti = -i_m/i_x`; `i_m` through the series source toward the gate, `i_x` through
+a second 0 V source into the gate). The loop gain is
+`T = (Tv*Ti - 1)/(Tv + Ti + 2)`. `Tv` alone is the single-injection bench.
+`sim/tests/test_zero_track.py` checks it on an analytic loop with finite
+loading. The inner loop is measured the same way in `XMn3`'s gate lead, with
+the outer loop closed at DC through an inductor and AC-grounded.
+
 ## Benches
 
 | Bench | Stimulus | Grid |
@@ -35,9 +60,9 @@ python3 run.py reduce /tmp/ldo-grid <record-id>     # write records/<record-id>.
 
 Limits of the method:
 
-- The loop gain is a single series injection. It is exact only while the
-  amplifier input draws no AC current; `sg13g2-ldo` issue #135 has the
-  two-injection check, which is not migrated.
+- The loop gain of the PVT benches below is a single series injection. It is
+  exact only while the amplifier input draws no AC current; only
+  `zero_track.py` runs the two-injection check.
 - The MoM capacitor has one model value at every corner, and it is not
   validated on CMOS5L silicon. The value sweep bounds sensitivity only.
 - No mismatch, no layout parasitics, ideal reference and bias current.
