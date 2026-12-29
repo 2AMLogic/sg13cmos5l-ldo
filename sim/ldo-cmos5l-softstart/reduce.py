@@ -339,15 +339,19 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
                     f"{f('reen_peak_supply_current_a', 1e3, '.1f')} ({f('current_bound_a', 1e3, '.1f')}) | "
                     f"{f('tramp_s', 1e6, '.0f')} |")
         out.append("")
-    ss = [r for r in rows if r["core"] in run.RAMP_CORES]
-    out += ["With soft start, extremes:", "",
-            f"- peak VOUT {span(ss, 'start_peak_vout_v', 1, '.4f')} V (start), "
-            f"{span(ss, 'reen_peak_vout_v', 1, '.4f')} V (re-enable)",
-            f"- pass-device Vsg, whole run {span(ss, 'max_vsg_whole_run_v', 1, '.2f')} V",
-            f"- peak supply current {span(ss, 'start_peak_supply_current_a', 1e3)} mA (start), "
-            f"{span(ss, 'reen_peak_supply_current_a', 1e3)} mA (re-enable)",
-            f"- settle {span(ss, 'start_settle_time_s', 1e6)} us; Tramp {span(ss, 'tramp_s', 1e6)} us",
-            f"- off-state VOUT up to {span(ss, 'off_vout_max_v', 1e3)} mV", ""]
+    out += ["With soft start, extremes:", ""]
+    for label, rs in groups.items():
+        ss = [r for r in rs if r["core"] in run.RAMP_CORES]
+        if ss:
+            out += [f"- {label}: peak VOUT {span(ss, 'start_peak_vout_v', 1, '.4f')} V (start), "
+                    f"{span(ss, 'reen_peak_vout_v', 1, '.4f')} V (re-enable); "
+                    f"pass-device Vsg, whole run {span(ss, 'max_vsg_whole_run_v', 1, '.2f')} V; "
+                    f"peak supply current {span(ss, 'start_peak_supply_current_a', 1e3)} mA (start), "
+                    f"{span(ss, 'reen_peak_supply_current_a', 1e3)} mA (re-enable); "
+                    f"settle {span(ss, 'start_settle_time_s', 1e6)} us; "
+                    f"Tramp {span(ss, 'tramp_s', 1e6)} us; "
+                    f"off-state VOUT up to {span(ss, 'off_vout_max_v', 1e3)} mV"]
+    out.append("")
     return out
 
 

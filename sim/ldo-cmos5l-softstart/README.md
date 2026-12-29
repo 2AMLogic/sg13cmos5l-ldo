@@ -46,7 +46,12 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
 - **Candidate 1: not passed**: see
   [records/20261229-091333-884724a.status.md](records/20261229-091333-884724a.status.md).
   It misses the start-up peak current at point 1 (15.0 mA against 10.3 mA).
-- **Candidate 2**: see the latest `records/*.summary.md`.
+- **Candidate 2: 6 of the 7 points pass, in local single-corner probes** (the
+  batch fleet had no capacity): see
+  [records/20261229-141500-cda9a4d.status.md](records/20261229-141500-cda9a4d.status.md).
+  Point 6 (50 mA, 0.33 uF, ESR 0) fails on the core's own instability, which
+  the PR #13 loop-gain record shows at the same operating point. The settled
+  state and loop gain of candidate 2 have not run.
 
 ## How it works
 
