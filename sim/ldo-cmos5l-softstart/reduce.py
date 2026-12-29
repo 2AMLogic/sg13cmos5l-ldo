@@ -48,10 +48,12 @@ def member_reports(work: Path, manifest: str, staged: dict[str, str]):
             if request not in staged or not request.endswith(".request.json") \
                     or not isinstance(digest, str):
                 continue
-            report = run.member_report(receipt.parent, request)
-            if not report.resolve().is_relative_to(receipt.parent.resolve()):
+            for report in run.member_report_paths(receipt.parent, request):
+                data = read_object(report, digest)
+                if data:
+                    break
+            else:
                 continue
-            data = read_object(report, digest)
             if not isinstance(data.get("units"), list):
                 continue
             request_data = read_object(work / request, staged[request])
@@ -177,7 +179,7 @@ def drop_after_minimum(tr: dict, edge: float) -> float:
 
 
 def startup_row(unit: dict, tr: dict) -> dict:
-    ss = unit["core"] == "ss"
+    ss = unit["core"] in run.RAMP_CORES
     columns = TRACE_COLS if ss else TRACE_COLS[:-1]
     missing = [column for column in columns if tr.get(column) is None]
     if missing:
@@ -252,7 +254,7 @@ def dc_row(unit: dict, text: str) -> dict:
     }
     if not all(map(math.isfinite, measurements.values())):
         raise ValueError("DC measurement out of numeric range")
-    return {**{k: unit[k] for k in ("mos", "res", "temp", "vin")},
+    return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin")},
             "load_ma": unit["load"] * 1e3, **measurements}
 
 
@@ -304,7 +306,8 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
     out = [f"## {name}", ""]
     groups = {}
     for r in rows:
-        label = {"ss": "with soft start", "c": "control (no soft start)"}[r["core"]]
+        label = {"ss": "with soft start (candidate 1)", "c": "control (no soft start)",
+                 "s2": "with soft start (candidate 2)"}[r["core"]]
         if r["css"] != 1.0:
             label += f", Css x {r['css']}"
         groups.setdefault(label, []).append(r)
@@ -338,25 +341,29 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
                     f"{f('reen_peak_supply_current_a', 1e3, '.1f')} ({f('current_bound_a', 1e3, '.1f')}) | "
                     f"{f('tramp_s', 1e6, '.0f')} |")
         out.append("")
-    ss = [r for r in rows if r["core"] == "ss"]
-    out += ["With soft start, extremes:", "",
-            f"- peak VOUT {span(ss, 'start_peak_vout_v', 1, '.4f')} V (start), "
-            f"{span(ss, 'reen_peak_vout_v', 1, '.4f')} V (re-enable)",
-            f"- pass-device Vsg, whole run {span(ss, 'max_vsg_whole_run_v', 1, '.2f')} V",
-            f"- peak supply current {span(ss, 'start_peak_supply_current_a', 1e3)} mA (start), "
-            f"{span(ss, 'reen_peak_supply_current_a', 1e3)} mA (re-enable)",
-            f"- settle {span(ss, 'start_settle_time_s', 1e6)} us; Tramp {span(ss, 'tramp_s', 1e6)} us",
-            f"- off-state VOUT up to {span(ss, 'off_vout_max_v', 1e3)} mV", ""]
+    out += ["With soft start, extremes:", ""]
+    for label, rs in groups.items():
+        ss = [r for r in rs if r["core"] in run.RAMP_CORES]
+        if ss:
+            out += [f"- {label}: peak VOUT {span(ss, 'start_peak_vout_v', 1, '.4f')} V (start), "
+                    f"{span(ss, 'reen_peak_vout_v', 1, '.4f')} V (re-enable); "
+                    f"pass-device Vsg, whole run {span(ss, 'max_vsg_whole_run_v', 1, '.2f')} V; "
+                    f"peak supply current {span(ss, 'start_peak_supply_current_a', 1e3)} mA (start), "
+                    f"{span(ss, 'reen_peak_supply_current_a', 1e3)} mA (re-enable); "
+                    f"settle {span(ss, 'start_settle_time_s', 1e6)} us; "
+                    f"Tramp {span(ss, 'tramp_s', 1e6)} us; "
+                    f"off-state VOUT up to {span(ss, 'off_vout_max_v', 1e3)} mV"]
+    out.append("")
     return out
 
 
-def dc_summary(rows: list[dict]) -> list[str]:
+def dc_summary(rows: list[dict], campaign: str = "dc") -> list[str]:
     # An unmodified core far from 1.8 V is a non-physical solver solution,
     # not a result for either circuit. It is listed, never counted.
     bad = [r for r in rows if abs(r["vout_without_v"] - 1.8) > 0.1]
     good = [r for r in rows if r not in bad]
-    md = ["## dc (settled, with against without)", "",
-          f"{len(rows)} of {len(run.units('dc'))} units ran; {len(bad)} invalid "
+    md = [f"## {campaign} (settled, with against without)", "",
+          f"{len(rows)} of {len(run.units(campaign))} units ran; {len(bad)} invalid "
           "(the unmodified core is not near 1.8 V): " + (", ".join(
               f"{r['mos']}/{r['res']}/{r['temp']}C/{r['vin']}V/{r['load_ma']:g}mA "
               f"(without {r['vout_without_v']:.3f} V, with {r['vout_with_v']:.3f} V)"
@@ -376,11 +383,36 @@ def dc_summary(rows: list[dict]) -> list[str]:
         f"- settled ramp node {span(good, 'ssr_v')} V", ""]
 
 
-def lg_summary(rows: list[dict]) -> list[str]:
-    md = ["## lg (loop gain, VIN 3.30 V, 45 corners x ESR 0/0.5 x 3 loads x 3 Cout)", ""]
+#: The control core's loop gain at these conditions, recorded by PR #13
+#: (sim/ldo-cmos5l-pvt-sweep, the unmodified core at VIN 3.30 V, cc 1).
+CONTROL_LG = run.SIM / "ldo-cmos5l-pvt-sweep/records/20261229-114230-c941be7.loopgain.csv"
+
+
+def control_loopgain() -> list[dict]:
+    """Control rows of the #13 record at this bench's conditions (VIN 3.30 V, cc 1)."""
+    with open(CONTROL_LG, newline="") as f:
+        def typed(k, v):
+            if k in ("esr", "cc", "dc_gain_db", "ugf_hz", "pm_first_deg", "pm_min_deg", "gm_db"):
+                try:
+                    return float(v)
+                except ValueError:
+                    return None
+            if k == "vin":
+                return float(v)
+            # The join keys must have the types ``lg_rows`` gives a parsed deck.
+            return int(v) if k in ("temp", "miss") else v
+        return [{"core": "c", **{k: typed(k, v) for k, v in r.items() if k != "core"}}
+                for r in csv.DictReader(f) if float(r["vin"]) == 3.30 and float(r["cc"]) == 1.0]
+
+
+def lg_summary(rows: list[dict], campaign: str = "lg") -> list[str]:
+    md = [f"## {campaign} (loop gain, VIN 3.30 V, 45 corners x ESR 0/0.5 x 3 loads x 3 Cout)", ""]
     key = lambda r: tuple(r[k] for k in ("mos", "res", "temp", "esr", "load", "cout"))
+    if not any(r["core"] == "c" for r in rows):
+        rows = rows + control_loopgain()
+        md += [f"- control rows from {CONTROL_LG.name} (PR #13), not re-run", ""]
     base = {key(r): r for r in rows if r["core"] == "c"}
-    ss = [r for r in rows if r["core"] == "ss"]
+    ss = [r for r in rows if r["core"] != "c"]
     pairs = [(base[key(r)], r) for r in ss if key(r) in base]
     md += [f"- conditions run: with soft start {len(ss)} ({sum(r['miss'] for r in ss)} "
            f"miss), without {len(base)} ({sum(r['miss'] for r in base.values())} miss)",
@@ -446,17 +478,18 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
         if not rows:
             continue
         tables[campaign] = rows
-        if campaign in ("seven", "quick", "css", "grid", "ext"):
+        if campaign in ("seven", "quick", "css", "grid", "ext", "seven2", "quick2", "css2"):
             md += startup_tables(campaign, rows)
-        elif campaign == "dc":
-            md += dc_summary(rows)
+        elif campaign in ("dc", "dc2"):
+            md += dc_summary(rows, campaign)
         else:
-            md += lg_summary(rows)
+            md += lg_summary(rows, campaign)
     md += ["## Provenance", "", f"- PDK {json.loads((work / 'provenance.json').read_text())['pdk_version']}",
            "- fleet jobs: " + "; ".join(jobs),
            f"- staged manifest (sha256): {manifest}",
            "- netlists (sha256): " + "; ".join(
-               f"{n} {staged[n]}" for n in ("control.spice", "softstart_core.spice")),
+               f"{n} {staged[n]}" for n in ("control.spice", "softstart_core.spice",
+                                            "softstart2_core.spice") if n in staged),
            f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""),
            f"- units with unusable output: {len(unusable)}",
            *(f"  - {reason}" for reason in unusable), ""]

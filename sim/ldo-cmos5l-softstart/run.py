@@ -7,8 +7,11 @@
     run.py reduce <work> <record-id> <campaign ...>
 
 ``submit`` takes the same campaign list as the ``stage`` call that wrote it.
-Campaigns: seven, quick, css (ramp-capacitor value sweep), grid, ext, dc, lg.
-Limits: LIMITS.md.
+Campaigns: seven, quick, css (ramp-capacitor value sweep), grid, ext, dc, lg,
+and the same seven points, quick case, capacitor sweep, settled state and loop
+gain for candidate 2 (``s2``): seven2, quick2 (with controls), css2, dc2, lg2. Only ``ss``
+(candidate 1) has ``grid`` and ``ext``: a candidate goes there after its seven
+points pass. Limits: LIMITS.md.
 """
 
 from __future__ import annotations
@@ -45,8 +48,13 @@ def _load(name: str, path: Path):
 sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
-CAMPAIGNS = ("seven", "quick", "css", "grid", "ext", "dc", "lg")
-CORES = {"ss": "softstart_core.spice", "c": "control.spice"}
+CAMPAIGNS = ("seven", "quick", "css", "grid", "ext", "dc", "lg",
+            "seven2", "quick2", "css2", "dc2", "lg2")
+CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_core.spice"}
+#: Candidate cores keep the ramp node ``SSR`` in their traces; the control does
+#: not. Their capacitor-sweep netlists are ``<stem>_css<percent>.spice``.
+RAMP_CORES = ("ss", "s2")
+STEMS = {"ss": "softstart", "s2": "softstart2"}
 PROFILES = {
     "off2ms": ("0 0 1m 0 1.001m V 7m V 7.001m 0 9m 0 9.001m V", "15m"),
     "off5us": ("0 0 1m 0 1.001m V 7m V 7.0002m 0 7.005m 0 7.0052m V", "12.2m"),
@@ -103,6 +111,15 @@ def units(campaign: str) -> list[dict]:
     elif campaign == "css":
         for css in (0.8, 1.2):
             su(seven_points(), "ss", css=css)
+    elif campaign == "seven2":
+        su(seven_points(), "s2")
+        su(seven_points(), "c")
+    elif campaign == "quick2":
+        su(seven_points(), "s2", "off5us")
+        su(seven_points(), "c", "off5us")
+    elif campaign == "css2":
+        for css in (0.8, 1.2):
+            su(seven_points(), "s2", css=css)
     elif campaign == "grid":
         su(grid_points(), "ss")
     elif campaign == "ext":
@@ -116,9 +133,27 @@ def units(campaign: str) -> list[dict]:
                             out.append({"id": f"dc-{m}-{r}-{t}c-{int(round(v * 100))}-"
                                               f"i{int(round(load * 1e3))}",
                                         "kind": "dc", "mos": m, "res": r, "temp": t,
-                                        "vin": v, "load": load})
+                                        "vin": v, "load": load, "core": "ss"})
+    elif campaign == "dc2":
+        for m in MOS:
+            for r in RES:
+                for t in TEMPS:
+                    for v in VINS:
+                        for load in (0.0, 50e-3):
+                            out.append({"id": f"dc-s2-{m}-{r}-{t}c-{int(round(v * 100))}-"
+                                               f"i{int(round(load * 1e3))}",
+                                        "kind": "dc", "mos": m, "res": r, "temp": t,
+                                        "vin": v, "load": load, "core": "s2"})
+    elif campaign == "lg2":
+        for m in MOS:
+            for r in RES:
+                for t in TEMPS:
+                    for esr in (0.0, 0.5):
+                        out.append({"id": f"lg-s2-{m}-{r}-{t}c-330-e{int(esr * 1000)}",
+                                    "kind": "lg", "core": "s2", "mos": m, "res": r,
+                                    "temp": t, "vin": 3.30, "esr": esr})
     elif campaign == "lg":
-        for core in CORES:
+        for core in ("ss", "c"):  # candidate 2 has its own campaign, lg2
             for m in MOS:
                 for r in RES:
                     for t in TEMPS:
@@ -134,7 +169,12 @@ def units(campaign: str) -> list[dict]:
 def netlist_name(unit: dict) -> str:
     if unit["core"] == "c" or unit.get("css", 1.0) == 1.0:
         return CORES[unit["core"]]
-    return f"softstart_css{int(round(unit['css'] * 100))}.spice"
+    return f"{STEMS[unit['core']]}_css{int(round(unit['css'] * 100))}.spice"
+
+
+def renamed(unit: dict) -> str:
+    """The DC deck holds the control and one wrapper; the wrapper gets a second name."""
+    return "softstart_renamed.spice" if unit["core"] == "ss" else "softstart2_renamed.spice"
 
 
 def fill(template: str, fields: dict) -> str:
@@ -160,6 +200,7 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
     }
     if unit["kind"] == "dc":
         fields["LOAD"] = repr(unit["load"])
+        fields["SSNL"] = renamed(unit)
         return fill("dc.spice.tmpl", fields), []
     pwl, tstop = PROFILES[unit["profile"]]
     load = unit["load"]
@@ -168,7 +209,7 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
         "ENPWL": pwl.replace("V", f"{unit['vin']:.2f}"), "TSTOP": tstop, "DT": unit["dt"],
         "RLOAD": f"Rload VOUT 0 {1.8 / load:.6g}" if load else "* no load",
         "COUT": repr(unit["cout"]),
-        "SSR": "v(xtop.ssr)" if unit["core"] == "ss" else "",
+        "SSR": "v(xtop.ssr)" if unit["core"] in RAMP_CORES else "",
         **sweep.esr_fields(unit["esr"]),
     })
     return fill("startup.spice.tmpl", fields), ["wave.dat"]
@@ -220,18 +261,20 @@ def stage(work: Path, campaigns: list[str]) -> None:
         (work / sub).mkdir(parents=True, exist_ok=True)
         for source in files:
             shutil.copyfile(source, work / sub / source.name)
-    committed = (HERE / "softstart_core.spice").read_text()
-    if committed != gen_softstart.generate():
-        raise SystemExit("softstart_core.spice is stale: run gen_softstart.py")
-    (work / "softstart_core.spice").write_text(committed)
+    for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2)):
+        committed = (HERE / CORES[core]).read_text()
+        if committed != make():
+            raise SystemExit(f"{CORES[core]} is stale: run gen_softstart.py")
+        (work / CORES[core]).write_text(committed)
+        # The DC deck holds both cores, so the wrapper needs another name there.
+        (work / renamed({"core": core})).write_text(committed.replace(
+            ".subckt ldo_core_cmos5l ", ".subckt ldo_core_cmos5l_ss "))
     shutil.copyfile(gen_softstart.NETLIST, work / "control.spice")
-    # The DC deck holds both cores, so the wrapper needs another name there.
-    (work / "softstart_renamed.spice").write_text(committed.replace(
-        ".subckt ldo_core_cmos5l ", ".subckt ldo_core_cmos5l_ss "))
     for css in (0.8, 1.2):
         # Value sweep of the MoM capacitor: it has no corner models.
-        (work / f"softstart_css{int(round(css * 100))}.spice").write_text(
-            gen_softstart.generate(gen_softstart.CSS_SIDE * css ** 0.5))
+        side = gen_softstart.CSS_SIDE * css ** 0.5
+        for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2)):
+            (work / f"{STEMS[core]}_css{int(round(css * 100))}.spice").write_text(make(side))
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
     # One request list per stage call, so small campaigns share a fleet launch.
     name, decks = "-".join(campaigns), []
@@ -283,9 +326,16 @@ def probe(work: Path, uid: str) -> int:
     return 0
 
 
-def member_report(attempt: Path, request: str) -> Path:
-    """klt --batch-set writes a report under the request's filename stem."""
-    return attempt / "results" / Path(request).stem / "report.json"
+def member_report_paths(attempt: Path, request: str) -> list[Path]:
+    """Where a request's member report can be, resolved inside the attempt so
+    that a copied work directory still reduces. klt 0.10.0 names the directory
+    ``<stem>.request``, klt 0.10.15 ``<stem>``; the receipt's digest says which
+    file was certified."""
+    stem = Path(request).stem
+    paths = [attempt / "results" / name / "report.json"
+             for name in (stem, stem.removesuffix(".request"))]
+    return [p for p in paths
+            if p.is_file() and p.resolve().is_relative_to(attempt.resolve())]
 
 
 def submit(work: Path, campaigns: list[str], wait: int) -> int:
@@ -317,8 +367,8 @@ def submit(work: Path, campaigns: list[str], wait: int) -> int:
     # Publish the receipt atomically after that attempt has finished writing.
     reports = {}
     for request in requests:
-        path = member_report(attempt, request)
-        if path.is_file() and path.resolve().is_relative_to(attempt.resolve()):
+        # The attempt is new, so only this launch can have written a report.
+        for path in member_report_paths(attempt, request):
             reports[request] = sha256(path)
     pending = attempt / (RECEIPT + ".tmp")
     pending.write_text(json.dumps({"manifest": manifest, "reports": reports}, indent=2) + "\n")

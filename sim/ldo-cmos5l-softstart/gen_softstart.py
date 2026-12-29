@@ -5,7 +5,22 @@ The result keeps the core's subckt name and six ports, so any bench that
 instantiates the core takes it unchanged. It fails if the core changed shape.
 ``design/`` is never written.
 
-    gen_softstart.py            # rewrite softstart_core.spice
+    gen_softstart.py            # rewrite softstart_core.spice and softstart2_core.spice
+
+Candidate 1 (``softstart_core.spice``, DR-0004) charges the ramp node with a
+mirror of ``IBIAS`` from the first moment. Candidate 2 (``softstart2_core.spice``)
+is candidate 1 plus two things, found on the bench:
+
+- the charging mirror's gate is on ``SSRBIAS``, tied to ``IBIAS`` through
+  ``XRsb`` (4.5 Mohm as modelled) with ``XCsb`` (1 pF) to ``VIN``: the charging
+  current starts only after the threshold delay of ``XMssi`` and then grows
+  over about 5 us, so the reference never runs ahead of an amplifier that is
+  still waking (the wake-up current peak of candidate 1);
+- ``XCk`` (about 17 fF as modelled) from ``EN`` to ``SSR``: the enable edge
+  lifts the reference by about 15 mV over the edge, which is what turns the
+  pass device on within 2 us of a re-enable onto a charged output.
+
+``design/`` is never written.
 """
 
 from __future__ import annotations
@@ -18,6 +33,10 @@ NETLIST = HERE.parents[1] / "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice"
 
 #: Ramp capacitor side length (square cap_cmomi), m.
 CSS_SIDE = 68e-6
+#: Candidate 2: charging-gate resistor (rhigh, w 1 um, b 0) length, slow-start
+#: capacitor side, enable-kick capacitor side. 1.58 kohm/um and 1.07 fF/um^2
+#: as measured on the pinned models (tt, 27 C); the kick measures 17 fF.
+RB_L, CSSB_SIDE, KICK_SIDE = 3168.57e-6, 30.5175e-6, 4.32e-6
 
 CELL = """\
 * ---- test-only soft start (decision record 0004) ----
@@ -59,6 +78,32 @@ def generate(css_side: float = CSS_SIDE) -> str:
             f"{core}\n{amp}")
 
 
+CELL2 = """\
+* ---- test-only soft start (candidate 2: slow-start bias, enable kick) ----
+XMssinvp RENB EN VIN VIN sg13_hv_pmos w=1u l=1u ng=1 m=1 mm_ok=1
+XMssinvn RENB EN VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XMssswn FB RENB SSR VSS sg13_hv_nmos w=5u l=0.5u ng=1 m=1 mm_ok=1
+XMssswp FB EN SSR VIN sg13_hv_pmos w=5u l=0.5u ng=1 m=1 mm_ok=1
+XMssi SSR SSRBIAS VIN VIN sg13_hv_pmos w=0.5u l=20u ng=1 m=1 mm_ok=1
+XRsb SSRBIAS IBIAS VSS rhigh w=1e-6 l={rb} m=1 b=0 mm_ok=1
+XCsb SSRBIAS VIN cap_cmomi w={cssb} l={cssb} mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XCk EN SSR cap_cmomi w={kick} l={kick} mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XCss SSR VSS cap_cmomi w={side} l={side} mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+* ---- end soft start ----
+"""
+
+
+def generate2(css_side: float = CSS_SIDE) -> str:
+    """Candidate 2: the candidate-1 wrapper with its soft-start cell replaced."""
+    text = generate(css_side)
+    cell = CELL.format(side=f"{css_side:.6g}")
+    start = text.index(cell)
+    return text[:start] + CELL2.format(rb=f"{RB_L:.6g}", cssb=f"{CSSB_SIDE:.6g}",
+                                        kick=f"{KICK_SIDE:.6g}", side=f"{css_side:.6g}") \
+        + text[start + len(cell):]
+
+
 if __name__ == "__main__":
     (HERE / "softstart_core.spice").write_text(generate())
+    (HERE / "softstart2_core.spice").write_text(generate2())
     sys.exit(0)
