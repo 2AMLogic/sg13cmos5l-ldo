@@ -10,6 +10,7 @@ Every figure here is **simulated**.
 | `toolchain.json` | Pins checked before anything runs: PDK commit, ngspice >= 43, Python |
 | `env.sh` | `source` it: finds `PDK_ROOT`, refuses a wrong revision or a missing `ihp-sg13g2` |
 | `smoke/` | One `sg13_hv_pmos`, one `rhigh`, one `cap_cmomi` (DC point and a 1 MHz AC run) |
+| `ldo-cmos5l-pvt-sweep/` | The regulator core's DC, loop-gain, PSRR and input-range benches ([README](ldo-cmos5l-pvt-sweep/README.md)) |
 | `tests/` | The refusals, shown on throwaway PDK trees; no simulator needed |
 
 ## From a clean checkout
