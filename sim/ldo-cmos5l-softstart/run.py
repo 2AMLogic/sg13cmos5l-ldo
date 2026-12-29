@@ -212,11 +212,14 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
         fields["SSNL"] = renamed(unit)
         # Initial guesses only. The ideal current sinks give Newton a
         # nonregulating solution at the cold heavy-load corner without them.
-        fields["NODESET"] = ""
+        fields["OP_SETUP"] = ""
         if unit["core"] == "s2":
             bias = unit["vin"] - 1.0
-            fields["NODESET"] = (f".nodeset v(outc)=1.8 v(outs)=1.8 v(ibc)={bias:.2f} "
-                                 f"v(ibs)={bias:.2f} v(xs.ssr)={unit['vin']:.2f}\n")
+            # Resolve the small difference between two currents of order 50 mA.
+            fields["OP_SETUP"] = (
+                ".options reltol=1e-7 vntol=1e-10 abstol=1e-15\n"
+                f".nodeset v(outc)=1.8 v(outs)=1.8 v(ibc)={bias:.2f} "
+                f"v(ibs)={bias:.2f} v(xs.ssr)={unit['vin']:.2f}")
         return fill("dc.spice.tmpl", fields), []
     load = unit["load"]
     fields.update({
