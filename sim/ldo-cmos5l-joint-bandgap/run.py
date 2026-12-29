@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Joint bench: the SG13CMOS5L regulator core with the pinned real bandgap (issue #6).
+
+    run.py stage  <work>              # render every deck and the klt requests
+    run.py probe  <work> <unit-id>    # one staged unit, local ngspice
+    run.py submit <work> [bench ...]  # staged requests to the batch fleet
+    run.py reduce <work> <record-id>  # raw outputs -> records/<record-id>.*
+
+See README.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SIM = HERE.parent
+REPO = SIM.parent
+sys.path.insert(0, str(SIM))
+
+from harness import pdk as pdk_mod  # noqa: E402
+from harness import toolchain  # noqa: E402
+
+LDO = REPO / "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice"
+BANDGAP = REPO / "design/reuse/sg13cmos5l-bandgap/bandgap_top.spice"
+LOCK = REPO / "reuse.lock.json"
+BANDGAP_REPO = "2AMLogic/sg13cmos5l-bandgap"
+#: cornerPNP.lib and what it includes; not in sim/pdk.json's family libraries.
+PNP_FILES = ("cornerPNP.lib", "sg13cmos5l_pnpMPA_mod.lib", "sg13cmos5l_pnpMPA_stat.lib")
+
+MOS = ("tt", "ff", "ss", "sf", "fs")
+RES = ("typ", "bcs", "wcs")          # cornerPNP.lib takes the same name
+TEMPS = (-40, 27, 125)
+VINS = (2.97, 3.30, 3.63)
+COUTS = ("0.33u", "1u", "4.7u")
+ESRS = (0.0, 0.5)
+ORDERS = ("supply-first", "together")
+RAMPS_US = (10, 200)
+STARTUP_LOADS = {"noload": None, "50mA": 36.0}
+EN_DELAY_US = 300                    # supply-first: EN edge after the ramp ends
+RUN_AFTER_EN_US = 3200
+SEED = 20261229
+#: name -> (MOS file, MOS section, res section, PNP section, mm_ok)
+MC_CONFIGS = {
+    "mmoff": ("cornerMOShv.lib", "mos_tt_mismatch", "res_typ_mismatch", "typ", 0),
+    "mmon": ("cornerMOShv.lib", "mos_tt_mismatch", "res_typ_mismatch", "typ", 1),
+    "global": ("cornerMOShv.lib", "mos_tt_stat", "res_stat", "stat", 0),
+    "joint": ("joint_mos_mc.lib", "mos_tt_stat_mm", "res_stat_mismatch", "stat", 1),
+    # As `joint`, but resistors carry mismatch only: the PDK's res_stat redraws
+    # its process spread for every resistor, which does not track in a ratio.
+    "jointrt": ("joint_mos_mc.lib", "mos_tt_stat_mm", "res_typ_mismatch", "stat", 1),
+}
+#: (config, temp) -> decks of DRAWS_PER_DECK draws
+DRAWS_PER_DECK = 100
+MC_DECKS = {("mmoff", 27): 1, ("mmon", 27): 5, ("global", 27): 5,
+            ("joint", 27): 20, ("joint", -40): 5, ("joint", 125): 5,
+            ("jointrt", 27): 20, ("jointrt", -40): 5, ("jointrt", 125): 5}
+BENCHES = ("dc", "psrr", "startup", "loadstep", "mc")
+CHUNK = 120
+
+
+def lock_source() -> dict:
+    for source in json.loads(LOCK.read_text())["sources"]:
+        if source["repo"] == BANDGAP_REPO:
+            return source
+    raise SystemExit(f"{LOCK}: no {BANDGAP_REPO} source")
+
+
+def wrap_bandgap(text: str) -> str:
+    """Give the exported top level a real .subckt. Device cards are untouched."""
+    swaps = (("**.subckt bandgap_top vdd vss vref\n",
+              ".subckt sg13cmos5l_bandgap_top vdd vref vss\n"),
+             ("**.ends\n", ".ends\n"), ("\n.end\n", "\n"))
+    for old, new in swaps:
+        if text.count(old) != 1:
+            raise SystemExit(f"{BANDGAP}: expected exactly one {old.strip()!r}")
+        text = text.replace(old, new)
+    return text
+
+
+def pinned_bandgap() -> str:
+    want = lock_source()["sha256"]["design/sg13cmos5l/netlist/bandgap_top.spice"]
+    data = BANDGAP.read_bytes()
+    have = hashlib.sha256(data).hexdigest()
+    if have != want:
+        raise SystemExit(f"{BANDGAP}: sha256 {have}, reuse.lock.json pins {want}")
+    return data.decode()
+
+
+def set_mm_ok(text: str, value: int) -> str:
+    """Set mm_ok on every MOS and resistor card (pnpMPA has no mismatch model)."""
+    out = []
+    for line in text.splitlines():
+        words = line.split()
+        if (line.startswith("X") and len(words) > 4
+                and re.search(r" (sg13_hv_[pn]mos|rppd|rhigh) ", line)):
+            line = re.sub(r" mm_ok=\S+", "", line) + f" mm_ok={value}"
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def joint_mos_lib(corner_text: str) -> str:
+    """mos_tt_stat with the mismatch device library in place of the plain one,
+    so one draw carries both the global and the per-device MOS terms."""
+    body = re.search(r"(?ms)^\.LIB mos_tt_stat\s*\n(.*?)^\.ENDL mos_tt_stat", corner_text)
+    if not body:
+        raise SystemExit("cornerMOShv.lib: no mos_tt_stat section")
+    text = body.group(1)
+    for old, new in (
+        (".include sg13g2_moshv_mod.lib",
+         ".include sg13g2_moshv_mismatch.lib\n  .include sg13g2_moshv_mod_mismatch.lib"),
+        (".include sg13g2_svaricaphv_mod.lib",
+         ".include sg13g2_svaricaphv_mod_mismatch.lib"),
+    ):
+        if text.count(old) != 1:
+            raise SystemExit(f"mos_tt_stat: expected one {old!r}")
+        text = text.replace(old, new)
+    return ("* Generated by sim/ldo-cmos5l-joint-bandgap/run.py from cornerMOShv.lib.\n"
+            f".LIB mos_tt_stat_mm\n{text}.ENDL mos_tt_stat_mm\n")
+
+
+def units() -> list[dict]:
+    out = []
+
+    def add(bench, uid, **kw):
+        out.append({"id": uid, "bench": bench, "mosfile": "cornerMOShv.lib", "mm": 1, **kw})
+
+    for mos in MOS:
+        for res in RES:
+            for temp in TEMPS:
+                c = dict(mos=f"mos_{mos}", res=f"res_{res}", pnp=res, temp=temp)
+                tag = f"{mos}-{res}-{temp}c"
+                for vin in VINS:
+                    v = int(round(vin * 100))
+                    add("dc", f"dc-{tag}-{v}", vin=vin, **c)
+                    for esr in ESRS:
+                        add("psrr", f"psrr-{tag}-{v}-e{int(esr * 1000)}", vin=vin, esr=esr, **c)
+                for order in ORDERS:
+                    for ramp in RAMPS_US:
+                        for load in STARTUP_LOADS:
+                            add("startup", f"su-{tag}-{order}-r{ramp}-{load}", vin=3.30,
+                                order=order, ramp=ramp, load=load, **c)
+                for cout in COUTS:
+                    for esr in ESRS:
+                        add("loadstep", f"ls-{tag}-c{cout}-e{int(esr * 1000)}", vin=3.30,
+                            cout=cout, esr=esr, **c)
+    for n, ((config, temp), count) in enumerate(MC_DECKS.items()):
+        mosfile, mos, res, pnp, mm = MC_CONFIGS[config]
+        for k in range(count):
+            out.append({"id": f"mc-{config}-{temp}c-{k:02d}", "bench": "mc", "config": config,
+                        "mosfile": mosfile, "mos": mos, "res": res, "pnp": pnp, "mm": mm,
+                        "temp": temp, "vin": 3.30,
+                        # joint decks share seeds across temperature: draw i of
+                        # deck k is the same simulated part at -40, 27 and 125 C.
+                        "seed": SEED + k + (0 if config.startswith("joint") else 1000 * n),
+                        "draws": DRAWS_PER_DECK})
+    return out
+
+
+def esr_fields(suffix: str, out: str, esr: float) -> dict[str, str]:
+    if esr:
+        node = f"COUTN{suffix}"
+        return {f"C{suffix}_BOTTOM": node, f"ESR_{suffix}": f"Resr{suffix} {node} 0 {esr!r}"}
+    return {f"C{suffix}_BOTTOM": "0", f"ESR_{suffix}": "* ESR = 0"}
+
+
+def render(unit: dict, pdk) -> str:
+    bench, mm = unit["bench"], unit["mm"]
+    fields = {
+        "TITLE": f"joint regulator + bandgap, bench {bench}, unit {unit['id']}",
+        "MOSFILE": unit["mosfile"], "MOS": unit["mos"], "RES": unit["res"],
+        "PNP": unit["pnp"], "TEMP": str(unit["temp"]), "VIN": f"{unit['vin']:.2f}",
+        # Outside the Monte Carlo the netlists are used as committed.
+        "BANDGAP": "bandgap_mm1.spice" if bench == "mc" and mm else "bandgap_wrapped.spice",
+        "LDO": "ldo_mm0.spice" if not mm else "ldo.spice",
+        "OSDI": "\n".join(f"pre_osdi osdi/{p.name}" for p in pdk.osdi),
+    }
+    if "esr" in unit:
+        fields.update(esr_fields("J", "VOUTJ", unit["esr"]))
+        fields.update(esr_fields("I", "VOUTI", unit["esr"]))
+    if bench == "startup":
+        ramp = unit["ramp"]
+        end = 100 + ramp
+        if unit["order"] == "together":
+            enline, note, t_en = "Ven EN VIN 0", "tied to the supply", 100
+        else:
+            t_en = end + EN_DELAY_US
+            enline = f"Ven EN 0 PWL(0 0 {t_en}u 0 {t_en + 1}u {unit['vin']:.2f})"
+            note = f"1 us edge at {t_en} us"
+        r = STARTUP_LOADS[unit["load"]]
+        fields.update({
+            "ORDER": unit["order"], "RAMP_US": str(ramp), "ENNOTE": note, "ENLINE": enline,
+            "RAMPEND": str(end), "TSTOP": str(t_en + RUN_AFTER_EN_US),
+            "RJ": f"Rlj VOUTJ 0 {r}" if r else "* no load",
+            "RI": f"Rli VOUTI 0 {r}" if r else "* no load",
+        })
+    if bench == "loadstep":
+        fields["COUT"] = unit["cout"]
+    if bench == "mc":
+        fields.update({"SEED": str(unit["seed"]), "DRAWS": str(unit["draws"])})
+    text = (HERE / "testbench/head.spice.tmpl").read_text()
+    body = (HERE / f"testbench/{bench}.spice.tmpl").read_text()
+    text = body.replace("@@HEAD@@\n", text)
+    for key, value in fields.items():
+        text = text.replace(f"@@{key}@@", value)
+    if "@@" in text:
+        raise SystemExit(f"{unit['id']}: unfilled placeholder")
+    return text
+
+
+def stage(work: Path) -> None:
+    pdk = pdk_mod.find_pdk(SIM)
+    pins = toolchain.load_pins(SIM)
+    if pdk.version != pins["pdk_version"]:
+        raise SystemExit(f"PDK {pdk.version} is not the pin {pins['pdk_version']}")
+    models = pdk.path / "libs.tech/ngspice/models"
+    closure = [*pdk.model_closure(), *(models / n for n in PNP_FILES)]
+    for sub, files in (("models", closure), ("osdi", pdk.osdi)):
+        (work / sub).mkdir(parents=True, exist_ok=True)
+        for source in files:
+            shutil.copyfile(source, work / sub / source.name)
+    (work / "models/joint_mos_mc.lib").write_text(
+        joint_mos_lib((models / "cornerMOShv.lib").read_text()))
+
+    wrapped = wrap_bandgap(pinned_bandgap())
+    ldo = LDO.read_text()
+    netlists = {
+        "bandgap_wrapped.spice": wrapped, "bandgap_mm1.spice": set_mm_ok(wrapped, 1),
+        "ldo.spice": ldo, "ldo_mm0.spice": set_mm_ok(ldo, 0),
+    }
+    for name, text in netlists.items():
+        (work / name).write_text(text)
+    diff = []
+    for a, b in (("bandgap_wrapped.spice", "bandgap_mm1.spice"), ("ldo.spice", "ldo_mm0.spice")):
+        diff += difflib.unified_diff(netlists[a].splitlines(True),
+                                     netlists[b].splitlines(True), a, b, n=0)
+    wrapper = difflib.unified_diff(pinned_bandgap().splitlines(True), wrapped.splitlines(True),
+                                   "pinned bandgap_top.spice", "bandgap_wrapped.spice", n=0)
+    (work / "netlist-diffs.patch").write_text("".join([*wrapper, *diff]))
+
+    inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
+    decks: dict[str, list] = {b: [] for b in BENCHES}
+    for unit in units():
+        (work / f"{unit['id']}.spice").write_text(render(unit, pdk))
+        deck = {"id": unit["id"], "deck": f"{unit['id']}.spice", "inputs": inputs,
+                "timeout_s": 900}
+        if unit["bench"] in ("startup", "loadstep"):
+            deck["outputs"] = ["wave.dat"]
+        decks[unit["bench"]].append(deck)
+    for bench, items in decks.items():
+        for n in range(0, len(items), CHUNK):
+            (work / f"{bench}{n // CHUNK}.request.json").write_text(json.dumps(
+                {"engine": "ngspice", "models": {"pdk": "ihp-sg13g2"},
+                 "batch": {"job_timeout_s": 3000}, "options": {"max_workers": 8},
+                 "decks": items[n:n + CHUNK]},
+                indent=1) + "\n")
+    (work / "units.json").write_text(json.dumps(units(), indent=1) + "\n")
+    hashes = pdk.file_hashes()
+    for name in PNP_FILES:
+        hashes[f"libs.tech/ngspice/models/{name}"] = hashlib.sha256(
+            (models / name).read_bytes()).hexdigest()
+    (work / "provenance.json").write_text(json.dumps({
+        "pdk_version": pdk.version, "file_sha256": hashes,
+        "bandgap_commit": lock_source()["commit"],
+        "netlist_sha256": {n: hashlib.sha256(t.encode()).hexdigest()
+                           for n, t in netlists.items()},
+    }, indent=1) + "\n")
+    print({b: len(v) for b, v in decks.items()})
+
+
+def probe(work: Path, uid: str) -> None:
+    out = work / "out" / "local" / uid
+    out.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(["ngspice", "-b", f"{uid}.spice"], cwd=work,
+                          capture_output=True, text=True, timeout=900)
+    (out / "stdout.log").write_text(proc.stdout + proc.stderr)
+    if (work / "wave.dat").is_file():
+        (work / "wave.dat").replace(out / "wave.dat")
+    print(uid, "exit", proc.returncode, out)
+
+
+def submit(work: Path, benches: list[str], wait: int) -> int:
+    requests = sorted(str(p) for b in (benches or BENCHES)
+                      for p in work.glob(f"{b}[0-9]*.request.json"))
+    name = "-".join(benches) or "all"
+    with open(work / f"klt-{name}.json", "w") as report, \
+            open(work / f"klt-{name}.log", "w") as err:
+        return subprocess.run(
+            ["klt", "sim", "--batch-set", *requests, "--max-in-flight", "3",
+             "--capacity-retries", "3", "--retry-interrupted", "2",
+             "--wait-for-capacity", str(wait), "-o", str(work / "out" / name),
+             "--format", "json"], stdout=report, stderr=err).returncode
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=("stage", "probe", "submit", "reduce"))
+    ap.add_argument("work", type=Path)
+    ap.add_argument("args", nargs="*")
+    ap.add_argument("--wait", type=int, default=600, help="seconds to wait for fleet capacity")
+    opts = ap.parse_args()
+    work = opts.work.resolve()
+    if opts.command == "stage":
+        work.mkdir(parents=True, exist_ok=True)
+        stage(work)
+    elif opts.command == "probe":
+        probe(work, opts.args[0])
+    elif opts.command == "submit":
+        sys.exit(submit(work, opts.args, opts.wait))
+    else:
+        import reduce as reducer
+        reducer.reduce(work, opts.args[0])
+
+
+if __name__ == "__main__":
+    main()

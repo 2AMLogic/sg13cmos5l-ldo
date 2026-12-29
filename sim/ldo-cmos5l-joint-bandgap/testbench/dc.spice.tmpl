@@ -1,0 +1,75 @@
+@@HEAD@@
+Vin VIN 0 dc @@VIN@@
+
+* J: the real bandgap drives the regulator. One shared supply, one 0 V ammeter
+* per block so the currents are not counted twice.
+Vabg VIN VBG 0
+Vareg VIN VREG 0
+Xbg VBG BGOUT 0 sg13cmos5l_bandgap_top
+Vpin BGOUT VREFJ 0
+Xj VREG VOUTJ 0 VREFJ IBJ VREG ldo_core_cmos5l
+Vibj IBJ IBJN 0
+Ibj IBJN 0 dc 2u
+Ilj VOUTJ 0 dc 0
+
+* I: the same regulator with an ideal 1.2 V reference and the same ideal sink.
+Varegi VIN VREGI 0
+Vrefi VREFI 0 dc 1.2
+Xi VREGI VOUTI 0 VREFI IBI VREGI ldo_core_cmos5l
+Vibi IBI IBIN 0
+Ibi IBIN 0 dc 2u
+Ili VOUTI 0 dc 0
+
+* Bias-source study (no connection to J or I): a PMOS mirror leg on the
+* bandgap's own feedback node (a second, flattened copy of the pinned
+* subcircuits), and a resistor-fed diode.
+Vap VIN VP 0
+Xp1 VP 0 fbp s1 s2 vrp bandgap_core
+Xp2 s2 s1 0 fbp VP bandgap_amp
+Xp3 VP 0 s1 fbp bandgap_startup
+XMbs nbs fbp VP VP sg13_hv_pmos w=4u l=1u ng=1 m=1 mm_ok=1
+Vbs nbs 0 1.0
+Varb VIN VRB 0
+XMrb IBR IBR VRB VRB sg13_hv_pmos w=5u l=2u ng=1 m=1 mm_ok=1
+XRb1 IBR r1 0 rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
+XRb2 r1 r2 0 rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
+XRb3 r2 r3 0 rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
+XRb4 r3 r4 0 rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
+XRb5 r4 r5 0 rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
+XRb6 r5 0 0 rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
+
+.control
+set num_threads=1
+set numdgt=7
+@@OSDI@@
+foreach load 0 1m 50m
+  alter ilj dc = $load
+  alter ili dc = $load
+  op
+  let a1 = v(voutj)
+  let a2 = v(vouti)
+  let a3 = v(vrefj)
+  let a4 = i(vabg)
+  let a5 = i(vareg)
+  let a6 = i(vibj)
+  let a7 = i(vpin)
+  let a8 = i(varegi)
+  let a9 = i(vibi)
+  let b1 = i(vbs)
+  let b2 = i(varb)
+  set a1 = $&a1
+  set a2 = $&a2
+  set a3 = $&a3
+  set a4 = $&a4
+  set a5 = $&a5
+  set a6 = $&a6
+  set a7 = $&a7
+  set a8 = $&a8
+  set a9 = $&a9
+  set b1 = $&b1
+  set b2 = $&b2
+  echo R $load $a1 $a2 $a3 $a4 $a5 $a6 $a7 $a8 $a9 $b1 $b2
+  destroy all
+end
+.endc
+.end
