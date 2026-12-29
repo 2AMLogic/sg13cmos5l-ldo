@@ -34,7 +34,8 @@ source sim/env.sh
 cd sim/ldo-cmos5l-pvt-sweep
 python3 zero_track.py stage /tmp/zero screen1        # or screen2
 python3 zero_track.py submit /tmp/zero               # batch fleet
-python3 zero_track.py reduce /tmp/zero <record-id>
+python3 zero_track.py reduce /tmp/zero <record-id>  # refuses an existing id
+python3 zero_track.py rescore <old-id> <record-id>   # re-reduce a committed raw archive
 python3 zero_track.py tran /tmp/zero fix8 P1         # one local transient (screen1 dir)
 ```
 
