@@ -1,0 +1,16 @@
+* @@TITLE@@
+* Rendered by ../run.py; do not edit a rendered deck.
+* mos=@@MOS@@ res=@@RES@@ pnp=@@PNP@@ temp=@@TEMP@@C vin=@@VIN@@V
+
+.lib "models/@@MOSFILE@@" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" cap_typ
+.lib "models/cornerPNP.lib" @@PNP@@
+
+.options temp=@@TEMP@@ tnom=27
+
+* bandgap_wrapped.spice is the pinned netlist with a generated .subckt wrapper.
+.include "@@BANDGAP@@"
+.include "@@LDO@@"
+.global sub!
+Vsub sub! 0 dc 0
