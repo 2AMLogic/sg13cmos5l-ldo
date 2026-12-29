@@ -5,21 +5,19 @@ designed by AI agents driving
 [klayout-tools](https://github.com/2AMLogic/klayout-tools) and the open-source
 flow — xschem + ngspice, with layout, DRC, and LVS through klayout-tools.
 
-It takes a 3.3 V supply and holds a steady 1.8 V output for loads up to
-50 mA, using an on-chip pass transistor and an amplifier that corrects the
-output against a voltage reference.
+The design target is a 1.8 V output from a 3.3 V supply at loads up to
+50 mA. An on-chip pass transistor and an error amplifier regulate the output
+against an external 1.2 V reference.
 
 ## Status
 
 ```
 Area (measured, post-layout): not yet measured
-Design stage: spec
+Design stage: schematic-sim
 ```
 
-<!-- The two fields above are correct as they stand for a repo where nothing is
-     built yet, so there is nothing to fill in here — only to keep current. They
-     are a fixed-location summary a chip-level integrator reads without parsing
-     the prose below, so the keys, their spelling, and their order do not change.
+<!-- These two fields are a fixed-location summary for chip-level integrators.
+     Keep the keys, their spelling and their order.
 
      Area (measured, post-layout): the as-built area of a DRC-clean,
      LVS-matched layout, as a number with units (e.g. 1.059 mm²), taken from
@@ -32,18 +30,13 @@ Design stage: spec
      — describing what this repo has produced and recorded evidence for, never
      what it is aiming at. One token; not a range, not a hedge, not prose. -->
 
-**Just opened, specification phase.** Nothing is designed yet, nothing has been
-taped out, and nothing has been measured.
+The [schematic](design/sg13cmos5l/) uses the SG13CMOS5L core migrated from
+[sg13g2-ldo](https://github.com/2AMLogic/sg13g2-ldo) with its divider redrawn
+for 1.2 V. The [corner simulations](sim/ldo-cmos5l-pvt-sweep/records/20261229-114230-c941be7.notes.md)
+show stability failures at both load endpoints. Physical verification is pending.
 
-This is a port. The starting circuit is the SG13CMOS5L branch that
-[sg13g2-ldo](https://github.com/2AMLogic/sg13g2-ldo) already carries: a
-transistor-level core, simulation records and a layout. None of it has been
-copied here yet, and none of its results count as results of this repo.
+### Integration limits
 
-Not here, and what each item waits on:
-
-- **No schematic, testbench or layout.** The first schematic waits on the
-  simulation setup (issue #2) and on the reference change (issue #3).
 - **No current limiter.** `sg13g2-ldo` has a standalone limiter cell checked at
   one operating point only. Integrating it is parked there
   ([sg13g2-ldo#190](https://github.com/2AMLogic/sg13g2-ldo/issues/190)), so it
@@ -67,13 +60,13 @@ result. Where the agents hit friction with the open-source tooling — most ofte
 filed as a public issue against the tool itself, so the fix benefits everyone
 using IHP SG13CMOS5L, not just this repo.
 
-## Target specification (partially ratified: rows 3 and 5)
+## Target specification
 
 The target table is in [`spec/target-spec.md`](spec/target-spec.md), and only
 there. Each row has a source, a test condition, a type and a status. The reasons
-are in [`DR-0002`](spec/decision-records/DR-0002-target-spec.md), which ratifies
-the targets of rows 3 and 5 only, effective when merged after the reviews below.
-Every other row is open. No row has compliance evidence in this repo.
+are in [`DR-0002`](spec/decision-records/DR-0002-target-spec.md). The record
+ratifies only row 3, the nominal reference input, effective on merge after
+the reviews below. Dropout and every other performance target remain open.
 
 A separate EE reviewer and a separate market reviewer, neither the author of the
 PR or of the design, read centrally pinned instructions and record their reviews

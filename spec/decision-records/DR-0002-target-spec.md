@@ -1,9 +1,8 @@
 # DR-0002: Target specification
 
-- **Status**: RATIFIED (partial: the targets of table rows 3 and 5 only; every
-  other row is open). It takes effect when merged, after the EE and market
-  reviews of the merged head and operator ratification.
-- **Date**: 2026-12-28
+- **Status**: RATIFIED (partial, row 3 only). Effective on merge after EE and
+  market review of that head and operator ratification.
+- **Date**: 2026-12-28, amended 2026-12-29 after review
 - **Issue**: #1
 - **Classification**: changes spec rows and bounds, so it needs an EE review and
   a market review.
@@ -13,12 +12,11 @@
 
 1. The table moves from `README.md` to `spec/target-spec.md`. `README.md` links
    to it, so there is one copy.
-2. **Ratified: rows 3 (reference input) and 5 (dropout, target
-   only).** All other rows stay open, each with its missing evidence named in
-   the table file.
-3. A row is ratified only if it is a fixed interface value, or a sibling ratified
-   the same target with simulated evidence on the same PDK devices. Ratifying a
-   target claims no compliance.
+2. Row 3 fixes the nominal reference interface at 1.2 V. The pinned bandgap
+   supplies 1.19696 V at the nominal operating point [BG].
+3. Every other row is open. In particular, the change in reference voltage
+   changes the amplifier headroom at dropout. The sibling measurement supports
+   keeping the row 5 target, while ratification awaits the local scan below.
 4. Every stretch value is carried over, unratified, and is not a pass gate.
 5. This repo owns the regulator core, if both reviews accept it (see "Core
    ownership").
@@ -50,9 +48,17 @@ reference's relative error one for one. The bandgap's untrimmed spread is
 2b is not supportable without a trimmed reference, so no number is set. A later
 record sets one. This record does not widen 2a to make room for the reference.
 
-Row 9 is also regulator only. The reference's DC supply rejection (55.2 dB worst
-corner, [BG]) reaches the output through the same gain of 1.5 (−3.5 dB). A system
-PSRR row would need both.
+At 3.30 V, no load and 27 °C, the joint Monte Carlo run gives a mean output of
+1.7935 V and a standard deviation of 70.375 mV (mean ± 3σ: 1.582–2.005 V).
+Of 2,000 untrimmed draws, 1,210 miss the ±2 % core window. These are the
+`jointrt` draws in [J], which omit bipolar mismatch and leave resistor process
+spread to the corner grid. Claiming ±2 % for the delivered rail would require
+a characterized trim implementation.
+
+Row 9 measures regulator-only PSRR. The joint bench drives the same supply and
+measures the additional path through the real reference. At 0 mA, 4.7 µF and
+0 Ω ESR (ss / wcs / 125 °C, 2.97 V), the 1 kHz rejection is 45.7 dB with the
+ideal reference and 41.5 dB with the bandgap [J].
 
 ## Stability: keep the full window
 
@@ -69,7 +75,7 @@ about use:
 
 [GF] narrowed its row to 0.1–50 mA, 1 µF nominal and at least 200 mΩ, after
 results on its own circuit and process. That is not a user requirement and is
-not adopted here. The inherited core's misses are not a reason to narrow or to
+not adopted here. The inherited core's misses [G2-15] are not a reason to narrow or to
 keep this window. A later narrowing needs a record that gives a use-based reason
 and states what the user must then provide.
 
@@ -83,6 +89,18 @@ The margins are read worst case over every crossing:
   observed crossing clears its bound.
 - A sweep with no −180° crossing does not by itself give a gain margin. It is
   recorded as unmeasured unless the ceiling is bounded as above.
+
+The local nominal-compensation grid [C] has **no verified passing capacitor
+window**. At 0.33 µF and 0 Ω ESR, every one of the 135 corner/supply points
+misses phase margin at 0 mA and both margins at 50 mA. At 1 mA, four sampled
+capacitor/ESR combinations clear both numerical thresholds at every observed
+crossing across the grid: 1 µF at 0 Ω and 0.33, 1 and 4.7 µF at 0.5 Ω.
+Their sweep ceilings leave the margins unresolved. Across all 2,430 points,
+1,334 fail at least one margin and 1,096 are unresolved. The compensation
+screen in [DR-0003](DR-0003-load-following-zero-screen.md) found no certified
+replacement. The operator disposition requested by the
+[market review](https://github.com/2AMLogic/sg13cmos5l-ldo/pull/7#issuecomment-8192879930)
+remains open on rows 4 and 14.
 
 ## Short survival
 
@@ -106,15 +124,20 @@ Neither is held here, so row 12 stays open.
 
 - Row 10 counts everything the regulator takes from V_IN except the load.
 - **The 2 µA bias sink is counted.** It flows from V_IN through the core's bias
-  diode. The inherited 21.7–24.7 µA already includes it.
+  diode. The sibling's worst 24.50 µA at no load and 24.67 µA at 50 mA
+  already include the sink [G2-R7].
 - **The reference is not counted** (41.085 µA simulated worst case, [BG]). It is
   a separate block with its own row.
 - No block provides the 2 µA sink yet. Current spent generating it is not
   counted. If a generator is added inside this block, its current counts.
-- For scale, regulator plus reference is about 66 µA at no load (41.085 + 24.7).
-  This adds two simulated worst cases at different corners and is not a row.
+- Summing the regulator, bandgap and bias columns at each common point in
+  [J] gives 41.46–65.00 µA enabled at no load and 41.56–65.33 µA above the
+  load at 50 mA. Both ranges cover 45 corners and three supplies.
 
-Row 11 counts the same way. The sink alone takes 2 µA of the 3 µA.
+Row 11 counts the same way. The sink alone takes 2 µA of the 3 µA. With the
+bandgap powered during shutdown, its standalone simulated 41.085 µA maximum
+plus the 3 µA core budget gives about 44.1 µA before bias-generator overhead.
+The integrated, settled shutdown current still needs a bench.
 
 ## Gate rating: 3.3 V against a 3.63 V supply
 
@@ -156,9 +179,19 @@ naming the duration and temperature it covers.
 
 ## Dropout
 
-Row 5 takes the target that [G2-7] ratified, and the definition from [G2-12]:
-loss of 1 % of the regulated output, measured as V_IN − V_OUT. The evidence is
-258 mV (upper bound, 45/45 corners) against 300 mV [G2-DO].
+**Row 5 is open.** The target is < 300 mV worst corner at 50 mA, with a
+< 200 mV stretch. The [EE review](https://github.com/2AMLogic/sg13cmos5l-ldo/pull/7#issuecomment-8192878320)
+identified the risk in transferring the 0.90 V result. Raising the reference
+to 1.200 V removes 300 mV of headroom from the PMOS input pair and its tail
+source at the same V_IN. Pass-device sizing alone cannot settle this row.
+
+The sibling [G2-7] ratified the < 300 mV target. At 50 mA its 0.90 V core
+gave a 257.83 mV upper bracket at ss / 125 °C over 45 corners [G2-DO].
+Here and in [G2-12], the knee is 99 % of **each corner's own** regulated
+V_OUT at 3.30 V. GF180 shares the 50 mA target, but its proposed [GF-20]
+knee is a **fixed 1.764 V** (2 % below nominal). The market review's TPS7A20
+comparison uses 300 mA and a 5 % drop. A commercial comparison on equal terms
+would need the 50 mA, corner-relative 1 % measurement.
 
 **Partial local measurement [L].** This core with the 1.2 V reference, 50 mA,
 5 of 45 corners, all tt. The record's summary reports 145–170 mV under its own
@@ -171,34 +204,32 @@ at V_IN = 3.30 V) and the upper end of the crossing bracket:
 | tt / typ, bcs, wcs / −40 | 1.800086 V | 1.945 V | 162.9 mV |
 | tt / typ, bcs / 27 | 1.800106 V | 1.970 V | 187.9 mV |
 
-This is not a worst-corner result. The bench sweeps 1.80–2.20 V and three supply
-points, not the full downward scan below. The missing 40 corners are tt / wcs /
-27 °C, all three tt corners at 125 °C, and all 36 ff, ss, fs and sf corners.
+Those five archived sweeps cover 1.80–3.63 V in 5 mV steps.
 
-**The sibling evidence used a 0.90 V reference, and may not hold at 1.2 V.** The error
-amplifier has a PMOS input pair. At the measured crossings V_IN is about
-1.92–2.03 V, leaving about 0.7–0.8 V from V_IN to a 1.2 V input. The HV PMOS
-threshold alone is 0.65–0.70 V typical [PDK], before the tail source. The
-amplifier may stop working before the pass device does. This is a hand estimate,
-not a simulation. The five tt corners above stay in regulation down to the knee;
-they do not test the slow-PMOS corners where the risk is greatest.
+**Later local measurement [C].** All 45 corners, including ss / 125 °C, now
+have 50 mA data with the 1.200 V reference. The reducer gives 125–240 mV
+using its fixed-nominal convention. Applying the corner-relative threshold
+to the sampled knee gives upper brackets of **142.9–257.9 mV**. At ss /
+125 °C for all three resistor corners, the baseline is 1.800124 V and the
+bracket is 2.035–2.040 V. These traces sweep upward over 1.80–2.20 V and
+sample the three supply rails separately. The gap above 2.20 V prevents
+identifying the first crossing on the specified downward scan. The
+[regression test](../../sim/tests/test_dr0002_dropout.py) reproduces the
+reported range from the archived knee and supply traces.
 
-The 1.2 V bench takes these [G2-12] acceptance rules, with the reference
-changed from 0.90 V to 1.200 V:
+Ratification of row 5 requires the following [G2-12] acceptance test on this
+core with an ideal 1.200 V reference and 50 mA load.
 
 - A corner whose output at V_IN = 3.30 V, 50 mA is not within 1 % of 1.8 V has
   no valid baseline and no dropout value (clause 2).
 - V_IN is swept from 3.30 V downward in 5 mV steps, to 1.70 V; the first
   crossing is interpolated (clauses 4, 5 and 7).
-- The pass decision uses the upper end of the crossing bracket, so a bracket
-  that straddles 300 mV is not a pass (clause 8).
+- The upper dropout bound is the higher V_IN in the crossing bracket minus
+  0.99 times the corner baseline. A bound equal to or greater than 300 mV
+  misses the target even if the interpolated value is lower (clause 8).
 - All 45 corners must resolve. A missing, malformed, out-of-regulation or
   upper-bound-only corner forbids a worst-corner claim, and the row passes only
   if the largest upper value is below 300 mV (clauses 9 and 10).
-
-Ratifying the target says 300 mV is what this block should meet. It does not say
-the inherited circuit meets it. The EE reviewer should decide whether this is
-enough to ratify; if not, row 5 becomes open and its value does not change.
 
 ## Core ownership
 
@@ -219,8 +250,9 @@ Reasons:
 - The open work (stability misses, gate rating, soft start) is judged against
   this repo's table.
 
-Against it: `sg13g2-ldo` holds the 45-corner evidence, the startup bench and the
-layout, none of which is migrated yet.
+In favor of keeping ownership at `sg13g2-ldo`, it maintains the original
+0.90 V characterization and layout. The local 1.2 V corner and startup
+measurements [C], [J] now accompany the redrawn core here.
 
 **Pinned reference.** `sg13g2-ldo` takes the core from this repo at
 `d636e52dc96bf40572a52644f3a2abb153fb7d7d`
