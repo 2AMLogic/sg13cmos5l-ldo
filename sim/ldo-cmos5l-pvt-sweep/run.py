@@ -43,6 +43,7 @@ VREF = {"redrawn": 1.2, "inherited": 0.9}
 LG_AC = "ac dec 20 1 10g"
 PSRR_AC = "ac dec 20 1 100meg"
 VCM = [round(0.30 + 0.05 * i, 3) for i in range(43)]   # 0.30 .. 2.40 V
+CAMPAIGNS = ("grid", "corners", "probe")             # ``run.py grid`` names
 
 
 def subckt_body(netlist: Path, name: str) -> list[str]:
@@ -268,8 +269,13 @@ def main() -> None:
     if opts.command == "probe":
         probe(opts.out.resolve())
     elif opts.command == "grid":
+        # Refuse a typo here: units() would take it for the full grid.
+        names = opts.args or ["grid"]
+        if len(names) != 1 or names[0] not in CAMPAIGNS:
+            ap.error(f"grid takes at most one campaign of {', '.join(CAMPAIGNS)}; "
+                     f"got {' '.join(names)!r}")
         work = opts.out.resolve()
-        request = stage(opts.args[0] if opts.args else "grid", work)
+        request = stage(names[0], work)
         with open(work / "klt-report.json", "w") as report, open(work / "klt-stderr.log", "w") as err:
             code = subprocess.run(
                 ["klt", "sim", str(request), "--backend", "batch",
