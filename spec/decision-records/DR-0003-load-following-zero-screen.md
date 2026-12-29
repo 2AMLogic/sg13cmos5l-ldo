@@ -29,56 +29,73 @@ six points, loop gain by single and by two-injection, PSRR, and a separate
 two-injection measurement of the loop inside the amplifier (outer loop opened
 at AC).
 
-Records: [first screen](../../sim/ldo-cmos5l-pvt-sweep/records/20261229-034636-99f206e.zero.md),
-[second screen](../../sim/ldo-cmos5l-pvt-sweep/records/20261229-040048-99f206e.zero.md),
+Records: [first screen](../../sim/ldo-cmos5l-pvt-sweep/records/20261229-065355-9720173.zero.md),
+[second screen](../../sim/ldo-cmos5l-pvt-sweep/records/20261229-065404-9720173.zero.md),
 [transient check](../../sim/ldo-cmos5l-pvt-sweep/records/20261229-034636-99f206e.zero.transient.txt).
+
+The two screen records re-score the raw archives of `20261229-034636-99f206e`
+and `20261229-040048-99f206e` with no new simulation. The earlier `.md` and
+`.csv` files are kept as evidence, but their verdicts and totals are
+superseded: they scored interpolated margins over ambiguous readings, counted
+points whose inner loop was uncertified, and did not require complete sweeps
+or model hashes.
 
 ## Verdict rule
 
-- PM: the smallest margin over every 0 dB crossing from 1 Hz to 10 GHz, signed
-  negative after an above-unity critical crossing; pass at 45 deg or more.
-- GM: the smallest over every critical-phase crossing in the same sweep; pass
-  at 10 dB or more; no crossing is **unmeasured**, not a pass.
+- PM and GM are the verdicts of DR-0014 (`ac_metrics.classify_margins_trace`)
+  at 45 deg and 10 dB, over every crossing from 1 Hz to 10 GHz. An ambiguous
+  reading (including a trace that does not end 10 dB under unity) or a margin
+  with no crossing is **not a pass**.
 - PSRR at 1 kHz above 50 dB.
-- A point counts only if the inner loop is also stable. If it is not, the outer
-  loop's margins do not show stability and are not a pass.
+- The inner loop must be stable.
+- Both loops' two-injection results must be certified: they agree with the
+  single injection to within 1 % at low frequency. The tolerance was not
+  widened.
 
-This is not DR-0014's rule. DR-0014 also needs the trace to end 10 dB under
-unity, which most traces here do not; its counts are reported beside ours. It
-is not what stops any candidate.
+A point is **ruled out** by a failed bar or an unstable inner loop, a **pass**
+only if everything above holds, and otherwise **inconclusive**.
 
-The two-injection result is the one scored. It disagrees with the single
-injection by more than 1 % at low frequency (uncertified) at P3 or P4 for
-`base`, `fix2`, `fix4` and `fix8`; the tolerance was not widened. No pass or
-fail verdict differs between the two benches on any row with a stable inner
-loop.
+The two-injection result is the one scored. No reading on a row with a stable
+inner loop is a pass with one method and a fail with the other; some are a pass
+with one and ambiguous with the other. The outer loop is uncertified at P3 and
+P4 for `base`, `fix2`, `fix4` and `fix8`. The inner loop is uncertified on
+every P3, P4 and P6 row of every candidate (1.04 % to 1.41 %), and on some P2
+rows.
 
 ## Result
 
-Points passing all three bars with a stable inner loop (1x / 0.65x):
+**No candidate has a certified pass at any of the six points, the unmodified
+control included. So none passes all six, none goes to the full window, and
+none is kept.** P1, P2 and P5 have no pass because of failed bars or unstable
+inner loops. At P3, P4 and P6 no pass can be claimed because the inner loop is
+uncertified.
 
-| candidate | points of 6 | which |
+Points of six that are not ruled out (inconclusive), 1x / 0.65x:
+
+| candidate | inconclusive | ruled out |
 |---|---|---|
-| `base` (unmodified, the control) | 1 / 1 | P6 |
-| `dio-l30-r1` | 3 / 3 | P3, P4, P6 |
-| `dio-l20-r1`, `res-l30-r1` | 3 / 2 | P3 (1x only), P4, P6 |
-| every candidate, at P1, P2, P5 | 0 / 0 | none |
+| `base` (unmodified, the control) | 1 / 1 | 5 / 5 |
+| `dio-l30-r1` | 3 / 3 | 3 / 3 |
+| `dio-l20-r1` | 3 / 2 | 3 / 4 |
+| `res-l30-r1` | 3 / 2 | 3 / 4 |
 
-**No candidate passes all six, so none goes to the full window, and none is
-kept.**
-
-### Heavy load (P3, P4) can be fixed at these points
+### Heavy load (P3, P4): promising, inconclusive
 
 `dio-l30-r1`, two-injection, PM / GM, 1x then 0.65x:
 
 | point | `base` | `dio-l30-r1` |
 |---|---|---|
-| P3 (50 mA, 0.33 uF, ESR 0) | -44.4 deg / -11.4 dB; -44.2 / -11.4 | 51.2 / 21.2; 45.9 / 20.8 |
+| P3 (50 mA, 0.33 uF, ESR 0) | -44.4 deg / -11.4 dB; -44.2 / -11.4 | 51.2 / 21.2; 45.9 (ambiguous) / 20.8 |
 | P4 (50 mA, 0.33 uF, ESR 500 mOhm) | 2.6 / 1.3; 3.1 / 1.6 | 85.8 / 19.1; 82.0 / 19.4 |
 
-Its inner loop keeps 47 to 49 deg there. P3 at 0.65x has 0.9 deg to spare. The
-triode is about 310 kOhm at 50 mA and off at 1 mA. It adds 4.9 uA at 50 mA
-(27.1 uA total at P3, limit 30 uA; other corners and supplies not measured).
+The outer loop goes from failing to passing at P4 and at P3 with the 1x
+capacitor. P3 at 0.65x is not a resolved pass: the samples either side of unity
+give 44.8 and 46.4 deg, across the 45 deg bar, so the 45.9 deg interpolation
+claims no headroom. The inner loop reads 47 to 49 deg, but its two-injection
+disagreement is 1.04 % to 1.07 %, over the 1 % limit. These are therefore not
+passes. The triode is about 310 kOhm at 50 mA and off at 1 mA. It adds 4.9 uA
+at 50 mA (27.1 uA total at P3, limit 30 uA; other corners and supplies not
+measured).
 
 ### Zero load (P1, P2, P5) cannot be fixed with series resistance
 
@@ -96,14 +113,15 @@ P5.
 | 4x | 30 / **-5** | 60 / **-10** | 27 / **-3** |
 | 8x | 55 / **-29** | 90 / **-29** | 43 / **-15** |
 
-(1x capacitor, degrees.) The instability is real and not a bench reading: in a
+(1x capacitor, degrees.) Every inner-loop reading at P1 and P5 is certified;
+some at P2 are not. The instability is real and not a bench reading: in a
 closed-loop transient at P1, a 1 uA load kick on the 8x circuit leaves a
 sustained 0.18 Vpp oscillation on the pass gate, while the same kick on the
 unmodified core decays (0.14 mVpp after 2.5 ms). The oscillation is only about
 10 uVpp at VOUT, so an output-only transient would not show it.
 
-Without the inner-loop check, `fix8` and several tracking candidates would have
-been reported as passing P1 and P2.
+Without the inner-loop check, `fix8` and `res-l20-r8` at P1, and several
+circuits at P2, would have passed all three outer bars (0.65x or 1x).
 
 ### PSRR
 
@@ -118,9 +136,11 @@ capacitor value is the lever, not the zero.
    load-following, as the zero-load fix: no value screened passes P1, P2 or P5
    with a stable inner loop, and the trend at P1 and P5 does not point to one.
    Zero-load phase margin needs a different lever.
-3. A load-following zero in parallel with the unchanged `XRz` is a candidate
+3. A load-following zero in parallel with the unchanged `XRz` remains a lead
    for the heavy-load failure only, to be combined with whatever fixes zero
-   load. It is not adopted on this evidence.
+   load. It is not shown to fix it: that needs an inner-loop measurement that
+   certifies at P3 and P4, and a resolved PM at P3 with 0.65x. It is not
+   adopted.
 
 ## Evidence for issue #1
 
@@ -140,5 +160,7 @@ or a narrower capacitor range). This record chooses neither and relaxes no bar.
 - No mismatch, layout parasitics, startup, transient response or area figure.
   The sense device is 0.5 um wide against the 2800 um pass device; its matching
   is not credible without Monte Carlo.
+- Why the inner bench disagrees by just over 1 % at P3, P4 and P6 was not
+  investigated.
 - The rows with a two-injection GM above about 180 dB come from crossings in
   numerical noise. All of them are on circuits with an unstable inner loop.
