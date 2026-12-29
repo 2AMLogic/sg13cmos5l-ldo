@@ -233,7 +233,7 @@ def reduce(work: Path, record: str) -> None:
              "Coverage (units with a result / units planned): " +
              ", ".join(f"{k} {a}/{b}" for k, (a, b) in total.items()) +
              f". **{len(missing)} of {len(units)} planned units have no result** "
-             f"(listed in `{record}.not-run.txt`).", "",
+             + (f"(listed in `{record}.not-run.txt`)." if missing else "(none missing)."), "",
              "## DC, redrawn core (5 MOS x 3 res x 3 temp planned)", "",
              "| quantity | limit (draft) | min .. max | misses |", "|---|---|---|---|"]
 
