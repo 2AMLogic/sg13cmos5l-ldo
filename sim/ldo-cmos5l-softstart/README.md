@@ -46,12 +46,15 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
 - **Candidate 1: not passed**: see
   [records/20261229-091333-884724a.status.md](records/20261229-091333-884724a.status.md).
   It misses the start-up peak current at point 1 (15.0 mA against 10.3 mA).
-- **Candidate 2: 6 of the 7 points pass, in local single-corner probes** (the
-  batch fleet had no capacity): see
+- **Candidate 2: 6 of the 7 points pass on the batch fleet**
+  ([record](records/20261229-143400-cda9a4d.summary.md), 28 decks; the quick
+  case 6 of 7; the ramp-capacitor sweep 9 of 14): see
   [records/20261229-141500-cda9a4d.status.md](records/20261229-141500-cda9a4d.status.md).
   Point 6 (50 mA, 0.33 uF, ESR 0) fails on the core's own instability, which
-  the PR #13 loop-gain record shows at the same operating point. The settled
-  state and loop gain of candidate 2 have not run.
+  the PR #13 loop-gain record shows at the same operating point. The kick is
+  sized for one ramp capacitor value: at x 0.8 the ss / -40 C re-enable peaks
+  at 13.6 mA, at x 1.2 the tt and ff re-enable drop 1.1 to 1.3 mV. The settled
+  state and loop gain of candidate 2 have not run (the fleet had no capacity).
 
 ## How it works
 

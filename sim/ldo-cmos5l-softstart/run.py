@@ -325,7 +325,18 @@ def probe(work: Path, uid: str) -> int:
 
 
 def member_report(attempt: Path, request: str) -> Path:
-    """klt --batch-set writes a report under the request's filename stem."""
+    """A request's member report: where the attempt's klt.json names it, as long
+    as that is inside the attempt; else under the request's filename stem
+    (klt 0.10.0 wrote ``<stem>.request/report.json``, 0.10.15 ``<stem>/``)."""
+    try:
+        entries = json.loads((attempt / "klt.json").read_text())["requests"]
+        for entry in entries:
+            report = entry.get("report") if isinstance(entry, dict) else None
+            if isinstance(report, str) and entry.get("request", "").endswith("/" + request) \
+                    and Path(report).resolve().is_relative_to(attempt.resolve()):
+                return Path(report)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
     return attempt / "results" / Path(request).stem / "report.json"
 
 

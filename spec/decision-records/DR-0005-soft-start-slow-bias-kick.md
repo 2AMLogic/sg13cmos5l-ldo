@@ -84,27 +84,36 @@ soft-start cell changed in two places:
 
 ## Results
 
-Simulated, **local single-corner probes** through `run.py probe` on the staged
-bench decks; the batch fleet refused every launch. Record:
+Simulated on the batch fleet (ngspice 47, job `klt-sim-42133dfba506`, 28 decks,
+every one reduced with its receipt): record
+`sim/ldo-cmos5l-softstart/records/20261229-143400-cda9a4d.summary.md`; status
+and the local probes that preceded it:
 `sim/ldo-cmos5l-softstart/records/20261229-141500-cda9a4d.status.md`.
 
-- Six of the seven points pass with the limits unchanged. Start and re-enable
-  peak supply current 7.1 to 7.7 mA at the 1 mA points, against bounds of
-  10.2 to 10.8 mA; pass-device Vsg at most 1.00 V there and 2.29 V at point 6
-  (candidate 1: 1.0 to 1.1 V at 1 mA, control 3.63 V); Tramp 262 to 284 us;
-  re-enable drop 0.29 to 0.89 mV (clause 1 mV).
-- Point 6 (tt, 27 C, 3.63 V, 50 mA, 0.33 uF, ESR 0) fails: 148 mA, peak
-  1.848 V, 76 mV excursion, ringing at 1 MHz. The unmodified core is unstable
-  there (PR #13 loop gain at the same point: phase margin -18 deg, gain margin
-  -3.4 dB). Candidate 1 fails it identically. No soft start passes it, so the
-  seven-point gate does not pass and `grid` and `ext` were not submitted.
-- Quick off-and-on: passes at 1 mA / 1 uF (re-enable 3.9 mA, output 1.795 V at
-  the edge) and at 50 mA / 4.7 uF / 0.5 ohm (62 mA against 101 mA, output
-  back 28 us after the edge). At point 6 the quick re-enable peaks at 444 mA
-  with Vsg 3.61 V at the unstable operating point.
-- Not run: the capacitor sweep, the settled current and output of candidate 2
-  (`dc2`) and its loop gain (`lg2`). Candidate 2 has no figures of its own for
-  those; DR-0004's do not carry over.
+- **Six of the seven points pass with the limits unchanged.** Start and
+  re-enable peak supply current 7.1 to 7.7 mA at the 1 mA points, against
+  bounds of 10.2 to 10.8 mA (candidate 1: 13.5 to 15.2 mA; control: 547 to
+  681 mA); pass-device Vsg at most 1.00 V there and 1.52 V at 50 mA / 4.7 uF
+  (control 3.63 V); Tramp 262 to 284 us; re-enable drop 0.29 to 0.89 mV
+  against 1 mV.
+- **Point 6** (tt, 27 C, 3.63 V, 50 mA, 0.33 uF, ESR 0) **fails**: 148 mA,
+  peak 1.848 V, 76 mV excursion, ringing at 1 MHz. The unmodified core is
+  unstable there (PR #13 loop gain at the same point: phase margin -18 deg,
+  gain margin -3.4 dB). Candidate 1 fails it identically. No soft start passes
+  it, so the seven-point gate does not pass and `grid` and `ext` were not
+  submitted.
+- **Quick off-and-on: 6 of 7.** At 1 mA / 1 uF the re-enable peaks at 3.6 to
+  3.9 mA with the output at 1.795 V on the edge; at 50 mA / 4.7 uF / 0.5 ohm
+  62 mA against 101 mA and the output is back 28 us after the edge. At point 6
+  the quick re-enable peaks at 444 mA with Vsg 3.61 V, at the unstable
+  operating point.
+- **Ramp-capacitor sweep: 9 of 14.** At x 0.8 the ss / -40 C re-enable peaks at
+  13.6 mA against 12.9 mA; at x 1.2 the tt and ff / 27 C re-enables drop 1.06
+  and 1.32 mV against 1 mV. The kick is sized for one ramp capacitor value,
+  which is the open point above.
+- **Not run:** the settled current and output of candidate 2 (`dc2`) and its
+  loop gain (`lg2`); the fleet refused those launches. Candidate 2 has no
+  figures of its own for them, and DR-0004's do not carry over.
 
 This record therefore states a bench result and its mechanism, not a circuit
 to integrate.

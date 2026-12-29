@@ -128,6 +128,35 @@ class Grading(unittest.TestCase):
                 self.assertEqual(out.read_text().splitlines()[1], line)
 
 
+class MemberReport(unittest.TestCase):
+    """The member report is where klt.json names it, inside the attempt, or under the stem."""
+
+    def test_named_report_inside_the_attempt_is_used(self):
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "results/req.0").mkdir(parents=True)
+            (attempt / "results/req.0/report.json").write_text("{}")
+            (attempt / "klt.json").write_text(json.dumps({"requests": [
+                {"request": "/x/inputs/req.0.request.json",
+                 "report": str(attempt / "results/req.0/report.json")}]}))
+            self.assertEqual(run.member_report(attempt, "req.0.request.json"),
+                             attempt / "results/req.0/report.json")
+
+    def test_report_outside_the_attempt_or_unnamed_falls_back_to_the_stem(self):
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d) / "attempt"
+            attempt.mkdir()
+            (attempt / "klt.json").write_text(json.dumps({"requests": [
+                {"request": "/x/inputs/req.0.request.json", "report": "/elsewhere/report.json"},
+                {"request": "/x/inputs/req.1.request.json", "report": None}]}))
+            want = attempt / "results" / "req.0.request" / "report.json"
+            self.assertEqual(run.member_report(attempt, "req.0.request.json"), want)
+            self.assertEqual(run.member_report(attempt, "req.1.request.json"),
+                             attempt / "results" / "req.1.request" / "report.json")
+            self.assertEqual(run.member_report(Path(d) / "none", "r.request.json"),
+                             Path(d) / "none/results/r.request/report.json")
+
+
 class Candidate2(unittest.TestCase):
     """The ``2`` campaigns run candidate 2 (``s2``) at candidate 1's points."""
 
