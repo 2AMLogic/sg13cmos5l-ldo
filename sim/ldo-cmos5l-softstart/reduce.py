@@ -290,6 +290,11 @@ def lg_rows(unit: dict, out: Path) -> list[dict]:
     return sweep_reduce.lg_rows({**unit, "cc": 1.0}, out)
 
 
+#: Largest gap allowed between the first pulse sample and the ``op`` result [V].
+#: The pulse is zero until 5 us, so both describe the same operating point.
+PULSE_OP_TOL = 1e-3
+
+
 def rload_loop_row(unit: dict, stdout: Path) -> dict:
     """Grade the single resistor-loaded trace using the PVT sweep's margins."""
     vout = dc_values(stdout.read_text(errors="replace"), ("v(vout)",))["v(vout)"]
@@ -309,18 +314,25 @@ def rload_loop_row(unit: dict, stdout: Path) -> dict:
     if not (0 <= t[0] <= 1e-8 and math.isclose(t[-1], 120e-6, abs_tol=1e-12)) or any(
             not 0 < b - a <= 1.001e-8 for a, b in zip(t, t[1:])):
         raise ValueError("pulse.dat: incomplete transient or sample gap over 10 ns")
+    # Only the start is checked: later excursions are part of the measurement.
+    if abs(v[0] - vout) > PULSE_OP_TOL:
+        raise ValueError(f"pulse.dat: initial VOUT {v[0]:g} V differs from the operating "
+                         f"point {vout:g} V by over {PULSE_OP_TOL * 1e3:g} mV")
 
     def peak_to_peak(start: float, stop: float) -> float:
         window = v[bisect_left(t, start):bisect_left(t, stop)]
         return max(window) - min(window)
 
-    basic = sweep_reduce.loopgain_metrics(path)
     margins = sweep_reduce.classify_margins(path)
+    # The all-crossing grader's list, which counts a crossing sampled at exactly
+    # 0 dB. PM keeps the first-crossing convention: 180 deg plus unwrapped phase.
+    crossings = margins["zero_db_crossings"]
+    first = crossings[0] if crossings else None
     return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin")},
             "rload_ohm": 1.8 / unit["load"], "cout_uf": unit["cout"] * 1e6,
             "esr_ohm": unit["esr"], "vout_op_v": vout,
-            "crossings_0db": basic["n_0db_crossings"], "first_ugf_hz": basic["unity_gain_freq_hz"],
-            "pm_first_deg": basic["phase_margin_deg"], "pm_min_deg": margins["pm"]["value_deg"],
+            "crossings_0db": len(crossings), "first_ugf_hz": first and first["freq_hz"],
+            "pm_first_deg": first and 180.0 + first["phase_deg"], "pm_min_deg": margins["pm"]["value_deg"],
             "gm_db": margins["gm"]["value_db"], "pm_verdict": margins["pm"]["verdict"],
             "gm_verdict": margins["gm"]["verdict"], "nyquist": margins["nyquist"]["class"],
             "before_pulse_pp_v": peak_to_peak(0.5e-6, 4.5e-6),

@@ -489,10 +489,12 @@ class Staged(unittest.TestCase):
         freqs = [10 ** (i / 20) for i in range(201)]
         ac = "".join(f"{f} {60 - 0.5*i} {f} {-i}\n" for i, f in enumerate(freqs))
         pulse = "".join(f"{i*1e-8} 1.8\n" for i in range(12001))
+        dead = "".join(f"{i*1e-8} 0\n" for i in range(12001))
         files = {"stdout.log": "v(vout) = 1.8001\n", "loopgain.dat": ac, "pulse.dat": pulse}
         cases = [({}, None), ({"stdout.log": "v(vout) = -0.4\n"}, "operating point"),
                  ({"loopgain.dat": ac.split("\n", 1)[1]}, "frequency grid"),
-                 ({"pulse.dat": pulse.split("\n", 4)[-1]}, "incomplete transient")]
+                 ({"pulse.dat": pulse.split("\n", 4)[-1]}, "incomplete transient"),
+                 ({"pulse.dat": dead}, "differs from the operating point")]
         for i, (override, why) in enumerate(cases):
             self.submit("p6loop", {0: {u["id"]: {**files, **override}}})
             record = f"rload-{i}"
@@ -504,6 +506,11 @@ class Staged(unittest.TestCase):
                 row, = self.csv_rows("p6loop", record)
                 self.assertEqual((row["core"], row["rload_ohm"], row["after_pulse_pp_v"]),
                                  ("s2", "36", "0"))
+                # The trace crosses through a sample at exactly 0 dB.
+                self.assertEqual(row["crossings_0db"], "1")
+                self.assertAlmostEqual(float(row["first_ugf_hz"]), 1e6, delta=1)
+                self.assertAlmostEqual(float(row["pm_first_deg"]), 60.0)
+                self.assertAlmostEqual(float(row["pm_min_deg"]), 60.0)
 
     def test_loop_gain_without_controls_still_reports(self):
         row = {"core": "ss", "miss": 1}
