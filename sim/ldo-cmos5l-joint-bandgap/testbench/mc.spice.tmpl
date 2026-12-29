@@ -1,0 +1,40 @@
+@@HEAD@@
+Vin VIN 0 dc @@VIN@@
+Xbg VIN VREFJ 0 sg13cmos5l_bandgap_top
+Xj VIN VOUTJ 0 VREFJ IBJ VIN ldo_core_cmos5l
+Ibj IBJ 0 dc 2u
+Ilj VOUTJ 0 dc 0
+* I: its own devices (independent mismatch draw, shared global draw), ideal reference.
+Vrefi VREFI 0 dc 1.2
+Xi VIN VOUTI 0 VREFI IBI VIN ldo_core_cmos5l
+Ibi IBI 0 dc 2u
+Ili VOUTI 0 dc 0
+
+.control
+set num_threads=1
+set numdgt=7
+@@OSDI@@
+setseed @@SEED@@
+let n = 0
+while n < @@DRAWS@@
+  reset
+  op
+  let a = v(vrefj)
+  let b = v(voutj)
+  let c = v(vouti)
+  set a = $&a
+  set b = $&b
+  set c = $&c
+  alter ilj dc = 50m
+  alter ili dc = 50m
+  op
+  let d = v(voutj)
+  let e = v(vouti)
+  set d = $&d
+  set e = $&e
+  echo D $a $b $c $d $e
+  destroy all
+  let const.n = const.n + 1
+end
+.endc
+.end

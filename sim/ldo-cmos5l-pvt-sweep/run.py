@@ -6,6 +6,7 @@ the toolchain check are this repo's ``sim/harness``. See README.md.
 
     run.py probe                      # typical, 27 C, 3.30 V, local ngspice
     run.py grid --out <dir> [probe]   # render + submit a campaign (batch)
+    run.py grid corners --out <dir>   # DC, loop gain, input range only
     run.py reduce <dir> <record-id>   # raw outputs -> records/<record-id>*
 """
 
@@ -42,6 +43,7 @@ VREF = {"redrawn": 1.2, "inherited": 0.9}
 LG_AC = "ac dec 20 1 10g"
 PSRR_AC = "ac dec 20 1 100meg"
 VCM = [round(0.30 + 0.05 * i, 3) for i in range(43)]   # 0.30 .. 2.40 V
+CAMPAIGNS = ("grid", "corners", "probe")             # ``run.py grid`` names
 
 
 def subckt_body(netlist: Path, name: str) -> list[str]:
@@ -170,6 +172,16 @@ def units(campaign: str) -> list[dict]:
                 add(f"{core[:3]}_{bench}", bench, core, "tt", "typ", 27, 3.30)
         add("cm", "cminput", "redrawn", "tt", "typ", 27, 3.30)
         return out
+    if campaign == "corners":
+        # Issue #3: DC, nominal-Cc loop gain and input range at every PVT point,
+        # the input range also over the resistor corners.
+        out = [u for u in units("grid") if u["group"] in ("dc", "lg")]
+        for mos in MOS:
+            for temp in TEMPS:
+                for res in RES:
+                    for vin in VINS:
+                        add("cm", "cminput", "redrawn", mos, res, temp, vin)
+        return out
     for mos in MOS:
         for temp in TEMPS:
             for res in RES:
@@ -257,8 +269,13 @@ def main() -> None:
     if opts.command == "probe":
         probe(opts.out.resolve())
     elif opts.command == "grid":
+        # Refuse a typo here: units() would take it for the full grid.
+        names = opts.args or ["grid"]
+        if len(names) != 1 or names[0] not in CAMPAIGNS:
+            ap.error(f"grid takes at most one campaign of {', '.join(CAMPAIGNS)}; "
+                     f"got {' '.join(names)!r}")
         work = opts.out.resolve()
-        request = stage(opts.args[0] if opts.args else "grid", work)
+        request = stage(names[0], work)
         with open(work / "klt-report.json", "w") as report, open(work / "klt-stderr.log", "w") as err:
             code = subprocess.run(
                 ["klt", "sim", str(request), "--backend", "batch",

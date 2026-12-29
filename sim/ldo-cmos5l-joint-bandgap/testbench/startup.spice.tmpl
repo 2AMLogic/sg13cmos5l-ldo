@@ -1,0 +1,30 @@
+@@HEAD@@
+* Order "@@ORDER@@", supply ramp @@RAMP_US@@ us from 100 us; EN: @@ENNOTE@@.
+Vin VIN 0 PWL(0 0 100u 0 @@RAMPEND@@u @@VIN@@)
+@@ENLINE@@
+Xbg VIN BGOUT 0 sg13cmos5l_bandgap_top
+Vpin BGOUT VREFJ 0
+Vareg VIN VREG 0
+Xj VREG VOUTJ 0 VREFJ IBJ EN ldo_core_cmos5l
+* Compliant bias sink: 2 uA once the node is above 0.2 V, 0 at 0 V, so the sink
+* draws nothing from an unpowered node.
+Bibj IBJ 0 I = 2u*max(0, min(1, v(ibj)/0.2))
+Cj VOUTJ 0 1u
+@@RJ@@
+Vrefi VREFI 0 dc 1.2
+Xi VIN VOUTI 0 VREFI IBI EN ldo_core_cmos5l
+Bibi IBI 0 I = 2u*max(0, min(1, v(ibi)/0.2))
+Ci VOUTI 0 1u
+@@RI@@
+
+.control
+set num_threads=1
+set numdgt=7
+set wr_singlescale
+set wr_vecnames
+@@OSDI@@
+tran 2u @@TSTOP@@u 0 2u
+let ivin = -i(vareg)
+wrdata wave.dat v(vin) v(en) v(vrefj) v(voutj) v(vouti) ivin
+.endc
+.end

@@ -1,0 +1,86 @@
+# ldo-cmos5l-joint-bandgap
+
+The regulator core with the real
+[`sg13cmos5l-bandgap`](https://github.com/2AMLogic/sg13cmos5l-bandgap) as its
+reference (issue #6). Every figure is **simulated**, at schematic level.
+
+| Path | What |
+|---|---|
+| `run.py` | Renders decks, checks the bandgap hash, submits to the batch fleet |
+| `reduce.py` | Raw outputs to `records/` |
+| `testbench/` | Bench templates (`head.spice.tmpl` is shared) |
+| `trim_study.py` | Ideal trim applied to the Monte Carlo parts |
+| `records/` | Append-only results |
+
+```bash
+source sim/env.sh
+cd sim/ldo-cmos5l-joint-bandgap
+python3 run.py stage  /tmp/joint                 # render every deck
+python3 run.py probe  /tmp/joint dc-tt-typ-27c-330   # one unit, local ngspice
+python3 run.py submit /tmp/joint                 # all benches, batch fleet
+python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
+```
+
+## Result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
+
+Against the draft limits in the repo README. Simulated.
+
+| row | with the real bandgap |
+|---|---|
+| Output at 45 corners | inside +/-2 %: 1.782 to 1.798 V (ideal reference 1.800 to 1.8005 V) |
+| Output with mismatch and process draws | **miss**: 1210 of 2000 parts outside +/-2 % untrimmed; sigma 70 mV, of which the regulator is 7.7 mV |
+| Quiescent current | regulator 20.0 to 22.6 uA (< 30), bandgap 19.4 to 40.7 uA, bias 2 uA |
+| PSRR 1 kHz > 50 dB | met at 1 and 50 mA (worst 51.6 dB). **Miss** at no load: 103 of 810 points (ideal reference 34), worst 41.5 dB |
+| PSRR 100 kHz > 20 dB | met (worst 27.3 dB) |
+| PSRR at DC (no limit) | worst 53.8 dB joint, 73.4 dB ideal |
+| Startup, overshoot <= 2 % | **miss**, with the real and the ideal reference; at no load the output stays high (up to 2.18 V). Monotonicity misses in 2 of 90 (together, 50 mA; real reference only) |
+| Load step, 1 to 50 mA | **miss** at 0.33 uF, ESR 0 (peaks to 173 mV; rising edge never settles in 31 of 45 corners, ideal 30); met at every other C and ESR |
+| Reference pin | no DC current; under 36 fF; under 2 mV kick in the load step |
+
+Trim the reference would need:
+[record](records/20261229-045414-751b8a4.trim.md), sent as
+[sg13cmos5l-bandgap#340](https://github.com/2AMLogic/sg13cmos5l-bandgap/issues/340).
+Bias source: [record](records/20261229-045414-751b8a4.bias-source.md).
+
+## The joint netlist
+
+`design/reuse/sg13cmos5l-bandgap/bandgap_top.spice` is a byte copy of the
+bandgap's netlist at the commit in [`reuse.lock.json`](../../reuse.lock.json).
+`run.py` refuses to stage if its sha256 differs. The export leaves the top
+`.subckt` commented out, so `run.py` writes a wrapped copy that changes those
+two lines and drops `.end`. No device card changes. The resistors' substrate
+node is the global `sub!`, tied to 0 V.
+
+Outside the Monte Carlo both netlists are used as committed. For the Monte
+Carlo a generated bandgap copy adds `mm_ok=1` to each MOS and resistor card,
+and the control copy of the regulator sets `mm_ok=0`. The full diff is
+`netlist-diffs.patch` in each record's raw archive.
+
+## Benches
+
+| Bench | What | Grid |
+|---|---|---|
+| `dc` | VOUT and supply currents, one ammeter per block, bandgap-fed (J) and ideal 1.2 V (I) in one deck. Also two bias-source study circuits | 45 corners x VIN 2.97/3.30/3.63, loads 0/1/50 mA |
+| `psrr` | J and I, and VIN to VREF; capacitance into the reference pin | 45 x VIN x ESR 0/0.5, loads 0/1/50 mA, C 0.33/1/4.7 uF, at 1 Hz / 1 kHz / 100 kHz |
+| `startup` | Supply first then enable, and both together | 45 x 2 orders x 10/200 us ramp x no load/36 ohm, VIN 3.30 |
+| `loadstep` | 1 to 50 mA and back, 1 us edges, with the reference pin | 45 x C 0.33/1/4.7 uF x ESR 0/0.5, VIN 3.30 |
+| `mc` | Draws by `reset` with `setseed`, 100 per deck | see the record |
+
+Corners: MOS tt/ff/ss/sf/fs x res typ/bcs/wcs x -40/27/125 C, the same 45 as
+`ldo-cmos5l-pvt-sweep`. `cornerPNP.lib` takes the section with the resistor's
+name.
+
+## Method notes and limits
+
+- **Bias sink.** DC, PSRR, load step and Monte Carlo use an ideal 2 uA sink.
+  Startup uses a sink that fades to zero below 0.2 V on its node, so it draws
+  nothing from an unpowered pin.
+- **Monte Carlo MOS section.** The PDK has no MOS section with both global and
+  per-device terms. `run.py` generates `mos_tt_stat_mm` from `mos_tt_stat` by
+  swapping in the mismatch device library.
+- **Missing mismatch terms.** `pnpMPA` has no per-instance mismatch model, so
+  the bandgap's bipolar matching is not in any draw. Statistical sections exist
+  at typ only. No layout gradients or parasitics. The 2 uA sink does not vary.
+  The MoM capacitor has one value (no effect at DC).
+- No phase margin is measured here. The joint loop differs from the
+  ideal-reference loop only by the reference's output impedance on a gate.

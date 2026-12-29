@@ -1,0 +1,9 @@
+base P1 0.01-0.2 ms: VOUT 3.59e-05 Vpp, EAOUT 0.00491 Vpp
+base P1 1-1.5 ms: VOUT 6.87e-06 Vpp, EAOUT 0.00147 Vpp
+base P1 2.5-3 ms: VOUT 5.6e-07 Vpp, EAOUT 0.00014 Vpp
+fix8 P1 0.01-0.2 ms: VOUT 0.000221 Vpp, EAOUT 0.329 Vpp
+fix8 P1 1-1.5 ms: VOUT 1.02e-05 Vpp, EAOUT 0.184 Vpp
+fix8 P1 2.5-3 ms: VOUT 1.02e-05 Vpp, EAOUT 0.184 Vpp
+dio-l20-r8 P1 0.01-0.2 ms: VOUT 0.000222 Vpp, EAOUT 0.329 Vpp
+dio-l20-r8 P1 1-1.5 ms: VOUT 1.02e-05 Vpp, EAOUT 0.184 Vpp
+dio-l20-r8 P1 2.5-3 ms: VOUT 1.02e-05 Vpp, EAOUT 0.184 Vpp

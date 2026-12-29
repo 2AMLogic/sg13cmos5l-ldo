@@ -1,0 +1,28 @@
+@@HEAD@@
+* 1 mA -> 50 mA at 50 us, back at 250 us, 1 us edges.
+Vin VIN 0 dc @@VIN@@
+Xbg VIN BGOUT 0 sg13cmos5l_bandgap_top
+Vpin BGOUT VREFJ 0
+Xj VIN VOUTJ 0 VREFJ IBJ VIN ldo_core_cmos5l
+Ibj IBJ 0 dc 2u
+Ilj VOUTJ 0 PWL(0 1m 50u 1m 51u 50m 250u 50m 251u 1m)
+Cj VOUTJ @@CJ_BOTTOM@@ @@COUT@@
+@@ESR_J@@
+Vrefi VREFI 0 dc 1.2
+Xi VIN VOUTI 0 VREFI IBI VIN ldo_core_cmos5l
+Ibi IBI 0 dc 2u
+Ili VOUTI 0 PWL(0 1m 50u 1m 51u 50m 250u 50m 251u 1m)
+Ci VOUTI @@CI_BOTTOM@@ @@COUT@@
+@@ESR_I@@
+
+.control
+set num_threads=1
+set numdgt=7
+set wr_singlescale
+set wr_vecnames
+@@OSDI@@
+tran 0.1u 450u 0 0.1u
+let ipin = i(vpin)
+wrdata wave.dat v(vrefj) v(voutj) v(vouti) ipin
+.endc
+.end

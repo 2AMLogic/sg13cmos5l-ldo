@@ -1,0 +1,54 @@
+@@HEAD@@
+* 1 V AC on the shared supply. J = bandgap-fed, I = ideal 1.2 V reference.
+Vin VIN 0 dc @@VIN@@ ac 1
+Xbg VIN BGOUT 0 sg13cmos5l_bandgap_top
+Vpin BGOUT VREFJ 0
+Xj VIN VOUTJ 0 VREFJ IBJ VIN ldo_core_cmos5l
+Ibj IBJ 0 dc 2u
+Ilj VOUTJ 0 dc 0
+Cj VOUTJ @@CJ_BOTTOM@@ 1u
+@@ESR_J@@
+Vrefi VREFI 0 dc 1.2 ac 0
+Xi VIN VOUTI 0 VREFI IBI VIN ldo_core_cmos5l
+Ibi IBI 0 dc 2u
+Ili VOUTI 0 dc 0
+Ci VOUTI @@CI_BOTTOM@@ 1u
+@@ESR_I@@
+
+.control
+set num_threads=1
+set numdgt=7
+@@OSDI@@
+foreach load 0 1m 50m
+  alter ilj dc = $load
+  alter ili dc = $load
+  foreach cout 0.33u 1u 4.7u
+    alter cj = $cout
+    alter ci = $cout
+    foreach f 1 1k 100k
+      ac lin 1 $f $f
+      let pj = -db(v(voutj))
+      let pi = -db(v(vouti))
+      let pr = -db(v(vrefj))
+      set pj = $&pj
+      set pi = $&pi
+      set pr = $&pr
+      echo R $load $cout $f $pj $pi $pr
+      destroy all
+    end
+    * small-signal load on the reference pin: 1 V AC on the ideal reference only
+    alter vin ac = 0
+    alter vrefi ac = 1
+    foreach f 1k 100k
+      ac lin 1 $f $f
+      let cp = abs(imag(i(vrefi)))/(2*3.14159265358979*frequency)
+      set cp = $&cp
+      echo C $load $cout $f $cp
+      destroy all
+    end
+    alter vin ac = 1
+    alter vrefi ac = 0
+  end
+end
+.endc
+.end

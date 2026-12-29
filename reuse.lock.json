@@ -1,5 +1,5 @@
 {
-  "_comment": "Reuse of the SG13CMOS5L regulator core from 2AMLogic/sg13g2-ldo (decision record 0001). Paths are read at the pinned commit. `migrate` files are copies in this tree and are changed here from now on. Bump only with a decision record naming the old and new commit.",
+  "_comment": "Pinned reuse from sibling repos. Paths are read at the pinned commit. `migrate` files are copies in this tree and are changed here from now on (decision record 0001). `pin` files are byte-identical copies under design/reuse/, never edited here; a bench may wrap or parameterise a generated copy and checks the sha256 first (issue #6). Bump only with a decision record naming the old and new commit.",
   "schema_version": 1,
   "sources": [
     {
@@ -21,6 +21,33 @@
         "sim/ldo-cmos5l-pvt-sweep/testbench/tb_dcsweep_cmos5l.spice.tmpl",
         "sim/ldo-cmos5l-pvt-sweep/testbench/tb_loopgain_cmos5l.spice.tmpl",
         "sim/ldo-cmos5l-pvt-sweep/testbench/tb_psrr_cmos5l.spice.tmpl"
+      ]
+    },
+    {
+      "repo": "2AMLogic/sg13cmos5l-bandgap",
+      "commit": "8eb0227795c5c33d5b3d1b174757968b6b037618",
+      "read_date": "2026-12-29",
+      "mode": "pin",
+      "local_dir": "design/reuse/sg13cmos5l-bandgap",
+      "paths": [
+        "design/sg13cmos5l/netlist/bandgap_top.spice",
+        "LICENSE"
+      ],
+      "sha256": {
+        "design/sg13cmos5l/netlist/bandgap_top.spice": "10fb13281939846214a6754e51939f5fa30710187ed321b7acc2d123cc8cfe5e"
+      }
+    },
+    {
+      "repo": "2AMLogic/sg13g2-ldo",
+      "commit": "300cf6612be73f5ca95165cdaf3dfd8053eab4c3",
+      "read_date": "2026-12-29",
+      "mode": "migrate",
+      "decision_record": "spec/decision-records/DR-0004-soft-start.md",
+      "local_dir": "sim/ldo-cmos5l-softstart",
+      "paths": [
+        "sim/ldo-cmos5l-pvt-sweep/startup_eval.py",
+        "sim/ldo-cmos5l-pvt-sweep/test_startup_eval.py",
+        "sim/ldo-cmos5l-pvt-sweep/testbench/tb_startup_cmos5l.spice.tmpl"
       ]
     }
   ]
