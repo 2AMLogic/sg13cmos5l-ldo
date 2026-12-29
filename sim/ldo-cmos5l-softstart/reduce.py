@@ -375,7 +375,8 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
     groups = {}
     for r in rows:
         label = {"ss": "with soft start (candidate 1)", "c": "control (no soft start)",
-                 "s2": "with soft start (candidate 2)"}[r["core"]]
+                 "s2": "with soft start (candidate 2)",
+                 "s3": "with soft start (candidate 3)"}[r["core"]]
         if r["css"] != 1.0:
             label += f", Css x {r['css']}"
         groups.setdefault(label, []).append(r)
@@ -552,7 +553,7 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
         tables[campaign] = rows
         if units[0]["kind"] == "startup":
             md += startup_tables(campaign, rows)
-        elif campaign in ("dc", "dc2"):
+        elif campaign in ("dc", "dc2", "dc3"):
             md += dc_summary(rows, campaign)
         elif campaign == "p6loop":
             md += ["## p6loop (enabled, startup resistor load)", "",

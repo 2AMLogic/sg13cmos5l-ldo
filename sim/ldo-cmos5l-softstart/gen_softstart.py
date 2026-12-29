@@ -5,7 +5,7 @@ The result keeps the core's subckt name and six ports, so any bench that
 instantiates the core takes it unchanged. It fails if the core changed shape.
 ``design/`` is never written.
 
-    gen_softstart.py            # rewrite softstart_core.spice and softstart2_core.spice
+    gen_softstart.py            # rewrite the three softstart*_core.spice files
 
 Candidate 1 (``softstart_core.spice``, DR-0004) charges the ramp node with a
 mirror of ``IBIAS`` from the first moment. Candidate 2 (``softstart2_core.spice``)
@@ -19,6 +19,9 @@ is candidate 1 plus two things, found on the bench:
 - ``XCk`` (about 17 fF as modelled) from ``EN`` to ``SSR``: the enable edge
   lifts the reference by about 15 mV over the edge, which is what turns the
   pass device on within 2 us of a re-enable onto a charged output.
+
+Candidate 3 (``softstart3_core.spice``, DR-0007) is candidate 2 plus a
+load-following zero in the amplifier, for the enabled loop at startup point 6.
 
 ``design/`` is never written.
 """
@@ -103,7 +106,29 @@ def generate2(css_side: float = CSS_SIDE) -> str:
         + text[start + len(cell):]
 
 
+#: Candidate 3 (DR-0007): the load-following zero of DR-0003 across the
+#: unchanged XRz, with the load sense shortened less (l 1.4 um, diodes 5.6 um)
+#: to take less current. It goes inside the error amplifier.
+ZERO = """\
+* ---- test-only load-following zero (decision record 0007) ----
+XMz MZ ZS G1 VSS sg13_hv_nmos w=0.5u l=30u ng=1 m=1 mm_ok=1
+XMsns ZS OUT VDD VDD sg13_hv_pmos w=0.5u l=1.4u ng=1 m=1 mm_ok=1
+XMzd1 ZS ZS ZSM VSS sg13_hv_nmos w=1u l=5.6u ng=1 m=1 mm_ok=1
+XMzd2 ZSM ZSM VSS VSS sg13_hv_nmos w=1u l=5.6u ng=1 m=1 mm_ok=1
+* ---- end load-following zero ----
+"""
+
+
+def generate3(css_side: float = CSS_SIDE) -> str:
+    """Candidate 3: candidate 2 with the load-following zero added to the amplifier."""
+    text = generate2(css_side)
+    start = text.index(".subckt ldo_erramp_ss_cmos5l ")
+    end = text.index(".ends", start)
+    return text[:end] + ZERO + text[end:]
+
+
 if __name__ == "__main__":
     (HERE / "softstart_core.spice").write_text(generate())
     (HERE / "softstart2_core.spice").write_text(generate2())
+    (HERE / "softstart3_core.spice").write_text(generate3())
     sys.exit(0)
