@@ -1,0 +1,36 @@
+* Enabled loop at the startup operating point, unit @@ID@@
+* PR #13 feedback injection, with the same output network as startup.spice.tmpl.
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" cap_typ
+.options temp=@@TEMP@@ tnom=27 method=gear maxord=2
+.include "@@NETLIST@@"
+
+Vin VIN 0 dc @@VIN@@
+Vref VREF 0 dc 1.2
+Ibias IBIAS 0 dc 2u
+Ven EN VIN dc 0
+Vgnd VSS 0 dc 0
+* The small load pulse has zero DC and AC components. EN stays high.
+Ipulse VOUT 0 dc 0 pulse(0 1u 5u 10n 10n 1u 1m)
+@@RLOAD@@
+Cout VOUT @@COUT_BOTTOM@@ @@COUT@@
+@@ESR_LINE@@
+@@CORE_BODY@@
+
+.control
+set num_threads=1
+set numdgt=10
+@@OSDI@@
+op
+print v(vout)
+@@AC@@
+let lg = -v(fb)/v(fbamp)
+let lg_db = db(lg)
+let lg_deg = ph(lg)*180/3.14159265358979
+wrdata loopgain.dat lg_db lg_deg
+tran 10n 120u 0 10n
+set wr_singlescale
+wrdata pulse.dat v(vout)
+.endc
+.end

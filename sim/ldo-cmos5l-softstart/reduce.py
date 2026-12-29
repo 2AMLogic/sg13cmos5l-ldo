@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 import csv
 import hashlib
 import json
@@ -48,10 +49,12 @@ def member_reports(work: Path, manifest: str, staged: dict[str, str]):
             if request not in staged or not request.endswith(".request.json") \
                     or not isinstance(digest, str):
                 continue
-            report = run.member_report(receipt.parent, request)
-            if not report.resolve().is_relative_to(receipt.parent.resolve()):
+            for report in run.member_report_paths(receipt.parent, request):
+                data = read_object(report, digest)
+                if data:
+                    break
+            else:
                 continue
-            data = read_object(report, digest)
             if not isinstance(data.get("units"), list):
                 continue
             request_data = read_object(work / request, staged[request])
@@ -177,7 +180,7 @@ def drop_after_minimum(tr: dict, edge: float) -> float:
 
 
 def startup_row(unit: dict, tr: dict) -> dict:
-    ss = unit["core"] == "ss"
+    ss = unit["core"] in run.RAMP_CORES
     columns = TRACE_COLS if ss else TRACE_COLS[:-1]
     missing = [column for column in columns if tr.get(column) is None]
     if missing:
@@ -229,12 +232,24 @@ def startup_row(unit: dict, tr: dict) -> dict:
     row.update({"reen_drop_after_min_v": after_min, "tramp_s": tramp, "current_bound_a": bound,
                 "max_vsg_whole_run_v": max(v - e for v, e in zip(tr["vin"], tr["eaout"])),
                 "off_vout_max_v": res.get("off_vout_max_v"), "reasons": "; ".join(reasons)})
+
+    if unit.get("late_ripple"):
+        pwl, stop = en_profile(unit)
+        disable = next(a[0] for a, b in zip(pwl, pwl[1:]) if a[1] > b[1])
+        for name, end in (("start", disable), ("reen", stop)):
+            # Observe the running regulator away from either EN edge: [end-200, end-100) us.
+            window = slice(bisect_left(tr["t"], end - 200e-6),
+                           bisect_left(tr["t"], end - 100e-6))
+            vout = tr["vout"][window]
+            row[name + "_late_vout_pp_v"] = max(vout) - min(vout) if vout else None
+            row[name + "_late_ipk_a"] = -min(tr["ivin"][window]) if vout else None
+            row[name + "_late_ssr_min_v"] = min(tr["ssr"][window]) if ss and vout else None
     return row
 
 
-def dc_row(unit: dict, text: str) -> dict:
+def dc_values(text: str, names: tuple[str, ...]) -> dict:
     vals = {}
-    for name in ("v(outc)", "v(outs)", "iqc", "iqs", "ssr"):
+    for name in names:
         m = re.search(rf"(?m)^{re.escape(name)}[ \t]*=[ \t]*(\S+)[ \t]*$", text)
         if not m:
             raise ValueError(f"missing DC measurement {name}")
@@ -244,15 +259,21 @@ def dc_row(unit: dict, text: str) -> dict:
             raise ValueError(f"invalid DC measurement {name}") from exc
         if not math.isfinite(vals[name]):
             raise ValueError(f"non-finite DC measurement {name}")
+    return vals
+
+
+def dc_row(unit: dict, text: str) -> dict:
+    vals = dc_values(text, ("v(outc)", "v(outs)", "iqc", "iqs", "ssr"))
     measurements = {
         "vout_without_v": vals["v(outc)"], "vout_with_v": vals["v(outs)"],
         "error_uv": (vals["v(outs)"] - vals["v(outc)"]) * 1e6,
         "iq_without_ua": vals["iqc"] * 1e6, "iq_with_ua": vals["iqs"] * 1e6,
+        "iq_added_ua": (vals["iqs"] - vals["iqc"]) * 1e6,
         "ssr_v": vals["ssr"],
     }
     if not all(map(math.isfinite, measurements.values())):
         raise ValueError("DC measurement out of numeric range")
-    return {**{k: unit[k] for k in ("mos", "res", "temp", "vin")},
+    return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin")},
             "load_ma": unit["load"] * 1e3, **measurements}
 
 
@@ -267,6 +288,55 @@ def lg_rows(unit: dict, out: Path) -> list[dict]:
                 raise ValueError(f"{name}: frequency columns must agree and strictly increase")
             last = freq
     return sweep_reduce.lg_rows({**unit, "cc": 1.0}, out)
+
+
+#: Largest gap allowed between the first pulse sample and the ``op`` result [V].
+#: The pulse is zero until 5 us, so both describe the same operating point.
+PULSE_OP_TOL = 1e-3
+
+
+def rload_loop_row(unit: dict, stdout: Path) -> dict:
+    """Grade the single resistor-loaded trace using the PVT sweep's margins."""
+    vout = dc_values(stdout.read_text(errors="replace"), ("v(vout)",))["v(vout)"]
+    if not startup_eval.BAND_LO <= vout <= startup_eval.BAND_HI:
+        raise ValueError(f"out-of-band AC operating point ({vout:g} V)")
+    path = stdout.parent / "loopgain.dat"
+    with path.open() as f:
+        rows = numeric_rows(f, ("frequency", "gain", "frequency", "phase"), path.name)
+    # The staged sweep is dec 20, 1 Hz to 10 GHz. A partial sweep can omit a crossing.
+    if len(rows) != 201 or any(f != scale or not math.isclose(f, 10**(i / 20), rel_tol=1e-7)
+                               for i, (f, _, scale, _) in enumerate(rows)):
+        raise ValueError("loopgain.dat: expected the complete 1 Hz to 10 GHz frequency grid")
+    pulse = stdout.parent / "pulse.dat"
+    with pulse.open() as f:
+        samples = numeric_rows(f, ("time", "vout"), pulse.name)
+    t, v = zip(*samples)
+    if not (0 <= t[0] <= 1e-8 and math.isclose(t[-1], 120e-6, abs_tol=1e-12)) or any(
+            not 0 < b - a <= 1.001e-8 for a, b in zip(t, t[1:])):
+        raise ValueError("pulse.dat: incomplete transient or sample gap over 10 ns")
+    # Only the start is checked: later excursions are part of the measurement.
+    if abs(v[0] - vout) > PULSE_OP_TOL:
+        raise ValueError(f"pulse.dat: initial VOUT {v[0]:g} V differs from the operating "
+                         f"point {vout:g} V by over {PULSE_OP_TOL * 1e3:g} mV")
+
+    def peak_to_peak(start: float, stop: float) -> float:
+        window = v[bisect_left(t, start):bisect_left(t, stop)]
+        return max(window) - min(window)
+
+    margins = sweep_reduce.classify_margins(path)
+    # The all-crossing grader's list, which counts a crossing sampled at exactly
+    # 0 dB. PM keeps the first-crossing convention: 180 deg plus unwrapped phase.
+    crossings = margins["zero_db_crossings"]
+    first = crossings[0] if crossings else None
+    return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin")},
+            "rload_ohm": 1.8 / unit["load"], "cout_uf": unit["cout"] * 1e6,
+            "esr_ohm": unit["esr"], "vout_op_v": vout,
+            "crossings_0db": len(crossings), "first_ugf_hz": first and first["freq_hz"],
+            "pm_first_deg": first and 180.0 + first["phase_deg"], "pm_min_deg": margins["pm"]["value_deg"],
+            "gm_db": margins["gm"]["value_db"], "pm_verdict": margins["pm"]["verdict"],
+            "gm_verdict": margins["gm"]["verdict"], "nyquist": margins["nyquist"]["class"],
+            "before_pulse_pp_v": peak_to_peak(0.5e-6, 4.5e-6),
+            "after_pulse_pp_v": peak_to_peak(90e-6, 110e-6)}
 
 
 def reserve_record(out: Path, record: str) -> Path:
@@ -304,7 +374,8 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
     out = [f"## {name}", ""]
     groups = {}
     for r in rows:
-        label = {"ss": "with soft start", "c": "control (no soft start)"}[r["core"]]
+        label = {"ss": "with soft start (candidate 1)", "c": "control (no soft start)",
+                 "s2": "with soft start (candidate 2)"}[r["core"]]
         if r["css"] != 1.0:
             label += f", Css x {r['css']}"
         groups.setdefault(label, []).append(r)
@@ -338,25 +409,29 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
                     f"{f('reen_peak_supply_current_a', 1e3, '.1f')} ({f('current_bound_a', 1e3, '.1f')}) | "
                     f"{f('tramp_s', 1e6, '.0f')} |")
         out.append("")
-    ss = [r for r in rows if r["core"] == "ss"]
-    out += ["With soft start, extremes:", "",
-            f"- peak VOUT {span(ss, 'start_peak_vout_v', 1, '.4f')} V (start), "
-            f"{span(ss, 'reen_peak_vout_v', 1, '.4f')} V (re-enable)",
-            f"- pass-device Vsg, whole run {span(ss, 'max_vsg_whole_run_v', 1, '.2f')} V",
-            f"- peak supply current {span(ss, 'start_peak_supply_current_a', 1e3)} mA (start), "
-            f"{span(ss, 'reen_peak_supply_current_a', 1e3)} mA (re-enable)",
-            f"- settle {span(ss, 'start_settle_time_s', 1e6)} us; Tramp {span(ss, 'tramp_s', 1e6)} us",
-            f"- off-state VOUT up to {span(ss, 'off_vout_max_v', 1e3)} mV", ""]
+    out += ["With soft start, extremes:", ""]
+    for label, rs in groups.items():
+        ss = [r for r in rs if r["core"] in run.RAMP_CORES]
+        if ss:
+            out += [f"- {label}: peak VOUT {span(ss, 'start_peak_vout_v', 1, '.4f')} V (start), "
+                    f"{span(ss, 'reen_peak_vout_v', 1, '.4f')} V (re-enable); "
+                    f"pass-device Vsg, whole run {span(ss, 'max_vsg_whole_run_v', 1, '.2f')} V; "
+                    f"peak supply current {span(ss, 'start_peak_supply_current_a', 1e3)} mA (start), "
+                    f"{span(ss, 'reen_peak_supply_current_a', 1e3)} mA (re-enable); "
+                    f"settle {span(ss, 'start_settle_time_s', 1e6)} us; "
+                    f"Tramp {span(ss, 'tramp_s', 1e6)} us; "
+                    f"off-state VOUT up to {span(ss, 'off_vout_max_v', 1e3)} mV"]
+    out.append("")
     return out
 
 
-def dc_summary(rows: list[dict]) -> list[str]:
+def dc_summary(rows: list[dict], campaign: str = "dc") -> list[str]:
     # An unmodified core far from 1.8 V is a non-physical solver solution,
     # not a result for either circuit. It is listed, never counted.
     bad = [r for r in rows if abs(r["vout_without_v"] - 1.8) > 0.1]
     good = [r for r in rows if r not in bad]
-    md = ["## dc (settled, with against without)", "",
-          f"{len(rows)} of {len(run.units('dc'))} units ran; {len(bad)} invalid "
+    md = [f"## {campaign} (settled, with against without)", "",
+          f"{len(rows)} of {len(run.units(campaign))} units ran; {len(bad)} invalid "
           "(the unmodified core is not near 1.8 V): " + (", ".join(
               f"{r['mos']}/{r['res']}/{r['temp']}C/{r['vin']}V/{r['load_ma']:g}mA "
               f"(without {r['vout_without_v']:.3f} V, with {r['vout_with_v']:.3f} V)"
@@ -370,17 +445,43 @@ def dc_summary(rows: list[dict]) -> list[str]:
         f"- quiescent current: without {span(good, 'iq_without_ua')} uA, with "
         f"{span(good, 'iq_with_ua')} uA (limit < {IQ_MAX_UA:g}); "
         f"{sum(r['iq_with_ua'] >= IQ_MAX_UA for r in good)} units over",
+        f"- added quiescent current: {span(good, 'iq_added_ua')} uA",
         f"- VOUT with minus without: {span(good, 'error_uv')} uV (limit +/-1000); "
         f"worst {abs(worst['error_uv']):.1f} uV; "
         f"{sum(abs(r['error_uv']) > 1000 for r in good)} units over",
         f"- settled ramp node {span(good, 'ssr_v')} V", ""]
 
 
-def lg_summary(rows: list[dict]) -> list[str]:
-    md = ["## lg (loop gain, VIN 3.30 V, 45 corners x ESR 0/0.5 x 3 loads x 3 Cout)", ""]
+#: The control core's loop gain at these conditions, recorded by PR #13
+#: (sim/ldo-cmos5l-pvt-sweep, the unmodified core at VIN 3.30 V, cc 1).
+CONTROL_LG = run.SIM / "ldo-cmos5l-pvt-sweep/records/20261229-114230-c941be7.loopgain.csv"
+
+
+def control_loopgain() -> list[dict]:
+    """Control rows of the #13 record at this bench's conditions (VIN 3.30 V, cc 1)."""
+    with open(CONTROL_LG, newline="") as f:
+        def typed(k, v):
+            if k in ("esr", "cc", "dc_gain_db", "ugf_hz", "pm_first_deg", "pm_min_deg", "gm_db"):
+                try:
+                    return float(v)
+                except ValueError:
+                    return None
+            if k == "vin":
+                return float(v)
+            # The join keys must have the types ``lg_rows`` gives a parsed deck.
+            return int(v) if k in ("temp", "miss") else v
+        return [{"core": "c", **{k: typed(k, v) for k, v in r.items() if k != "core"}}
+                for r in csv.DictReader(f) if float(r["vin"]) == 3.30 and float(r["cc"]) == 1.0]
+
+
+def lg_summary(rows: list[dict], campaign: str = "lg") -> list[str]:
+    md = [f"## {campaign} (loop gain, VIN 3.30 V, 45 corners x ESR 0/0.5 x 3 loads x 3 Cout)", ""]
     key = lambda r: tuple(r[k] for k in ("mos", "res", "temp", "esr", "load", "cout"))
+    if not any(r["core"] == "c" for r in rows):
+        rows = rows + control_loopgain()
+        md += [f"- control rows from {CONTROL_LG.name} (PR #13), not re-run", ""]
     base = {key(r): r for r in rows if r["core"] == "c"}
-    ss = [r for r in rows if r["core"] == "ss"]
+    ss = [r for r in rows if r["core"] != "c"]
     pairs = [(base[key(r)], r) for r in ss if key(r) in base]
     md += [f"- conditions run: with soft start {len(ss)} ({sum(r['miss'] for r in ss)} "
            f"miss), without {len(base)} ({sum(r['miss'] for r in base.values())} miss)",
@@ -416,7 +517,8 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
     missing, unusable, shas = [], [], []
     for campaign in campaigns:
         rows = []
-        for unit in run.units(campaign):
+        units = run.units(campaign)
+        for unit in units:
             uid = unit["id"]
             if uid not in found:
                 missing.append(uid)
@@ -434,6 +536,8 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
                     rows.append(row)
                 elif unit["kind"] == "dc":
                     rows.append(dc_row(unit, stdout.read_text(errors="replace")))
+                elif unit["kind"] == "rload_lg":
+                    rows.append(rload_loop_row(unit, stdout))
                 else:
                     rows.extend(lg_rows(unit, stdout.parent))
             except OSError as exc:
@@ -446,17 +550,28 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
         if not rows:
             continue
         tables[campaign] = rows
-        if campaign in ("seven", "quick", "css", "grid", "ext"):
+        if units[0]["kind"] == "startup":
             md += startup_tables(campaign, rows)
-        elif campaign == "dc":
-            md += dc_summary(rows)
+        elif campaign in ("dc", "dc2"):
+            md += dc_summary(rows, campaign)
+        elif campaign == "p6loop":
+            md += ["## p6loop (enabled, startup resistor load)", "",
+                   "| Core | Rload (ohm) | VOUT (V) | PM at first crossing (deg) | PM / GM verdict | Late ripple (mVpp) |",
+                   "|---|---:|---:|---:|---|---:|"]
+            for r in rows:
+                pm = r["pm_first_deg"]
+                pm_text = "-" if pm is None else f"{pm:.2f}"
+                md.append(f"| {r['core']} | {r['rload_ohm']:g} | {r['vout_op_v']:.6f} | "
+                          f"{pm_text} | {r['pm_verdict']} / {r['gm_verdict']} | {1e3*r['after_pulse_pp_v']:.2f} |")
+            md.append("")
         else:
-            md += lg_summary(rows)
+            md += lg_summary(rows, campaign)
     md += ["## Provenance", "", f"- PDK {json.loads((work / 'provenance.json').read_text())['pdk_version']}",
            "- fleet jobs: " + "; ".join(jobs),
            f"- staged manifest (sha256): {manifest}",
            "- netlists (sha256): " + "; ".join(
-               f"{n} {staged[n]}" for n in ("control.spice", "softstart_core.spice")),
+               f"{n} {staged[n]}" for n in ("control.spice", "softstart_core.spice",
+                                            "softstart2_core.spice") if n in staged),
            f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""),
            f"- units with unusable output: {len(unusable)}",
            *(f"  - {reason}" for reason in unusable), ""]

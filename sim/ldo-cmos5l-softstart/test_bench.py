@@ -4,6 +4,7 @@ import csv
 import gzip
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -128,8 +129,154 @@ class Grading(unittest.TestCase):
                 self.assertEqual(out.read_text().splitlines()[1], line)
 
 
+def report_path(attempt, request, layout=""):
+    """A member report as klt writes it: 0.10.15 by default, 0.10.0 with ``.request``."""
+    return attempt / "results" / (request.removesuffix(".request.json") + layout) / "report.json"
+
+
+class MemberReport(unittest.TestCase):
+    """Both klt layouts are found inside the attempt, and nothing outside it."""
+
+    def test_both_layouts_inside_the_attempt(self):
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            self.assertEqual(run.member_report_paths(attempt, "r.0.request.json"), [])
+            for layout in ("", ".request"):
+                want = report_path(attempt, "r.0.request.json", layout)
+                want.parent.mkdir(parents=True)
+                want.write_text("{}")
+                self.assertIn(want, run.member_report_paths(attempt, "r.0.request.json"))
+
+    def test_report_linked_from_outside_the_attempt_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            outside = Path(d) / "report.json"
+            outside.write_text("{}")
+            path = report_path(Path(d) / "attempt", "r.0.request.json")
+            path.parent.mkdir(parents=True)
+            path.symlink_to(outside)
+            self.assertEqual(run.member_report_paths(Path(d) / "attempt", "r.0.request.json"), [])
+
+
+class Candidate2(unittest.TestCase):
+    """The ``2`` campaigns run candidate 2 (``s2``) at candidate 1's points."""
+
+    def test_same_points_as_candidate_1(self):
+        for two, one in (("seven2", "seven"), ("quick2", "quick"), ("css2", "css")):
+            a = [u for u in run.units(two) if u["core"] == "s2"]
+            b = [u for u in run.units(one) if u["core"] == "ss"]
+            self.assertEqual(len(a), len(b))
+            for x, y in zip(a, b):
+                self.assertEqual({k: v for k, v in x.items() if k not in ("id", "core")},
+                                 {k: v for k, v in y.items() if k not in ("id", "core")})
+                self.assertIn("-s2-", x["id"])
+        self.assertEqual((len(run.units("seven2")), len(run.units("quick2")),
+                          len(run.units("css2")), len(run.units("dc2")), len(run.units("lg2"))),
+                         (14, 14, 14, 270, 90))
+        self.assertTrue(all(u["core"] == "s2" for c in ("css2", "dc2", "lg2")
+                            for u in run.units(c)))
+
+    def test_every_startup_point_has_a_matched_control(self):
+        for campaign in ("seven2", "quick2"):
+            by_core = {core: [{k: v for k, v in u.items() if k not in ("id", "core")}
+                              for u in run.units(campaign) if u["core"] == core]
+                       for core in ("s2", "c")}
+            self.assertEqual(by_core["s2"], by_core["c"])
+
+    def test_loop_gain_campaigns_stay_disjoint(self):
+        one, two = ([u["id"] for u in run.units(c)] for c in ("lg", "lg2"))
+        self.assertEqual((len(one), len(two)), (180, 90))
+        self.assertEqual(len(set(one + two)), 270)
+        self.assertEqual({u["core"] for u in run.units("lg")}, {"ss", "c"})
+
+    def test_candidate_2_decks_and_names(self):
+        u = unit("seven2")
+        deck, outputs = run.render(u, Path("."), mock.Mock(osdi=[]))
+        self.assertIn('.include "softstart2_core.spice"', deck)
+        self.assertIn("v(xtop.ssr)", deck)
+        self.assertEqual(outputs, ["wave.dat"])
+        v = next(x for x in run.units("css2") if x["css"] == 1.2)
+        self.assertEqual(run.netlist_name(v), "softstart2_css120.spice")
+        self.assertEqual(run.netlist_name(unit("css", 0)), "softstart_css80.spice")
+        self.assertEqual(run.netlist_name(unit("seven")), "softstart_core.spice")
+        d = unit("dc2")
+        text, _ = run.render(d, Path("."), mock.Mock(osdi=[]))
+        self.assertIn(".nodeset v(outc)=1.8 v(outs)=1.8", text)
+        self.assertIn(f"v(xs.ssr)={d['vin']:.2f}", text)
+        self.assertIn('.include "softstart2_renamed.spice"', text)
+        self.assertEqual(run.renamed(unit("dc")), "softstart_renamed.spice")
+
+    def test_candidate_2_trace_keeps_its_ramp_column(self):
+        u = unit("seven2")
+        row = reduce.startup_row(u, trace(u))
+        self.assertEqual(row["verdict"], "pass")
+        with self.assertRaises(ValueError):
+            reduce.startup_row(u, {k: v for k, v in trace(u).items() if k != "ssr"})
+
+    def test_candidate_2_loop_gain_pairs_with_the_recorded_control(self):
+        """Without a re-run control, the #13 record's control rows are paired and named."""
+        rows = reduce.control_loopgain()
+        self.assertEqual(len(rows), 810)
+        self.assertEqual(rows[0]["core"], "c")
+        self.assertIsInstance(rows[0]["miss"], int)
+        mine = dict(rows[0], core="s2")
+        summary = "\n".join(reduce.lg_summary([mine], "lg2"))
+        self.assertIn("not re-run", summary)
+        self.assertIn("- 1 paired conditions", summary)
+        self.assertIn("new misses 0, removed 0", summary)
+
+    def test_parsed_candidate_deck_pairs_all_its_rows(self):
+        text = "".join(f"{10 ** (i / 20):g} {60 - i * 0.5:g} {10 ** (i / 20):g} {-i * 0.65:g}\n"
+                       for i in range(201))
+        with tempfile.TemporaryDirectory() as d:
+            for name in reduce.LG_OUTPUTS:
+                (Path(d) / name).write_text(text)
+            rows = reduce.lg_rows(unit("lg2"), Path(d))
+        self.assertIn("- 9 paired conditions", "\n".join(reduce.lg_summary(rows, "lg2")))
+
+
+class PointSix(unittest.TestCase):
+    def test_matched_decks_use_the_startup_output_network(self):
+        pdk = mock.Mock(osdi=[])
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            shutil.copyfile(run.gen_softstart.NETLIST, work / "control.spice")
+            for core in run.RAMP_CORES:
+                shutil.copyfile(run.HERE / run.CORES[core], work / run.CORES[core])
+            for campaign in ("p6start", "p6quick", "p6loop"):
+                units = run.units(campaign)
+                self.assertEqual([u["core"] for u in units], ["c", "ss", "s2"])
+                for u in units:
+                    deck, outputs = run.render(u, work, pdk)
+                    self.assertIn(f'.include "{run.CORES[u["core"]]}"', deck)
+                    self.assertIn("Rload VOUT 0 36\nCout VOUT 0 3.3e-07\n* ESR = 0", deck)
+                    if campaign == "p6loop":
+                        self.assertIn("Xamp FBAMP ", deck)
+                        self.assertIn("Vbreak FB FBAMP 0 ac 1", deck)
+                        self.assertIn("Ven EN VIN dc 0", deck)
+                        self.assertEqual(outputs, ["loopgain.dat", "pulse.dat"])
+                    else:
+                        profile = "off5us" if campaign == "p6quick" else "off2ms"
+                        self.assertEqual(u["profile"], profile)
+                        self.assertEqual(u["dt"], "1u")
+                        self.assertEqual(outputs, ["wave.dat"])
+
+    def test_late_ripple_uses_each_enabled_window(self):
+        for campaign in ("p6start", "p6quick"):
+            u = unit(campaign, 2)
+            tr = trace(u)
+            _, stop = reduce.en_profile(u)
+            for t, ripple in ((0.00685, 0.07), (stop - 0.00015, 0.08),
+                              (stop - 0.00005, 0.12)):
+                tr["vout"][tr["t"].index(round(t, 10))] += ripple
+            row = reduce.startup_row(u, tr)
+            self.assertAlmostEqual(row["start_late_vout_pp_v"], 0.07)
+            self.assertAlmostEqual(row["reen_late_vout_pp_v"], 0.08)
+
+
 class Staged(unittest.TestCase):
     """A hand-made staged directory with one finished fleet DC unit."""
+
+    layout = ""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -171,7 +318,9 @@ class Staged(unittest.TestCase):
             self.launched_requests = [Path(p) for p in requests]
             self.attempt = Path(cmd[cmd.index("-o") + 1]).parent
             for chunk, units in (members or {}).items():
-                report = run.member_report(self.attempt, f"{campaign}.{chunk}.request.json")
+                report = report_path(self.attempt, f"{campaign}.{chunk}.request.json",
+                                     self.layout)
+                report.parent.mkdir(parents=True, exist_ok=True)
                 results = []
                 for uid, artifacts in units.items():
                     dest = report.parent / uid
@@ -204,6 +353,21 @@ class Staged(unittest.TestCase):
         (self.work / "softstart_core.spice").write_text("* other\n")
         with self.assertRaisesRegex(SystemExit, "changed since stage"):
             self.reduce()
+
+    def test_copied_work_directory_keeps_its_certified_results(self):
+        for index, layout in enumerate(("", ".request")):
+            with self.subTest(layout=layout):
+                self.layout = layout
+                self.finish(21e-6)
+                copy = self.work.with_name(f"copy{index}")
+                shutil.copytree(self.work, copy)
+                original = self.work.rename(self.work.with_name(f"gone{index}"))
+                try:
+                    with QUIET(io.StringIO()):
+                        reduce.reduce(copy, f"copy-{index}", ["dc"])
+                finally:
+                    original.rename(self.work)
+                self.assertEqual(len(self.csv_rows("dc", f"copy-{index}")), 1)
 
     def test_result_of_another_staging_is_not_counted(self):
         receipt = self.attempt / run.RECEIPT
@@ -239,7 +403,7 @@ class Staged(unittest.TestCase):
         self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc")], ["21", "22"])
 
     def test_replaced_member_report_is_not_counted(self):
-        report = run.member_report(self.attempt, "dc.0.request.json")
+        report = report_path(self.attempt, "dc.0.request.json")
         report.write_text(report.read_text() + "\n")
         self.assertIn(self.uid, self.reduce().split("units not run")[1])
 
@@ -316,6 +480,37 @@ class Staged(unittest.TestCase):
                 rows = self.csv_rows("lg", record)
                 self.assertEqual(len(rows), 9)
                 self.assertEqual({r["esr"] for r in rows}, {"0.5"})
+
+    def test_resistor_loaded_loop_requires_a_valid_op_and_complete_traces(self):
+        u = unit("p6loop", 2)
+        self.request("p6loop", 0, [u["id"]])
+        (self.work / run.MANIFEST).unlink()
+        run.write_manifest(self.work)
+        freqs = [10 ** (i / 20) for i in range(201)]
+        ac = "".join(f"{f} {60 - 0.5*i} {f} {-i}\n" for i, f in enumerate(freqs))
+        pulse = "".join(f"{i*1e-8} 1.8\n" for i in range(12001))
+        dead = "".join(f"{i*1e-8} 0\n" for i in range(12001))
+        files = {"stdout.log": "v(vout) = 1.8001\n", "loopgain.dat": ac, "pulse.dat": pulse}
+        cases = [({}, None), ({"stdout.log": "v(vout) = -0.4\n"}, "operating point"),
+                 ({"loopgain.dat": ac.split("\n", 1)[1]}, "frequency grid"),
+                 ({"pulse.dat": pulse.split("\n", 4)[-1]}, "incomplete transient"),
+                 ({"pulse.dat": dead}, "differs from the operating point")]
+        for i, (override, why) in enumerate(cases):
+            self.submit("p6loop", {0: {u["id"]: {**files, **override}}})
+            record = f"rload-{i}"
+            summary = self.reduce(record, "p6loop")
+            if why:
+                self.assertIn(why, summary)
+                self.assertFalse((self.here / "records" / f"{record}.p6loop.csv").exists())
+            else:
+                row, = self.csv_rows("p6loop", record)
+                self.assertEqual((row["core"], row["rload_ohm"], row["after_pulse_pp_v"]),
+                                 ("s2", "36", "0"))
+                # The trace crosses through a sample at exactly 0 dB.
+                self.assertEqual(row["crossings_0db"], "1")
+                self.assertAlmostEqual(float(row["first_ugf_hz"]), 1e6, delta=1)
+                self.assertAlmostEqual(float(row["pm_first_deg"]), 60.0)
+                self.assertAlmostEqual(float(row["pm_min_deg"]), 60.0)
 
     def test_loop_gain_without_controls_still_reports(self):
         row = {"core": "ss", "miss": 1}

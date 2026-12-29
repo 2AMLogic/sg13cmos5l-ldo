@@ -9,7 +9,7 @@
 .options temp=@@TEMP@@ tnom=27
 
 .include "control.spice"
-.include "softstart_renamed.spice"
+.include "@@SSNL@@"
 
 Vref VREF 0 dc 1.2
 Vinc VINC 0 dc @@VIN@@
@@ -20,7 +20,7 @@ Vins VINS 0 dc @@VIN@@
 Ibs IBS 0 dc 2u
 Xs VINS OUTS 0 VREF IBS VINS ldo_core_cmos5l_ss
 Ils OUTS 0 dc @@LOAD@@
-
+@@OP_SETUP@@
 .control
 set num_threads=1
 set numdgt=10
