@@ -572,7 +572,8 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
            f"- staged manifest (sha256): {manifest}",
            "- netlists (sha256): " + "; ".join(
                f"{n} {staged[n]}" for n in ("control.spice", "softstart_core.spice",
-                                            "softstart2_core.spice") if n in staged),
+                                            "softstart2_core.spice",
+                                               "softstart3_core.spice") if n in staged),
            f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""),
            f"- units with unusable output: {len(unusable)}",
            *(f"  - {reason}" for reason in unusable), ""]
