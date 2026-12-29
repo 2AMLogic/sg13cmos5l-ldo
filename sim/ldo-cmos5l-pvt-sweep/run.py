@@ -6,6 +6,7 @@ the toolchain check are this repo's ``sim/harness``. See README.md.
 
     run.py probe                      # typical, 27 C, 3.30 V, local ngspice
     run.py grid --out <dir> [probe]   # render + submit a campaign (batch)
+    run.py grid corners --out <dir>   # DC, loop gain, input range only
     run.py reduce <dir> <record-id>   # raw outputs -> records/<record-id>*
 """
 
@@ -169,6 +170,16 @@ def units(campaign: str) -> list[dict]:
             for bench in ("dcsweep", "loopgain", "psrr"):
                 add(f"{core[:3]}_{bench}", bench, core, "tt", "typ", 27, 3.30)
         add("cm", "cminput", "redrawn", "tt", "typ", 27, 3.30)
+        return out
+    if campaign == "corners":
+        # Issue #3: DC, nominal-Cc loop gain and input range at every PVT point,
+        # the input range also over the resistor corners.
+        out = [u for u in units("grid") if u["group"] in ("dc", "lg")]
+        for mos in MOS:
+            for temp in TEMPS:
+                for res in RES:
+                    for vin in VINS:
+                        add("cm", "cminput", "redrawn", mos, res, temp, vin)
         return out
     for mos in MOS:
         for temp in TEMPS:
