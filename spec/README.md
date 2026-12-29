@@ -6,3 +6,4 @@ Ratified specification and decision records. No specification is ratified yet
 | Record | Subject |
 |---|---|
 | [DR-0001](decision-records/DR-0001-migrate-sg13cmos5l-ldo-core.md) | Migrate the SG13CMOS5L core and re-reference it to 1.2 V |
+| [DR-0004](decision-records/DR-0004-soft-start.md) | Soft start by a second reference input (test-only, proposed) |

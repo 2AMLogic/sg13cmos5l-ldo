@@ -6,6 +6,7 @@
     run.py submit <work> <campaign ...>  # staged requests to the batch fleet
     run.py reduce <work> <record-id> <campaign ...>
 
+``submit`` takes the same campaign list as the ``stage`` call that wrote it.
 Campaigns: seven, quick, css (ramp-capacitor value sweep), grid, ext, dc, lg.
 Limits: LIMITS.md.
 """
@@ -189,8 +190,9 @@ def stage(work: Path, campaigns: list[str]) -> None:
         (work / f"softstart_css{int(round(css * 100))}.spice").write_text(
             gen_softstart.generate(gen_softstart.CSS_SIDE * css ** 0.5))
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
+    # One request list per stage call, so small campaigns share a fleet launch.
+    name, decks = "-".join(campaigns), []
     for campaign in campaigns:
-        decks = []
         for unit in units(campaign):
             text, outputs = render(unit, work, pdk)
             (work / f"{unit['id']}.spice").write_text(text)
@@ -199,12 +201,12 @@ def stage(work: Path, campaigns: list[str]) -> None:
             if outputs:
                 deck["outputs"] = outputs
             decks.append(deck)
-        for n in range(0, len(decks), CHUNK):
-            (work / f"{campaign}{n // CHUNK}.request.json").write_text(json.dumps(
-                {"engine": "ngspice", "models": {"pdk": "ihp-sg13g2"},
-                 "batch": {"job_timeout_s": 3600}, "options": {"max_workers": 8},
-                 "decks": decks[n:n + CHUNK]}, indent=1) + "\n")
-        print(campaign, len(decks), "decks")
+    for n in range(0, len(decks), CHUNK):
+        (work / f"{name}.{n // CHUNK}.request.json").write_text(json.dumps(
+            {"engine": "ngspice", "models": {"pdk": "ihp-sg13g2"},
+             "batch": {"job_timeout_s": 3600}, "options": {"max_workers": 8},
+             "decks": decks[n:n + CHUNK]}, indent=1) + "\n")
+    print(name, len(decks), "decks")
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "file_sha256": pdk.file_hashes()}, indent=1) + "\n")
 
@@ -221,8 +223,8 @@ def probe(work: Path, uid: str) -> None:
 
 
 def submit(work: Path, campaigns: list[str], wait: int) -> int:
-    requests = sorted(str(p) for c in campaigns for p in work.glob(f"{c}[0-9]*.request.json"))
     name = "-".join(campaigns)
+    requests = sorted(str(p) for p in work.glob(f"{name}.[0-9]*.request.json"))
     with open(work / f"klt-{name}.json", "w") as report, \
             open(work / f"klt-{name}.log", "w") as err:
         return subprocess.run(
