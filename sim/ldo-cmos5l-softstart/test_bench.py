@@ -199,8 +199,9 @@ class Candidate2(unittest.TestCase):
         self.assertEqual(run.netlist_name(unit("css", 0)), "softstart_css80.spice")
         self.assertEqual(run.netlist_name(unit("seven")), "softstart_core.spice")
         d = unit("dc2")
-        fields = {k: "" for k in ("ID", "MOS", "RES", "TEMP", "VIN", "OSDI")}
-        text = run.fill("dc.spice.tmpl", {**fields, "LOAD": repr(d["load"]), "SSNL": run.renamed(d)})
+        text, _ = run.render(d, Path("."), mock.Mock(osdi=[]))
+        self.assertIn(".nodeset v(outc)=1.8 v(outs)=1.8", text)
+        self.assertIn(f"v(xs.ssr)={d['vin']:.2f}", text)
         self.assertIn('.include "softstart2_renamed.spice"', text)
         self.assertEqual(run.renamed(unit("dc")), "softstart_renamed.spice")
 
@@ -231,6 +232,45 @@ class Candidate2(unittest.TestCase):
                 (Path(d) / name).write_text(text)
             rows = reduce.lg_rows(unit("lg2"), Path(d))
         self.assertIn("- 9 paired conditions", "\n".join(reduce.lg_summary(rows, "lg2")))
+
+
+class PointSix(unittest.TestCase):
+    def test_matched_decks_use_the_startup_output_network(self):
+        pdk = mock.Mock(osdi=[])
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            shutil.copyfile(run.gen_softstart.NETLIST, work / "control.spice")
+            for core in run.RAMP_CORES:
+                shutil.copyfile(run.HERE / run.CORES[core], work / run.CORES[core])
+            for campaign in ("p6start", "p6quick", "p6loop"):
+                units = run.units(campaign)
+                self.assertEqual([u["core"] for u in units], ["c", "ss", "s2"])
+                for u in units:
+                    deck, outputs = run.render(u, work, pdk)
+                    self.assertIn(f'.include "{run.CORES[u["core"]]}"', deck)
+                    self.assertIn("Rload VOUT 0 36\nCout VOUT 0 3.3e-07\n* ESR = 0", deck)
+                    if campaign == "p6loop":
+                        self.assertIn("Xamp FBAMP ", deck)
+                        self.assertIn("Vbreak FB FBAMP 0 ac 1", deck)
+                        self.assertIn("Ven EN VIN dc 0", deck)
+                        self.assertEqual(outputs, ["loopgain.dat", "pulse.dat"])
+                    else:
+                        profile = "off5us" if campaign == "p6quick" else "off2ms"
+                        self.assertEqual(u["profile"], profile)
+                        self.assertEqual(u["dt"], "1u")
+                        self.assertEqual(outputs, ["wave.dat"])
+
+    def test_late_ripple_uses_each_enabled_window(self):
+        for campaign in ("p6start", "p6quick"):
+            u = unit(campaign, 2)
+            tr = trace(u)
+            _, stop = reduce.en_profile(u)
+            for t, ripple in ((0.00685, 0.07), (stop - 0.00015, 0.08),
+                              (stop - 0.00005, 0.12)):
+                tr["vout"][tr["t"].index(round(t, 10))] += ripple
+            row = reduce.startup_row(u, tr)
+            self.assertAlmostEqual(row["start_late_vout_pp_v"], 0.07)
+            self.assertAlmostEqual(row["reen_late_vout_pp_v"], 0.08)
 
 
 class Staged(unittest.TestCase):
@@ -440,6 +480,30 @@ class Staged(unittest.TestCase):
                 rows = self.csv_rows("lg", record)
                 self.assertEqual(len(rows), 9)
                 self.assertEqual({r["esr"] for r in rows}, {"0.5"})
+
+    def test_resistor_loaded_loop_requires_a_valid_op_and_complete_traces(self):
+        u = unit("p6loop", 2)
+        self.request("p6loop", 0, [u["id"]])
+        (self.work / run.MANIFEST).unlink()
+        run.write_manifest(self.work)
+        freqs = [10 ** (i / 20) for i in range(201)]
+        ac = "".join(f"{f} {60 - 0.5*i} {f} {-i}\n" for i, f in enumerate(freqs))
+        pulse = "".join(f"{i*1e-8} 1.8\n" for i in range(12001))
+        files = {"stdout.log": "v(vout) = 1.8001\n", "loopgain.dat": ac, "pulse.dat": pulse}
+        cases = [({}, None), ({"stdout.log": "v(vout) = -0.4\n"}, "operating point"),
+                 ({"loopgain.dat": ac.split("\n", 1)[1]}, "frequency grid"),
+                 ({"pulse.dat": pulse.split("\n", 4)[-1]}, "incomplete transient")]
+        for i, (override, why) in enumerate(cases):
+            self.submit("p6loop", {0: {u["id"]: {**files, **override}}})
+            record = f"rload-{i}"
+            summary = self.reduce(record, "p6loop")
+            if why:
+                self.assertIn(why, summary)
+                self.assertFalse((self.here / "records" / f"{record}.p6loop.csv").exists())
+            else:
+                row, = self.csv_rows("p6loop", record)
+                self.assertEqual((row["core"], row["rload_ohm"], row["after_pulse_pp_v"]),
+                                 ("s2", "36", "0"))
 
     def test_loop_gain_without_controls_still_reports(self):
         row = {"core": "ss", "miss": 1}
