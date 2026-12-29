@@ -52,12 +52,16 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
   [records/20261229-141500-cda9a4d.status.md](records/20261229-141500-cda9a4d.status.md).
   Point 6 (50 mA, 0.33 uF, ESR 0) fails; the PR #13 loop-gain record shows
   negative margin for the unmodified core there (current-sink load, not the
-  resistor used here). Controls are missing at most points, see
-  [records/20261229-151000-be91078.status.md](records/20261229-151000-be91078.status.md).
+  resistor used here). The matched controls pass 0 of 7 in each profile
+  ([record](records/20261229-163300-b4d4942.summary.md)). Loop gain adds no new
+  miss in 810 paired conditions
+  ([record](records/20261229-163310-b4d4942.summary.md)).
   The kick is
   sized for one ramp capacitor value: at x 0.8 the ss / -40 C re-enable peaks
   at 13.6 mA, at x 1.2 the tt and ff re-enable drop 1.1 to 1.3 mV. The settled
-  state and loop gain of candidate 2 have not run (the fleet had no capacity).
+  current and output of candidate 2 are still unmeasured (the fleet had no
+  capacity, see
+  [records/20261229-193700-b4d4942.status.md](records/20261229-193700-b4d4942.status.md)).
 
 ## How it works
 

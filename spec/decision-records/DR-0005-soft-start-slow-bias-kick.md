@@ -100,9 +100,10 @@ and the local probes that preceded it:
 
 - **Six of the seven points pass with the limits unchanged.** Start and
   re-enable peak supply current 7.1 to 7.7 mA at the 1 mA points, against
-  bounds of 10.2 to 10.8 mA (candidate 1: 13.5 to 15.2 mA; control: 547 to
-  681 mA); pass-device Vsg at most 1.00 V there and 1.52 V at 50 mA / 4.7 uF
-  (control 3.63 V); Tramp 262 to 284 us; re-enable drop 0.29 to 0.89 mV
+  bounds of 10.2 to 10.8 mA (candidate 1: 13.5 to 15.2 mA; control, EN off
+  2 ms: 485.5 to 680.8 mA at start and 470.6 to 660.2 mA at re-enable);
+  pass-device Vsg at most 1.00 V there and 1.52 V at 50 mA / 4.7 uF
+  (control at the 1 mA points 3.30 to 3.63 V, the supply); Tramp 262 to 284 us; re-enable drop 0.29 to 0.89 mV
   against 1 mV.
 - **Point 6** (tt, 27 C, 3.63 V, 50 mA, 0.33 uF, ESR 0) **fails**: 148 mA,
   peak 1.848 V, 76 mV excursion, ringing at 1 MHz. The seven-point gate does
@@ -120,13 +121,22 @@ and the local probes that preceded it:
   13.6 mA against 12.9 mA; at x 1.2 the tt and ff / 27 C re-enables drop 1.06
   and 1.32 mV against 1 mV. The kick is sized for one ramp capacitor value,
   which is the open point above.
-- **Not run:** the settled current and output of candidate 2 (`dc2`) and its
-  loop gain (`lg2`); the fleet refused those launches. Candidate 2 has no
-  figures of its own for them, and DR-0004's do not carry over.
-- **Controls are incomplete.** Control rows exist at 3 of the 7 points with
-  EN off for 2 ms and 1 of 7 for 5 us, so the comparison with the control holds
-  only there:
-  `sim/ldo-cmos5l-softstart/records/20261229-151000-be91078.status.md`.
+- **Loop gain (`lg2`):** 810 conditions paired with the control rows of PR #13
+  (VIN 3.30 V). Misses are 445 with and 445 without; candidate 2 adds none and
+  removes none. Phase margin changes by -0.586 to +6.948 deg, gain margin by
+  -0.147 to +0.549 dB. Record `20261229-163310-b4d4942`.
+- **Matched controls** (record `20261229-163300-b4d4942`, 28 decks): the control
+  passes 0 of 7 in each profile. With EN off 2 ms the output is at 0.591 V on the
+  second edge at the 1 mA points. With EN off 5 us it is still at 1.795 V there,
+  and the control's 1 mA re-enable is mild (peak 1.6 to 1.8 mA against 3.6 to
+  3.9 mA with candidate 2); those points fail on the first start. At point 6 the
+  quick re-enable fails without a soft start too: 515.7 mA, 929 mV drop, Vsg
+  4.06 V (candidate 2: 443.9 mA, 582 mV, 3.61 V).
+- **Settled current and output (`dc2`):** **not available.** No attempt ended with a
+  certified report: the fleet refused launches (`batch_no_capacity`), see
+  `sim/ldo-cmos5l-softstart/records/20261229-193700-b4d4942.status.md`. The
+  < 30 uA and <= 1 mV limits are not judged for candidate 2, and DR-0004's
+  figures do not carry over.
 
 This record therefore states a bench result and its mechanism, not a circuit
 to integrate.
