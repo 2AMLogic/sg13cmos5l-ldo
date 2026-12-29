@@ -1,7 +1,4 @@
-"""Raw outputs to records/, judged against LIMITS.md.
-
-A unit with no usable output is listed as not run, never dropped.
-"""
+"""Raw outputs to records/, judged against LIMITS.md."""
 
 from __future__ import annotations
 
@@ -22,44 +19,100 @@ VSG_MAX, MONO_TOL = 3.3, 1e-3
 TRAMP_RANGE = (150e-6, 600e-6)
 IQ_MAX_UA, VOUT_ERR_MAX_V = 30.0, 1e-3
 TRACE_COLS = ("t", "vin", "en", "vout", "eaout", "ivin", "ssr")
+TRACE_HEADER = ("time", "v(vin)", "v(en)", "v(vout)", "v(xtop.eaout)", "ivin", "v(xtop.ssr)")
+LG_OUTPUTS = run.sweep.analyses("loopgain")[1]
 sys.path.append(str(run.SIM / "ldo-cmos5l-pvt-sweep"))  # ac_metrics
 sweep_reduce = run._load("pvt_reduce", run.SIM / "ldo-cmos5l-pvt-sweep/reduce.py")
 
 
-def found_units(work: Path, manifest: str) -> tuple[dict, list[str]]:
-    """unit id -> output directory, from every klt report under work/out.
+def read_object(path: Path, digest: str | None = None) -> dict:
+    try:
+        payload = path.read_bytes()
+        if digest is not None and hashlib.sha256(payload).hexdigest() != digest:
+            return {}
+        data = json.loads(payload)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
-    Only a submission whose receipt names this staged manifest is read.
-    """
-    found, jobs = {}, []
-    reports = []
-    for receipt in sorted((work / "out").glob(f"*/{run.RECEIPT}")):
-        if receipt.read_text().strip() == manifest:
-            reports += receipt.parent.rglob("*.json")
-    for report in sorted(reports):
-        try:
-            data = json.loads(report.read_text())
-        except ValueError:
+
+def member_reports(work: Path, manifest: str, staged: dict[str, str]):
+    """Yield certified member reports in attempt completion order."""
+    receipts = (work / run.FLEET).glob(f"*/{run.RECEIPT}")
+    for receipt in sorted(receipts, key=lambda p: (p.stat().st_mtime_ns, p)):
+        record = read_object(receipt)
+        reports = record.get("reports")
+        if record.get("manifest") != manifest or not isinstance(reports, dict):
             continue
-        if not isinstance(data, dict) or "units" not in data:
-            continue
-        env = data.get("environment") or {}
-        job = (env.get("remote") or {}).get("job_id")
+        for request, digest in reports.items():
+            if request not in staged or not request.endswith(".request.json") \
+                    or not isinstance(digest, str):
+                continue
+            report = run.member_report(receipt.parent, request)
+            if not report.resolve().is_relative_to(receipt.parent.resolve()):
+                continue
+            data = read_object(report, digest)
+            if not isinstance(data.get("units"), list):
+                continue
+            request_data = read_object(work / request, staged[request])
+            members = {deck["id"] for deck in request_data.get("decks", [])}
+            yield report.parent, data, members
+
+
+def found_units(work: Path, manifest: str, staged: dict[str, str]) -> tuple[dict, list[str]]:
+    """Map each unit id to its latest completed run's stdout and missing outputs."""
+    found, jobs = {}, set()
+    for directory, data, members in member_reports(work, manifest, staged):
+        env = data.get("environment")
+        remote = env.get("remote") if isinstance(env, dict) else None
+        fleet = remote.get("fleet") if isinstance(remote, dict) else None
+        for job in fleet if isinstance(fleet, list) else [remote]:
+            if isinstance(job, dict) and job.get("job_id"):
+                jobs.add(f"{job['job_id']} (ngspice {env.get('engine_version')})")
         for unit in data["units"]:
+            if not isinstance(unit, dict) or not isinstance(uid := unit.get("id"), str) \
+                    or uid not in members:
+                continue
             rel = unit.get("stdout")
-            if rel and unit.get("exit_code") == 0 and not unit.get("missing_outputs") \
-                    and (report.parent / rel).is_file():
-                found[unit["id"]] = (report.parent / rel).parent
-        if job:
-            jobs.append(f"{job} (ngspice {env.get('engine_version')})")
-    return found, sorted(set(jobs))
+            if not isinstance(rel, str) or Path(rel).parent != Path(uid) \
+                    or unit.get("exit_code") != 0:
+                continue
+            stdout = directory / rel
+            if stdout.resolve().parent == directory.resolve() / uid:
+                found[uid] = (stdout, unit.get("missing_outputs") or [])
+    return found, sorted(jobs)
+
+
+def numeric_rows(lines, columns: tuple[str, ...], name: str, start: int = 1) -> list[list[float]]:
+    rows = []
+    for number, line in enumerate(lines, start):
+        fields = line.split()
+        if not fields:
+            continue
+        where = f"{name}:{number}"
+        if len(fields) != len(columns):
+            raise ValueError(f"{where}: expected {len(columns)} columns, got {len(fields)}")
+        try:
+            values = [float(field) for field in fields]
+        except ValueError as exc:
+            raise ValueError(f"{where}: invalid numeric sample") from exc
+        for column, value in zip(columns, values):
+            if not math.isfinite(value):
+                raise ValueError(f"{where}: non-finite {column}")
+        rows.append(values)
+    if not rows:
+        raise ValueError(f"{name}: no samples")
+    return rows
 
 
 def read_trace(path: Path) -> dict:
     with open(path) as f:
-        f.readline()
-        rows = [[float(w) for w in line.split()] for line in f if line.strip()]
-    return {name: list(col) for name, col in zip(TRACE_COLS, zip(*rows))}
+        header = tuple(f.readline().lower().split())
+        if header not in (TRACE_HEADER, TRACE_HEADER[:-1]):
+            raise ValueError(f"{path.name}: unexpected startup trace columns")
+        columns = TRACE_COLS[:len(header)]
+        rows = numeric_rows(f, columns, path.name, start=2)
+    return {name: list(col) for name, col in zip(columns, zip(*rows))}
 
 
 def seconds(word: str) -> float:
@@ -83,9 +136,6 @@ def expected_edges(points: list[tuple[float, float]]) -> list[tuple[str, float]]
 
 def trace_problems(unit: dict, tr: dict) -> list[str]:
     """Why this trace is not the run the unit specifies ([] if it is)."""
-    bad = startup_eval.validate_trace(tr, startup_eval.Config())
-    if bad:
-        return bad
     t, en = tr["t"], tr["en"]
     points, tstop = en_profile(unit)
     cap = seconds(unit["dt"]) * startup_eval.Config().dt_slack
@@ -115,7 +165,7 @@ def ramp_time(tr: dict, enable: float, disable: float) -> float | None:
     i0 = next((i for i, x in enumerate(t) if x >= enable), len(t))
     lo = startup_eval._cross_up(t, y, 0.12, i0)
     hi = lo and startup_eval._cross_up(t, y, 1.08, lo[1])
-    if not hi or not lo[0] < hi[0] <= disable:
+    if not hi or not enable <= lo[0] < hi[0] <= disable:
         return None
     return (hi[0] - lo[0]) / 0.8
 
@@ -127,9 +177,19 @@ def drop_after_minimum(tr: dict, edge: float) -> float:
 
 
 def startup_row(unit: dict, tr: dict) -> dict:
+    ss = unit["core"] == "ss"
+    columns = TRACE_COLS if ss else TRACE_COLS[:-1]
+    missing = [column for column in columns if tr.get(column) is None]
+    if missing:
+        raise ValueError("missing startup columns: " + ", ".join(missing))
+    cfg = startup_eval.Config(max_dt_s=seconds(unit["dt"]))
+    bad = startup_eval.validate_trace(tr, cfg)
+    if ss and (len(tr["ssr"]) != len(tr["t"]) or not all(map(math.isfinite, tr["ssr"]))):
+        bad.append("SSR samples must be finite and match the time column")
+    if bad:
+        raise ValueError("; ".join(bad))
     problems = trace_problems(unit, tr)
-    res = startup_eval.evaluate(
-        tr, startup_eval.Config(max_dt_s=seconds(unit["dt"])))
+    res = startup_eval.evaluate(tr, cfg)
     quick = unit["profile"] == "off5us"
     reasons = problems + res["reasons"]
     edges = [when for _, when in res.get("en_edges", [])]
@@ -139,10 +199,7 @@ def startup_row(unit: dict, tr: dict) -> dict:
         reasons = [r for r in reasons if not r.startswith("reen_downward")]
         if after_min > MONO_TOL:
             reasons.append(f"reen_drop after minimum {after_min * 1e3:.3f} mV > 1 mV")
-    ss = unit["core"] == "ss"
-    points = en_profile(unit)[0]
-    (_, enable), (_, disable) = expected_edges(points)[:2]
-    tramp = ramp_time(tr, enable, disable) if ss and not problems else None
+    tramp = ramp_time(tr, edges[0], edges[1]) if ss and not problems else None
     bound = None
     if tramp:
         bound = 1.25 * (unit["cout"] * 1.8 / tramp + unit["load"]) + 1e-3
@@ -178,15 +235,38 @@ def startup_row(unit: dict, tr: dict) -> dict:
 def dc_row(unit: dict, text: str) -> dict:
     vals = {}
     for name in ("v(outc)", "v(outs)", "iqc", "iqs", "ssr"):
-        m = re.search(rf"(?m)^{re.escape(name)} = (\S+)", text)
+        m = re.search(rf"(?m)^{re.escape(name)}[ \t]*=[ \t]*(\S+)[ \t]*$", text)
         if not m:
-            raise ValueError(f"{unit['id']}: no {name}")
-        vals[name] = float(m.group(1))
-    return {**{k: unit[k] for k in ("mos", "res", "temp", "vin")}, "load_ma": unit["load"] * 1e3,
-            "vout_without_v": vals["v(outc)"], "vout_with_v": vals["v(outs)"],
-            "error_uv": (vals["v(outs)"] - vals["v(outc)"]) * 1e6,
-            "iq_without_ua": vals["iqc"] * 1e6, "iq_with_ua": vals["iqs"] * 1e6,
-            "ssr_v": vals["ssr"]}
+            raise ValueError(f"missing DC measurement {name}")
+        try:
+            vals[name] = float(m.group(1))
+        except ValueError as exc:
+            raise ValueError(f"invalid DC measurement {name}") from exc
+        if not math.isfinite(vals[name]):
+            raise ValueError(f"non-finite DC measurement {name}")
+    measurements = {
+        "vout_without_v": vals["v(outc)"], "vout_with_v": vals["v(outs)"],
+        "error_uv": (vals["v(outs)"] - vals["v(outc)"]) * 1e6,
+        "iq_without_ua": vals["iqc"] * 1e6, "iq_with_ua": vals["iqs"] * 1e6,
+        "ssr_v": vals["ssr"],
+    }
+    if not all(map(math.isfinite, measurements.values())):
+        raise ValueError("DC measurement out of numeric range")
+    return {**{k: unit[k] for k in ("mos", "res", "temp", "vin")},
+            "load_ma": unit["load"] * 1e3, **measurements}
+
+
+def lg_rows(unit: dict, out: Path) -> list[dict]:
+    # Check every output before the reused sweep grader reads any of them.
+    for name in LG_OUTPUTS:
+        with open(out / name) as f:
+            rows = numeric_rows(f, ("frequency", "gain", "frequency", "phase"), name)
+        last = 0.0
+        for freq, _, scale, _ in rows:
+            if freq <= last or freq != scale:
+                raise ValueError(f"{name}: frequency columns must agree and strictly increase")
+            last = freq
+    return sweep_reduce.lg_rows({**unit, "cc": 1.0}, out)
 
 
 def reserve_record(out: Path, record: str) -> Path:
@@ -313,41 +393,56 @@ def lg_summary(rows: list[dict]) -> list[str]:
         d = [b[k] - a[k] for a, b in pairs if a[k] is not None and b[k] is not None]
         return f"{min(d):+.3f} to {max(d):+.3f} {unit}" if d else "unavailable"
 
+    ambiguous = sum(all(r[k] == "ambiguous" for r in pair for k in ("dr0014_pm", "dr0014_gm"))
+                    for pair in pairs)
     return md + [
         f"- misses (PM < 45 deg or GM < 10 dB): without "
         f"{sum(a['miss'] for a, _ in pairs)}, with {sum(b['miss'] for _, b in pairs)}; "
         f"new misses {sum(b['miss'] and not a['miss'] for a, b in pairs)}, "
         f"removed {sum(a['miss'] and not b['miss'] for a, b in pairs)}",
+        f"- phase and gain margins both ambiguous on both circuits in {ambiguous} of {len(pairs)} pairs",
         f"- phase margin change {change('pm_min_deg', 'deg')}",
         f"- gain margin change {change('gm_db', 'dB')}", ""]
 
 
 def reduce(work: Path, record: str, campaigns: list[str]) -> None:
     manifest, staged = run.verify(work)
-    found, jobs = found_units(work, manifest)
+    found, jobs = found_units(work, manifest, staged)
     out = HERE / "records"
     tables = {}
     md = [f"# Soft-start record {record}", "",
           "Simulated, schematic level. Limits: [LIMITS.md](../LIMITS.md) (draft spec rows).",
           "Every point's Vsg is in the CSVs.", ""]
-    missing, shas = [], []
+    missing, unusable, shas = [], [], []
     for campaign in campaigns:
         rows = []
         for unit in run.units(campaign):
-            d = found.get(unit["id"])
-            if d is None:
-                missing.append(unit["id"])
+            uid = unit["id"]
+            if uid not in found:
+                missing.append(uid)
                 continue
-            if unit["kind"] == "startup":
-                wave = d / "wave.dat"
-                shas.append(f"{hashlib.sha256(wave.read_bytes()).hexdigest()}  {unit['id']}")
-                rows.append(startup_row(unit, read_trace(wave)))
-            elif unit["kind"] == "dc":
-                text = "".join(p.read_text(errors="replace") for p in d.glob("stdout*"))
-                rows.append(dc_row(unit, text))
-            else:
-                rows += [{**r, "core": unit["core"]} for r in
-                         sweep_reduce.lg_rows({**unit, "cc": 1.0}, d)]
+            stdout, missing_outputs = found[uid]
+            try:
+                if missing_outputs:
+                    raise ValueError("missing outputs: " + ", ".join(missing_outputs))
+                if not stdout.is_file():
+                    raise ValueError(f"missing {stdout.name}")
+                if unit["kind"] == "startup":
+                    wave = stdout.parent / "wave.dat"
+                    row = startup_row(unit, read_trace(wave))
+                    shas.append(f"{run.sha256(wave)}  {uid}")
+                    rows.append(row)
+                elif unit["kind"] == "dc":
+                    rows.append(dc_row(unit, stdout.read_text(errors="replace")))
+                else:
+                    rows.extend(lg_rows(unit, stdout.parent))
+            except OSError as exc:
+                if exc.filename:
+                    unusable.append(f"{uid}: {Path(exc.filename).name}: {exc.strerror}")
+                else:
+                    unusable.append(f"{uid}: {exc}")
+            except ValueError as exc:
+                unusable.append(f"{uid}: {exc}")
         if not rows:
             continue
         tables[campaign] = rows
@@ -362,7 +457,9 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
            f"- staged manifest (sha256): {manifest}",
            "- netlists (sha256): " + "; ".join(
                f"{n} {staged[n]}" for n in ("control.spice", "softstart_core.spice")),
-           f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""), ""]
+           f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""),
+           f"- units with unusable output: {len(unusable)}",
+           *(f"  - {reason}" for reason in unusable), ""]
     summary = reserve_record(out, record)
     for campaign, rows in tables.items():
         write_csv(out / f"{record}.{campaign}.csv", rows)

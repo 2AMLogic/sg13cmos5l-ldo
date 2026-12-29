@@ -52,8 +52,8 @@ PROFILES = {
     "off5us": ("0 0 1m 0 1.001m V 7m V 7.0002m 0 7.005m 0 7.0052m V", "12.2m"),
 }
 CHUNK = 120
-#: Hashes of everything staged, and the per-submission copy of its own hash.
-MANIFEST, RECEIPT = "manifest.json", "manifest.sha256"
+MANIFEST, RECEIPT = "manifest.json", "receipt.json"
+FLEET = Path("out/fleet")
 
 
 def seven_points() -> list[dict]:
@@ -190,12 +190,23 @@ def verify(work: Path) -> tuple[str, dict[str, str]]:
     path = work / MANIFEST
     if not path.is_file():
         raise SystemExit(f"{work}: no {MANIFEST}; run stage into a new directory")
-    files = json.loads(path.read_text())["files"]
+    payload = path.read_bytes()
+    files = json.loads(payload)["files"]
     changed = [n for n, digest in files.items()
                if not (work / n).is_file() or sha256(work / n) != digest]
     if changed:
         raise SystemExit(f"{work}: staged files changed since stage: {', '.join(changed)}")
-    return sha256(path), files
+    return hashlib.sha256(payload).hexdigest(), files
+
+
+def copy_staged(work: Path, dest: Path, files: dict[str, str]) -> None:
+    """Copy the verified input set for one invocation."""
+    for name, digest in files.items():
+        target = dest / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(work / name, target)
+        if sha256(target) != digest:
+            raise SystemExit(f"{name}: staged file changed while copying")
 
 
 def stage(work: Path, campaigns: list[str]) -> None:
@@ -255,9 +266,7 @@ def probe(work: Path, uid: str) -> int:
         raise SystemExit(f"{out} exists: an earlier probe is never overwritten")
     (work / "probe").mkdir(exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix=f"{uid}.", dir=work / "probe"))
-    for name in files:
-        (run_dir / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(work / name, run_dir / name)
+    copy_staged(work, run_dir, files)
     proc = subprocess.run(["ngspice", "-b", deck], cwd=run_dir,
                           capture_output=True, text=True, timeout=1800)
     (run_dir / "stdout.log").write_text(proc.stdout + proc.stderr)
@@ -274,23 +283,46 @@ def probe(work: Path, uid: str) -> int:
     return 0
 
 
+def member_report(attempt: Path, request: str) -> Path:
+    """klt --batch-set writes a report under the request's filename stem."""
+    return attempt / "results" / Path(request).stem / "report.json"
+
+
 def submit(work: Path, campaigns: list[str], wait: int) -> int:
-    manifest = verify(work)[0]
+    manifest, staged = verify(work)
     name = "-".join(campaigns)
-    requests = sorted(str(p) for p in work.glob(f"{name}.[0-9]*.request.json"))
-    receipt = work / "out" / name / RECEIPT
-    receipt.unlink(missing_ok=True)
-    with open(work / f"klt-{name}.json", "w") as report, \
-            open(work / f"klt-{name}.log", "w") as err:
+    pattern = re.compile(rf"{re.escape(name)}\.\d+\.request\.json")
+    requests = sorted(p for p in staged if pattern.fullmatch(p))
+    if not requests:
+        raise SystemExit(f"{work}: no staged requests for {name}. Use the stage campaign list.")
+
+    fleet = work / FLEET
+    fleet.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix=f"{name}.", dir=fleet))
+    inputs = attempt / "inputs"
+    copy_staged(work, inputs, staged)
+    print(f"{name}: fleet attempt {attempt}", flush=True)
+    help_text = subprocess.run(["klt", "sim", "--help"], check=True,
+                               capture_output=True, text=True).stdout
+    interruption_retry = ["--retry-interrupted", "2"] if "--retry-interrupted" in help_text else []
+    with open(attempt / "klt.json", "w") as report, open(attempt / "klt.log", "w") as err:
         code = subprocess.run(
-            ["klt", "sim", "--batch-set", *requests, "--backend", "batch",
-             "--max-in-flight", "4", "--capacity-retries", "3", "--retry-interrupted", "2",
-             "--wait-for-capacity", str(wait), "-o", str(work / "out" / name),
+            ["klt", "sim", "--batch-set", *(str(inputs / p) for p in requests),
+             "--backend", "batch", "--max-in-flight", "4", "--capacity-retries", "3",
+             *interruption_retry,
+             "--wait-for-capacity", str(wait), "-o", str(attempt / "results"),
              "--format", "json"], stdout=report, stderr=err).returncode
-    # The receipt is what lets reduce count these results.
-    verify(work)
-    receipt.parent.mkdir(parents=True, exist_ok=True)
-    receipt.write_text(manifest + "\n")
+
+    # A partial set can have good member reports even when klt exits nonzero.
+    # Publish the receipt atomically after that attempt has finished writing.
+    reports = {}
+    for request in requests:
+        path = member_report(attempt, request)
+        if path.is_file() and path.resolve().is_relative_to(attempt.resolve()):
+            reports[request] = sha256(path)
+    pending = attempt / (RECEIPT + ".tmp")
+    pending.write_text(json.dumps({"manifest": manifest, "reports": reports}, indent=2) + "\n")
+    pending.replace(attempt / RECEIPT)
     return code
 
 

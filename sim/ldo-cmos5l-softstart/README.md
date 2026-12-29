@@ -24,9 +24,13 @@ python3 -m unittest                                   # evaluator and wrapper
 Then, only if all seven points pass, `grid` (135 points) and `ext` (24).
 A work directory is staged once: `stage` writes `manifest.json` over every
 deck, netlist and model, and `submit`, `probe` and `reduce` refuse changed
-files. `reduce` counts only submissions whose receipt names that manifest, and
-refuses a record id that already has any file in `records/`. `probe` runs in
-its own directory and files nothing if ngspice fails.
+files. Each `submit` snapshots its staged inputs and writes its KLT logs,
+member reports and receipt to a fresh directory under `out/fleet/`. The
+receipt binds those reports to the staging manifest. `reduce` keeps the
+verified results from partial attempts and lists each unusable output with
+its reason. Runs that predate these per-attempt receipts need a new submit
+to be reduced. `reduce` refuses a record id already used in `records/`.
+`probe` runs in its own directory and files output only after ngspice succeeds.
 
 `dc` (settled current and output error) and `lg` (loop gain, reusing
 `ldo-cmos5l-pvt-sweep`'s bench) stand alone.
