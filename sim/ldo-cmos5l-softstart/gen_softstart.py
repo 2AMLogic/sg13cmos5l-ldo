@@ -5,7 +5,7 @@ The result keeps the core's subckt name and six ports, so any bench that
 instantiates the core takes it unchanged. It fails if the core changed shape.
 ``design/`` is never written.
 
-    gen_softstart.py            # rewrite the three softstart*_core.spice files
+    gen_softstart.py            # rewrite the softstart*_core.spice files
 
 Candidate 1 (``softstart_core.spice``, DR-0004) charges the ramp node with a
 mirror of ``IBIAS`` from the first moment. Candidate 2 (``softstart2_core.spice``)
@@ -22,6 +22,8 @@ is candidate 1 plus two things, found on the bench:
 
 Candidate 3 (``softstart3_core.spice``, DR-0007) is candidate 2 plus a
 load-following zero in the amplifier, for the enabled loop at startup point 6.
+Candidate 4 (``softstart4_core.spice``, DR-0008) is candidate 3 with a larger
+``XCk``.
 
 ``design/`` is never written.
 """
@@ -127,8 +129,19 @@ def generate3(css_side: float = CSS_SIDE) -> str:
     return text[:end] + ZERO + text[end:]
 
 
+#: Candidate 4 (DR-0008): candidate 3 with a larger enable-kick capacitor side.
+KICK_SIDE4 = 4.7e-6
+
+
+def generate4(css_side: float = CSS_SIDE) -> str:
+    """Candidate 4: candidate 3 with only XCk enlarged."""
+    side = lambda value: f"XCk EN SSR cap_cmomi w={value:.6g} l={value:.6g} "
+    return once(generate3(css_side), side(KICK_SIDE), side(KICK_SIDE4))
+
+
 if __name__ == "__main__":
     (HERE / "softstart_core.spice").write_text(generate())
     (HERE / "softstart2_core.spice").write_text(generate2())
     (HERE / "softstart3_core.spice").write_text(generate3())
+    (HERE / "softstart4_core.spice").write_text(generate4())
     sys.exit(0)

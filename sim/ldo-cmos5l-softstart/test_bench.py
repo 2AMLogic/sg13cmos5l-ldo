@@ -244,7 +244,7 @@ class PointSix(unittest.TestCase):
                 shutil.copyfile(run.HERE / run.CORES[core], work / run.CORES[core])
             for campaign in ("p6start", "p6quick", "p6loop"):
                 units = run.units(campaign)
-                self.assertEqual([u["core"] for u in units], ["c", "ss", "s2", "s3"])
+                self.assertEqual([u["core"] for u in units], ["c", "ss", "s2", "s3", "s4"])
                 for u in units:
                     deck, outputs = run.render(u, work, pdk)
                     self.assertIn(f'.include "{run.CORES[u["core"]]}"', deck)
@@ -271,6 +271,39 @@ class PointSix(unittest.TestCase):
             row = reduce.startup_row(u, tr)
             self.assertAlmostEqual(row["start_late_vout_pp_v"], 0.07)
             self.assertAlmostEqual(row["reen_late_vout_pp_v"], 0.08)
+
+
+class InnerLoop(unittest.TestCase):
+    """The loop inside the amplifier: break, points and the winding verdict."""
+
+    def test_break_is_in_the_output_stage_gate_only(self):
+        text = run.gen_softstart.generate3()
+        broken = run.inner_break(text)
+        self.assertIn("Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G ", broken)
+        self.assertEqual(len(broken.splitlines()), len(text.splitlines()) + 2)
+        with self.assertRaises(SystemExit):
+            run.inner_break(broken)
+
+    def test_matched_points_hold_startup_points_6_and_7(self):
+        two, three = run.units("inner2"), run.units("inner3")
+        self.assertEqual(len(three), 360)
+        for a, b in zip(two, three):
+            self.assertEqual({k: v for k, v in a.items() if k not in ("id", "core")},
+                             {k: v for k, v in b.items() if k not in ("id", "core")})
+        have = {run.point_id(u) for u in three}
+        self.assertTrue({run.point_id(p) for p in run.seven_points()[5:]} <= have)
+
+    def test_winding_separates_stable_from_unstable(self):
+        freqs = [10 ** (i / 20) for i in range(221)]
+
+        def loop(gain):  # band-pass with three high poles; no DC gain
+            s = [1j * f / 1e6 for f in freqs]
+            return [gain * (x / 1e-3) / (1 + x / 1e-3) / (1 + x) ** 3 for x in s]
+
+        low, high = reduce.inner_margins(freqs, loop(4)), reduce.inner_margins(freqs, loop(20))
+        self.assertEqual((low["verdict"], low["encirclements"]), ("stable", 0))
+        self.assertEqual((high["verdict"], abs(high["encirclements"])), ("unstable", 2))
+        self.assertEqual(reduce.inner_margins(freqs, [2 + 0j] * 221)["verdict"], "unresolved")
 
 
 class Staged(unittest.TestCase):
