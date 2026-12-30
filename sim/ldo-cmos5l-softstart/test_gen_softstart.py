@@ -46,6 +46,18 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(sum(x != y for x, y in zip(a, b)), 1)
         self.assertIn("XCss SSR VSS", next(y for x, y in zip(a, b) if x != y))
 
+    def test_candidate_3_netlist_is_current(self):
+        committed = (gen_softstart.HERE / "softstart3_core.spice").read_text()
+        self.assertEqual(committed, gen_softstart.generate3())
+
+    def test_candidate_3_only_adds_the_load_following_zero(self):
+        """Candidate 2 plus one block inside the amplifier; nothing else moves."""
+        two, three = gen_softstart.generate2(), gen_softstart.generate3()
+        self.assertEqual(three.replace(gen_softstart.ZERO, ""), two)
+        amp = three[three.index(".subckt ldo_erramp_ss_cmos5l "):]
+        self.assertIn(gen_softstart.ZERO, amp)
+        self.assertEqual(sum(line.startswith("X") for line in gen_softstart.ZERO.splitlines()), 4)
+
     def test_changed_core_is_refused(self):
         with self.assertRaises(SystemExit):
             gen_softstart.once("no such card", "Xamp", "")

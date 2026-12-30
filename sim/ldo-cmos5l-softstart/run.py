@@ -9,9 +9,10 @@
 ``submit`` takes the same campaign list as the ``stage`` call that wrote it.
 Campaigns: seven, quick, css (ramp-capacitor value sweep), grid, ext, dc, lg,
 and the same seven points, quick case, capacitor sweep, settled state and loop
-gain for candidate 2 (``s2``): seven2, quick2 (with controls), css2, dc2, lg2. Only ``ss``
+gain for candidate 2 (``s2``): seven2, quick2 (with controls), css2, dc2, lg2.
+Candidate 3 (``s3``): seven3, quick3, css3, dc3, lg3. Only ``ss``
 (candidate 1) has ``grid`` and ``ext``: a candidate goes there after its seven
-points pass. p6start, p6quick and p6loop compare both wrappers and the bare
+points pass. p6start, p6quick and p6loop compare the three wrappers and the bare
 core at point 6, all with the startup resistor load. Limits: LIMITS.md.
 """
 
@@ -50,12 +51,15 @@ sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
 CAMPAIGNS = ("seven", "quick", "css", "grid", "ext", "dc", "lg",
-            "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop")
-CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_core.spice"}
+            "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop",
+             "seven3", "quick3", "css3", "dc3", "lg3")
+CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_core.spice",
+         "s3": "softstart3_core.spice"}
 #: Candidate cores keep the ramp node ``SSR`` in their traces; the control does
 #: not. Their capacitor-sweep netlists are ``<stem>_css<percent>.spice``.
-RAMP_CORES = ("ss", "s2")
-STEMS = {"ss": "softstart", "s2": "softstart2"}
+RAMP_CORES = ("ss", "s2", "s3")
+STEMS = {"ss": "softstart", "s2": "softstart2", "s3": "softstart3"}
+P6_CORES = ("c", "ss", "s2", "s3")
 PROFILES = {
     "off2ms": ("0 0 1m 0 1.001m V 7m V 7.001m 0 9m 0 9.001m V", "15m"),
     "off5us": ("0 0 1m 0 1.001m V 7m V 7.0002m 0 7.005m 0 7.0052m V", "12.2m"),
@@ -118,12 +122,18 @@ def units(campaign: str) -> list[dict]:
     elif campaign == "quick2":
         su(seven_points(), "s2", "off5us")
         su(seven_points(), "c", "off5us")
-    elif campaign == "css2":
+    elif campaign == "seven3":
+        su(seven_points(), "s3", late_ripple=True)
+        su(seven_points(), "c", late_ripple=True)
+    elif campaign == "quick3":
+        su(seven_points(), "s3", "off5us", late_ripple=True)
+        su(seven_points(), "c", "off5us", late_ripple=True)
+    elif campaign in ("css2", "css3"):
         for css in (0.8, 1.2):
-            su(seven_points(), "s2", css=css)
+            su(seven_points(), "s" + campaign[-1], css=css)
     elif campaign in ("p6start", "p6quick", "p6loop"):
         point = seven_points()[5]
-        for core in ("c", "ss", "s2"):
+        for core in P6_CORES:
             if campaign == "p6loop":
                 out.append(dict(point, id=f"{campaign}-{core}-{point_id(point)}",
                                 core=core, kind="rload_lg"))
@@ -143,23 +153,25 @@ def units(campaign: str) -> list[dict]:
                                               f"i{int(round(load * 1e3))}",
                                         "kind": "dc", "mos": m, "res": r, "temp": t,
                                         "vin": v, "load": load, "core": "ss"})
-    elif campaign == "dc2":
+    elif campaign in ("dc2", "dc3"):
+        core = "s" + campaign[-1]
         for m in MOS:
             for r in RES:
                 for t in TEMPS:
                     for v in VINS:
                         for load in (0.0, 50e-3):
-                            out.append({"id": f"dc-s2-{m}-{r}-{t}c-{int(round(v * 100))}-"
+                            out.append({"id": f"dc-{core}-{m}-{r}-{t}c-{int(round(v * 100))}-"
                                                f"i{int(round(load * 1e3))}",
                                         "kind": "dc", "mos": m, "res": r, "temp": t,
-                                        "vin": v, "load": load, "core": "s2"})
-    elif campaign == "lg2":
+                                        "vin": v, "load": load, "core": core})
+    elif campaign in ("lg2", "lg3"):
+        core = "s" + campaign[-1]
         for m in MOS:
             for r in RES:
                 for t in TEMPS:
                     for esr in (0.0, 0.5):
-                        out.append({"id": f"lg-s2-{m}-{r}-{t}c-330-e{int(esr * 1000)}",
-                                    "kind": "lg", "core": "s2", "mos": m, "res": r,
+                        out.append({"id": f"lg-{core}-{m}-{r}-{t}c-330-e{int(esr * 1000)}",
+                                    "kind": "lg", "core": core, "mos": m, "res": r,
                                     "temp": t, "vin": 3.30, "esr": esr})
     elif campaign == "lg":
         for core in ("ss", "c"):  # candidate 2 has its own campaign, lg2
@@ -183,7 +195,7 @@ def netlist_name(unit: dict) -> str:
 
 def renamed(unit: dict) -> str:
     """The DC deck holds the control and one wrapper; the wrapper gets a second name."""
-    return "softstart_renamed.spice" if unit["core"] == "ss" else "softstart2_renamed.spice"
+    return f"{STEMS[unit['core']]}_renamed.spice"
 
 
 def fill(template: str, fields: dict) -> str:
@@ -213,7 +225,7 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
         # Initial guesses only. The ideal current sinks give Newton a
         # nonregulating solution at the cold heavy-load corner without them.
         fields["OP_SETUP"] = ""
-        if unit["core"] == "s2":
+        if unit["core"] in ("s2", "s3"):
             bias = unit["vin"] - 1.0
             # Resolve the small difference between two currents of order 50 mA.
             fields["OP_SETUP"] = (
@@ -287,7 +299,8 @@ def stage(work: Path, campaigns: list[str]) -> None:
         (work / sub).mkdir(parents=True, exist_ok=True)
         for source in files:
             shutil.copyfile(source, work / sub / source.name)
-    for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2)):
+    for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2),
+                       ("s3", gen_softstart.generate3)):
         committed = (HERE / CORES[core]).read_text()
         if committed != make():
             raise SystemExit(f"{CORES[core]} is stale: run gen_softstart.py")
@@ -299,7 +312,8 @@ def stage(work: Path, campaigns: list[str]) -> None:
     for css in (0.8, 1.2):
         # Value sweep of the MoM capacitor: it has no corner models.
         side = gen_softstart.CSS_SIDE * css ** 0.5
-        for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2)):
+        for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2),
+                           ("s3", gen_softstart.generate3)):
             (work / f"{STEMS[core]}_css{int(round(css * 100))}.spice").write_text(make(side))
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
     # One request list per stage call, so small campaigns share a fleet launch.
