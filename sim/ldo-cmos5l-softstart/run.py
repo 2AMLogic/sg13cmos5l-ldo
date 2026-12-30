@@ -12,7 +12,8 @@ and the same seven points, quick case, capacitor sweep, settled state and loop
 gain for candidate 2 (``s2``): seven2, quick2 (with controls), css2, dc2, lg2.
 Candidate 3 (``s3``): seven3, quick3, css3, dc3, lg3. Only ``ss``
 (candidate 1) has ``grid`` and ``ext``: a candidate goes there after its seven
-points pass. p6start, p6quick and p6loop compare the three wrappers and the bare
+points pass. inner2 and inner3
+measure the loop inside the amplifier. p6start, p6quick and p6loop compare the three wrappers and the bare
 core at point 6, all with the startup resistor load. Limits: LIMITS.md.
 """
 
@@ -52,7 +53,7 @@ sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
 CAMPAIGNS = ("seven", "quick", "css", "grid", "ext", "dc", "lg",
             "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop",
-             "seven3", "quick3", "css3", "dc3", "lg3")
+             "seven3", "quick3", "css3", "dc3", "lg3", "inner2", "inner3")
 CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_core.spice",
          "s3": "softstart3_core.spice"}
 #: Candidate cores keep the ramp node ``SSR`` in their traces; the control does
@@ -60,6 +61,31 @@ CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_c
 RAMP_CORES = ("ss", "s2", "s3")
 STEMS = {"ss": "softstart", "s2": "softstart2", "s3": "softstart3"}
 P6_CORES = ("c", "ss", "s2", "s3")
+#: Loop inside the amplifier: break in XMn3's gate lead, and its AC sweep.
+MN3_LINE = "XMn3 OUT G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1"
+INNER_AC = "ac dec 20 1 100g"
+INNER_LOADS = (1e-3, 5e-3, 20e-3, 50e-3)
+INNER_OUTPUTS = ["v.dat", "i.dat", "kick.dat"]
+
+
+def inner_netlist(core: str) -> str:
+    return f"{STEMS[core]}_inner.spice"
+
+
+def inner_break(text: str) -> str:
+    """Two 0 V sources in XMn3's gate lead: the inner-loop break."""
+    if text.count(MN3_LINE) != 1:
+        raise SystemExit("XMn3 line not found exactly once")
+    return text.replace(MN3_LINE, "\n".join(
+        ["Vbr G1 G1X 0", "Vsn G1X G1G 0", MN3_LINE.replace("OUT G1 ", "OUT G1G ")]))
+
+
+def inner_points() -> list[dict]:
+    """45 corners at VIN 3.63 V: four loads, and the two startup capacitors.
+    Holds startup points 6 and 7 (tt/typ/27 C, 50 mA)."""
+    return [dict(mos=m, res=r, temp=t, vin=3.63, load=load, cout=cout, esr=esr)
+            for m in MOS for r in RES for t in TEMPS for load in INNER_LOADS
+            for cout, esr in ((0.33e-6, 0.0), (4.7e-6, 0.5))]
 PROFILES = {
     "off2ms": ("0 0 1m 0 1.001m V 7m V 7.001m 0 9m 0 9.001m V", "15m"),
     "off5us": ("0 0 1m 0 1.001m V 7m V 7.0002m 0 7.005m 0 7.0052m V", "12.2m"),
@@ -131,6 +157,10 @@ def units(campaign: str) -> list[dict]:
     elif campaign in ("css2", "css3"):
         for css in (0.8, 1.2):
             su(seven_points(), "s" + campaign[-1], css=css)
+    elif campaign in ("inner2", "inner3"):
+        core = "s" + campaign[-1]
+        out += [dict(p, id=f"{campaign}-{core}-{point_id(p)}", kind="inner", core=core)
+                for p in inner_points()]
     elif campaign in ("p6start", "p6quick", "p6loop"):
         point = seven_points()[5]
         for core in P6_CORES:
@@ -244,6 +274,12 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
         fields["CORE_BODY"] = sweep.core_body(work / fields["NETLIST"])
         fields["AC"] = sweep.LG_AC
         return fill("rload_loopgain.spice.tmpl", fields), ["loopgain.dat", "pulse.dat"]
+    if unit["kind"] == "inner":
+        body = sweep.core_body(work / inner_netlist(unit["core"])).splitlines()
+        body[body.index("Vbreak FB FBAMP 0 ac 1")] = "Lopen FB FBAMP 1e9\nCopen FBAMP 0 1"
+        fields.update({"NETLIST": inner_netlist(unit["core"]),
+                       "CORE_BODY": "\n".join(body), "AC": INNER_AC})
+        return fill("inner_loopgain.spice.tmpl", fields), list(INNER_OUTPUTS)
     pwl, tstop = PROFILES[unit["profile"]]
     fields.update({
         "LOADNOTE": f"{load * 1e3:g} mA",
@@ -308,6 +344,7 @@ def stage(work: Path, campaigns: list[str]) -> None:
         # The DC deck holds both cores, so the wrapper needs another name there.
         (work / renamed({"core": core})).write_text(committed.replace(
             ".subckt ldo_core_cmos5l ", ".subckt ldo_core_cmos5l_ss "))
+        (work / inner_netlist(core)).write_text(inner_break(committed))
     shutil.copyfile(gen_softstart.NETLIST, work / "control.spice")
     for css in (0.8, 1.2):
         # Value sweep of the MoM capacitor: it has no corner models.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
+import cmath
 import csv
 import hashlib
 import json
@@ -24,6 +25,7 @@ TRACE_HEADER = ("time", "v(vin)", "v(en)", "v(vout)", "v(xtop.eaout)", "ivin", "
 LG_OUTPUTS = run.sweep.analyses("loopgain")[1]
 sys.path.append(str(run.SIM / "ldo-cmos5l-pvt-sweep"))  # ac_metrics
 sweep_reduce = run._load("pvt_reduce", run.SIM / "ldo-cmos5l-pvt-sweep/reduce.py")
+import ac_metrics  # noqa: E402  (pvt-sweep)
 
 
 def read_object(path: Path, digest: str | None = None) -> dict:
@@ -339,6 +341,111 @@ def rload_loop_row(unit: dict, stdout: Path) -> dict:
             "after_pulse_pp_v": peak_to_peak(90e-6, 110e-6)}
 
 
+def inner_row(unit: dict, stdout: Path) -> dict:
+    """The loop inside the amplifier: two-injection loop gain T, its margins at
+    every crossing, and the Nyquist encirclements of -1.
+
+    This loop has no DC gain (it closes through XCc), so T is near zero at both
+    ends of the sweep and the DR-0014 low-end premise does not apply. The
+    stability reading is the winding of 1 + T: zero encirclements of -1 is
+    stable, given that the broken circuit is."""
+    vout = dc_values(stdout.read_text(errors="replace"), ("v(vout)",))["v(vout)"]
+    if not startup_eval.BAND_LO <= vout <= startup_eval.BAND_HI:
+        raise ValueError(f"out-of-band AC operating point ({vout:g} V)")
+    complex_pairs = {}
+    for name, columns in (("v.dat", ("drv", "gat")), ("i.dat", ("im", "ix"))):
+        with (stdout.parent / name).open() as f:
+            rows = numeric_rows(f, tuple("abcdefgh"), name)
+        # dec 20, 1 Hz to 100 GHz. A partial sweep can omit a crossing.
+        if len(rows) != 221 or any(
+                not math.isclose(r[0], 10 ** (i / 20), rel_tol=1e-7) or r[2::2] != [r[0]] * 3
+                for i, r in enumerate(rows)):
+            raise ValueError(f"{name}: expected the complete 1 Hz to 100 GHz frequency grid")
+        freqs = [r[0] for r in rows]
+        for k, column in enumerate(columns):
+            complex_pairs[column] = [complex(r[4 * k + 1], r[4 * k + 3]) for r in rows]
+    drv, gat, im, ix = (complex_pairs[k] for k in ("drv", "gat", "im", "ix"))
+    tv = [-d / g for d, g in zip(drv, gat)]
+    ti = [-a / b for a, b in zip(im, ix)]
+    t = [(v * i - 1) / (v + i + 2) for v, i in zip(tv, ti)]
+    res = inner_margins(freqs, t)
+    low = max(abs(b - a) / abs(a) for f, a, b in zip(freqs, tv, t) if f <= 1e3 and abs(a) > 0)
+
+    with (stdout.parent / "kick.dat").open() as f:
+        samples = numeric_rows(f, ("time", "eaout", "vout"), "kick.dat")
+    time = [r[0] for r in samples]
+    if not math.isclose(time[-1], 120e-6, abs_tol=1e-12) or any(
+            not 0 < b - a <= 1.001e-8 for a, b in zip(time, time[1:])):
+        raise ValueError("kick.dat: incomplete transient or sample gap over 10 ns")
+
+    def peak_to_peak(column: int, start: float, stop: float) -> float:
+        window = [r[column] for r in samples[bisect_left(time, start):bisect_left(time, stop)]]
+        return max(window) - min(window)
+
+    return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin")},
+            "load_ma": unit["load"] * 1e3, "cout_uf": unit["cout"] * 1e6,
+            "esr_ohm": unit["esr"], "vout_op_v": vout, **res,
+            "single_vs_two_below_1khz": low,
+            "kick_eaout_pp_v": peak_to_peak(1, 5e-6, 15e-6),
+            "late_eaout_pp_v": peak_to_peak(1, 90e-6, 110e-6),
+            "late_vout_pp_v": peak_to_peak(2, 90e-6, 110e-6)}
+
+
+def inner_margins(freqs: list[float], t: list[complex]) -> dict:
+    """PM / GM over every crossing, and clockwise-or-not encirclements of -1.
+
+    ``verdict`` is "unresolved" when the sweep cannot give the winding: |T|
+    not below 0.5 at an end, or 1 + T turning over 90 deg between samples."""
+    crossings = ac_metrics.classify_margins_trace(
+        freqs, [20 * math.log10(max(abs(x), 1e-30)) for x in t],
+        [math.degrees(cmath.phase(x)) for x in t])
+    steps = [cmath.phase((1 + b) / (1 + a)) for a, b in zip(t, t[1:])]
+    # Positive frequencies; the conjugate half doubles the winding.
+    winding = (sum(steps) - cmath.phase(1 + t[-1]) + cmath.phase(1 + t[0])) / math.pi
+    resolved = abs(t[0]) < 0.5 and abs(t[-1]) < 0.5 and max(map(abs, steps)) < math.pi / 2
+    pm = min((c["distance_deg"] for c in crossings["zero_db_crossings"]), default=None)
+    gm = min((-c["gain_db"] for c in crossings["critical_crossings"]), default=None)
+    return {"max_gain_db": max(20 * math.log10(max(abs(x), 1e-30)) for x in t),
+            "crossings_0db": len(crossings["zero_db_crossings"]), "pm_deg": pm, "gm_db": gm,
+            "min_distance_to_critical": min(abs(1 + x) for x in t),
+            "encirclements": round(winding),
+            "verdict": "unresolved" if not resolved
+            else "stable" if round(winding) == 0 else "unstable"}
+
+
+def inner_summary(rows: list[dict], campaign: str) -> list[str]:
+    def where(r):
+        return (f"{r['mos']}/{r['res']}/{r['temp']}C/{r['load_ma']:g}mA/"
+                f"{r['cout_uf']:g}uF/{r['esr_ohm']:g}ohm")
+
+    def num(v):
+        return "-" if v is None else f"{v:.1f}"
+
+    md = [f"## {campaign} (loop inside the amplifier, VIN 3.63 V, resistor load)", "",
+          f"{len(rows)} of {len(run.units(campaign))} units graded.", "",
+          "| load (mA) | units | stable | unstable | unresolved | min PM (deg) | min GM (dB) "
+          "| min abs(1+T) | max late EAOUT ripple (mVpp) |",
+          "|---:|---:|---:|---:|---:|---|---|---:|---:|"]
+    for load in sorted({r["load_ma"] for r in rows}):
+        rs = [r for r in rows if r["load_ma"] == load]
+        worst = {k: min((r for r in rs if r[k] is not None), key=lambda r: r[k], default=None)
+                 for k in ("pm_deg", "gm_db")}
+        cell = lambda k: "-" if worst[k] is None else f"{num(worst[k][k])} at {where(worst[k])}"
+        count = lambda v: sum(r["verdict"] == v for r in rs)
+        md.append(f"| {load:g} | {len(rs)} | {count('stable')} | {count('unstable')} | "
+                  f"{count('unresolved')} | {cell('pm_deg')} | {cell('gm_db')} | "
+                  f"{min(r['min_distance_to_critical'] for r in rs):.3f} | "
+                  f"{max(r['late_eaout_pp_v'] for r in rs) * 1e3:.3f} |")
+    md += ["", "Startup points 6 and 7:", "",
+           "| point | verdict | 0 dB crossings | PM (deg) | GM (dB) | late EAOUT ripple (mVpp) |",
+           "|---|---|---:|---:|---:|---:|"]
+    for r in rows:
+        if (r["mos"], r["res"], r["temp"], r["load_ma"]) == ("tt", "typ", 27, 50):
+            md.append(f"| {where(r)} | {r['verdict']} | {r['crossings_0db']} | {num(r['pm_deg'])} | "
+                      f"{num(r['gm_db'])} | {r['late_eaout_pp_v'] * 1e3:.3f} |")
+    return md + [""]
+
+
 def reserve_record(out: Path, record: str) -> Path:
     """Claim a record id before any member is written; return its summary.
 
@@ -537,6 +644,8 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
                     rows.append(row)
                 elif unit["kind"] == "dc":
                     rows.append(dc_row(unit, stdout.read_text(errors="replace")))
+                elif unit["kind"] == "inner":
+                    rows.append(inner_row(unit, stdout))
                 elif unit["kind"] == "rload_lg":
                     rows.append(rload_loop_row(unit, stdout))
                 else:
@@ -555,6 +664,8 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
             md += startup_tables(campaign, rows)
         elif campaign in ("dc", "dc2", "dc3"):
             md += dc_summary(rows, campaign)
+        elif campaign in ("inner2", "inner3"):
+            md += inner_summary(rows, campaign)
         elif campaign == "p6loop":
             md += ["## p6loop (enabled, startup resistor load)", "",
                    "| Core | Rload (ohm) | VOUT (V) | PM at first crossing (deg) | PM / GM verdict | Late ripple (mVpp) |",
