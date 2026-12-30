@@ -467,9 +467,10 @@ def run_local(attempt: Path, inputs: Path, requests: list[str]) -> int:
         dest = attempt / "results" / Path(request).stem
         dest.mkdir(parents=True)
         with (dest / "report.json").open("x") as report, (dest / "klt.log").open("x") as log:
-            result = subprocess.run(["klt", "sim", str(inputs / request), "--backend",
-                                     "local-parallel", "-o", str(dest), "--format", "json"],
-                                    stdout=report, stderr=log)
+            result = subprocess.run(
+                ["klt", "sim", str(inputs / request), "--backend", "local-parallel",
+                 "--max-workers", "2", "-o", str(dest), "--format", "json"],
+                stdout=report, stderr=log)
             status = status or result.returncode
     return status
 

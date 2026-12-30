@@ -35,7 +35,7 @@ load. The `lg2` comparison uses the `ldo-cmos5l-pvt-sweep` control rows
 from PR #13.
 A work directory is staged once: `stage` writes `manifest.json` over every
 deck, netlist and model, and `submit`, `probe` and `reduce` refuse changed
-files. Each `submit` snapshots its staged inputs and writes its KLT logs,
+files. Each fleet `submit` snapshots its staged inputs and writes its KLT logs,
 member reports and receipt to a fresh directory under `out/fleet/`. The
 receipt binds those reports to the staging manifest. `reduce` keeps the
 verified results from partial attempts and lists each unusable output with
@@ -84,13 +84,10 @@ Candidate 5 uses `s5` in every deck ID. `seven5` and `quick5` also stage the bar
 control (`c`). Use `grid5` and `ext5` for its wider startup sweeps after both
 profiles pass. The unsuffixed `grid` and `ext` stage candidate 1.
 
-Run from this directory after sourcing `sim/env.sh` at the repository root. The
-example uses local KLT, the backend used for DR-0009. Each group gets a fresh
-staging directory and record. Fleet runs use the same commands with `--local`
-omitted from both submission and reduction. Local KLT receipts are under
-`out/klt-local/`. A reducer reads only the selected backend's receipts. A local
-reduction rejects any stdout or data file whose sha256 differs from the KLT
-report.
+Run from this directory after sourcing `sim/env.sh` at the repository root.
+Submit campaign groups to the batch fleet. Each group gets a fresh staging
+directory and record. The submit command waits up to 600 seconds for capacity.
+If submission fails, report the failure with the log at `out/fleet/<attempt>/klt.log`.
 
 ```bash
 record=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)
@@ -99,16 +96,25 @@ run_group() {
     shift
     work="../build/$record-$group"
     python3 run.py stage "$work" "$@" &&
-        python3 run.py submit "$work" "$@" --local &&
-        python3 run.py reduce "$work" "$record-$group" "$@" --local
+        python3 run.py submit "$work" "$@" --wait 600 &&
+        python3 run.py reduce "$work" "$record-$group" "$@"
 }
 run_group primary seven5 quick5 p6loop5 css5
 run_group settled dc5 p6return5
 run_group inner inner5
 run_group lg lg5
-# After checking that seven5 and quick5 each pass 7/7 on s5
+```
+
+Once `seven5` and `quick5` each pass 7/7 on `s5`, run the wider fleet sweeps.
+
+```bash
 run_group wide grid5 ext5
 ```
+
+For a small local reproduction, add `--local` to both `submit` and `reduce`
+and identify the local backend in the record. KLT runs up to two workers.
+The bench writes receipts under `out/klt-local/`. The local reducer reads those receipts
+and verifies stdout and data files against the SHA-256 digests in the KLT report.
 
 `p6loop5` repeats the voltage-injection test at the amplifier input.
 `p6return5` measures the return ratio at the divider top with voltage and

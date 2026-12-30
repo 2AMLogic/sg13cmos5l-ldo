@@ -429,6 +429,7 @@ class Staged(unittest.TestCase):
         def launch(cmd, stdout, stderr):
             dest = Path(cmd[cmd.index("-o") + 1])
             self.assertEqual(cmd[cmd.index("--backend") + 1], "local-parallel")
+            self.assertEqual(cmd[cmd.index("--max-workers") + 1], "2")
             request = json.loads(Path(cmd[2]).read_text())
             uid = request["decks"][0]["id"]
             (dest / uid).mkdir()

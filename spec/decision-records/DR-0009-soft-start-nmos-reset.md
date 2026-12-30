@@ -1,6 +1,8 @@
 # DR-0009 · A smaller ramp capacitor and NMOS-only reset
 
-**Decision.** Keep candidate 5 as the test-only startup lead for issue #5. It passes 7/7 points with 5 µs off and 6/7 with 2 ms off, and all 270 matched settled comparisons. Point 6 with 2 ms off leaves the regulation band before the first enable window ends, which is an open gate. At point 6 its quick re-enable supply peak falls from 71.06 to 65.26 mA, below its 67.07 mA bound. Acceptance remains open on that point-6 first start, 55 startup grid misses, seven extension misses and 48 new regulator-loop margin misses. These are schematic simulations.
+**Status** Proposed process record for issue #5. All measurements are schematic simulations.
+
+**Decision.** Keep candidate 5 as the test-only startup lead for issue #5. It passes 7/7 points with 5 µs off and 6/7 with 2 ms off, and all 270 matched settled comparisons. Point 6 with 2 ms off leaves the regulation band before the first enable window ends, which is an open gate. At point 6 its quick re-enable supply peak falls from 71.06 to 65.26 mA, below its 67.07 mA bound. Acceptance remains open on that point-6 first start, 55 startup grid misses, seven extension misses and 48 new regulator-loop margin misses.
 
 ## Startup verdicts were regraded
 
