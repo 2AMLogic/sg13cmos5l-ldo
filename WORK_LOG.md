@@ -10,8 +10,20 @@ Entries are grouped by date, newest first. Each entry references the merged PR o
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #24**: Select a test-only soft start that survives quick re-enable
+- **PR #20**: feat(sim): bring point-6 quick re-enable within its current bound
+- **PR #22**: Remove the uncalled dc_metrics() function from the migrated DC parser
+- **PR #19**: Measure the amplifier's inner loop and add soft-start candidate 4 (DR-0008)
+- **PR #18**: Soft start candidate 3: a load-following zero stops the point 6 ringing (not yet accepted)
+- **Issue #5** (closed): Design a soft start that also survives a quick off-and-on
+- **Issue #14** (closed): Remove the uncalled dc_metrics() function from the migrated DC parser
+
 ### 2026-12-29
 
+- **PR #17**: Measure point 6 startup stability and candidate 2 quiescent current
+- **PR #15**: Soft start candidate 2: slow-start bias and enable kick (#5)
 - **PR #13**: Finish the 1.2 V core's corner grid: dropout, loop gain, amplifier input range
 - **PR #12**: Soft start candidate (test-only): point 1 misses the current limit; six points not yet run
 - **PR #10**: Screen a load-following compensation zero: none passes all six points (#4)
