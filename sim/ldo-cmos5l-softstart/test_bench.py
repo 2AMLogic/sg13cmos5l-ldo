@@ -336,7 +336,9 @@ class Candidate7(unittest.TestCase):
     def test_dc_continuation_reaches_ideal_current_on_both_circuits(self):
         heavy = unit("dc7", 1)
         values = dc_text(24e-6) + "load_a = 0.05\n"
-        reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.05\n")
+        result = reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.05\n")
+        self.assertEqual((result["control_load_a"], result["wrapped_load_a"], result["fraction"]),
+                         (0.05, 0.05, 1.0))
         with self.assertRaisesRegex(ValueError, "ideal current sink"):
             reduce.dc_row(heavy, values + "fraction = 0.9\nwrapped_load_a = 0.05\n")
         with self.assertRaisesRegex(ValueError, "wrapped load"):

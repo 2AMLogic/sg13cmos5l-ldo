@@ -312,6 +312,8 @@ def dc_row(unit: dict, text: str) -> dict:
             raise ValueError("DC continuation did not reach the ideal current sink")
         if not math.isclose(endpoint["wrapped_load_a"], unit["load"], abs_tol=1e-12):
             raise ValueError(f"wrapped load is {endpoint['wrapped_load_a']:g} A, expected {unit['load']:g} A")
+        measurements.update(control_load_a=actual, wrapped_load_a=endpoint["wrapped_load_a"],
+                            fraction=endpoint["fraction"])
     return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin")},
             "load_ma": unit["load"] * 1e3, **measurements}
 
