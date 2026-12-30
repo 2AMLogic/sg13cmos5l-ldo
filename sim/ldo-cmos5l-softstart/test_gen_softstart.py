@@ -58,6 +58,15 @@ class Wrapper(unittest.TestCase):
         self.assertIn(gen_softstart.ZERO, amp)
         self.assertEqual(sum(line.startswith("X") for line in gen_softstart.ZERO.splitlines()), 4)
 
+    def test_candidate_4_changes_only_the_enable_kick(self):
+        committed = (gen_softstart.HERE / "softstart4_core.spice").read_text()
+        self.assertEqual(committed, gen_softstart.generate4())
+        three, four = gen_softstart.generate3().splitlines(), committed.splitlines()
+        self.assertEqual(len(three), len(four))
+        changed = [b for a, b in zip(three, four) if a != b]
+        self.assertEqual(len(changed), 1)
+        self.assertTrue(changed[0].startswith("XCk EN SSR "))
+
     def test_changed_core_is_refused(self):
         with self.assertRaises(SystemExit):
             gen_softstart.once("no such card", "Xamp", "")

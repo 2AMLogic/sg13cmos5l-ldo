@@ -244,7 +244,7 @@ class PointSix(unittest.TestCase):
                 shutil.copyfile(run.HERE / run.CORES[core], work / run.CORES[core])
             for campaign in ("p6start", "p6quick", "p6loop"):
                 units = run.units(campaign)
-                self.assertEqual([u["core"] for u in units], ["c", "ss", "s2", "s3"])
+                self.assertEqual([u["core"] for u in units], ["c", "ss", "s2", "s3", "s4"])
                 for u in units:
                     deck, outputs = run.render(u, work, pdk)
                     self.assertIn(f'.include "{run.CORES[u["core"]]}"', deck)

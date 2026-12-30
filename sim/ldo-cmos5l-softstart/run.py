@@ -10,7 +10,8 @@
 Campaigns: seven, quick, css (ramp-capacitor value sweep), grid, ext, dc, lg,
 and the same seven points, quick case, capacitor sweep, settled state and loop
 gain for candidate 2 (``s2``): seven2, quick2 (with controls), css2, dc2, lg2.
-Candidate 3 (``s3``): seven3, quick3, css3, dc3, lg3. Only ``ss``
+Candidate 3 (``s3``): seven3, quick3, css3, dc3, lg3. Candidate 4
+(``s4``): seven4, quick4. Only ``ss``
 (candidate 1) has ``grid`` and ``ext``: a candidate goes there after its seven
 points pass. inner2 and inner3
 measure the loop inside the amplifier. p6start, p6quick and p6loop compare the three wrappers and the bare
@@ -53,14 +54,14 @@ sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
 CAMPAIGNS = ("seven", "quick", "css", "grid", "ext", "dc", "lg",
             "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop",
-             "seven3", "quick3", "css3", "dc3", "lg3", "inner2", "inner3")
+             "seven3", "quick3", "css3", "dc3", "lg3", "inner2", "inner3", "seven4", "quick4")
 CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_core.spice",
-         "s3": "softstart3_core.spice"}
+         "s3": "softstart3_core.spice", "s4": "softstart4_core.spice"}
 #: Candidate cores keep the ramp node ``SSR`` in their traces; the control does
 #: not. Their capacitor-sweep netlists are ``<stem>_css<percent>.spice``.
-RAMP_CORES = ("ss", "s2", "s3")
-STEMS = {"ss": "softstart", "s2": "softstart2", "s3": "softstart3"}
-P6_CORES = ("c", "ss", "s2", "s3")
+RAMP_CORES = ("ss", "s2", "s3", "s4")
+STEMS = {"ss": "softstart", "s2": "softstart2", "s3": "softstart3", "s4": "softstart4"}
+P6_CORES = ("c", "ss", "s2", "s3", "s4")
 #: Loop inside the amplifier: break in XMn3's gate lead, and its AC sweep.
 MN3_LINE = "XMn3 OUT G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1"
 INNER_AC = "ac dec 20 1 100g"
@@ -153,6 +154,12 @@ def units(campaign: str) -> list[dict]:
         su(seven_points(), "c", late_ripple=True)
     elif campaign == "quick3":
         su(seven_points(), "s3", "off5us", late_ripple=True)
+        su(seven_points(), "c", "off5us", late_ripple=True)
+    elif campaign == "seven4":
+        su(seven_points(), "s4", late_ripple=True)
+        su(seven_points(), "c", late_ripple=True)
+    elif campaign == "quick4":
+        su(seven_points(), "s4", "off5us", late_ripple=True)
         su(seven_points(), "c", "off5us", late_ripple=True)
     elif campaign in ("css2", "css3"):
         for css in (0.8, 1.2):
@@ -336,7 +343,7 @@ def stage(work: Path, campaigns: list[str]) -> None:
         for source in files:
             shutil.copyfile(source, work / sub / source.name)
     for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2),
-                       ("s3", gen_softstart.generate3)):
+                       ("s3", gen_softstart.generate3), ("s4", gen_softstart.generate4)):
         committed = (HERE / CORES[core]).read_text()
         if committed != make():
             raise SystemExit(f"{CORES[core]} is stale: run gen_softstart.py")
