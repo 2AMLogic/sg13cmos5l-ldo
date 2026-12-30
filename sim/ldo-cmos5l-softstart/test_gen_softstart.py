@@ -77,6 +77,18 @@ class Wrapper(unittest.TestCase):
             self.assertEqual(gen_softstart.generate5(side).splitlines(), expected)
         self.assertIn("XCss SSR VSS cap_cmomi w=5.8e-05 l=5.8e-05", committed)
 
+    def test_output_kick_candidates_sweep_only_the_ramp_capacitor(self):
+        for number, generate, nominal in ((6, gen_softstart.generate6, 58e-6),
+                                          (7, gen_softstart.generate7, 40e-6)):
+            committed = (gen_softstart.HERE / f"softstart{number}_core.spice").read_text()
+            self.assertEqual(generate(), committed)
+            lines = committed.splitlines()
+            for factor in (0.8, 1.2):
+                side = nominal * factor ** 0.5
+                changed = [b for a, b in zip(lines, generate(side).splitlines(), strict=True) if a != b]
+                self.assertEqual(len(changed), 1)
+                self.assertTrue(changed[0].startswith(f"XCss SSR VSS cap_cmomi w={side:.6g} l={side:.6g} "))
+
     def test_changed_core_is_refused(self):
         with self.assertRaises(SystemExit):
             gen_softstart.once("no such card", "Xamp", "")
