@@ -327,6 +327,8 @@ class Candidate7(unittest.TestCase):
             new_name = old_name[:-1] + "7"
             pairs = zip(run.units(old_name), run.units(new_name), strict=True)
             for old, new in pairs:
+                if new_name == "grid7":
+                    old = dict(old, trtol=3)
                 self.assertEqual(new, dict(old, core=old["core"].replace("s6", "s7"),
                                            id=old["id"].replace(old_name + "-", new_name + "-")
                                                        .replace("-s6-", "-s7-")))

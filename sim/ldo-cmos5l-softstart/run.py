@@ -156,7 +156,12 @@ def units(campaign: str) -> list[dict]:
             su([seven_points()[5]], core, "off5us" if campaign == "p6quick" else "off2ms",
                late_ripple=True)
     elif name in ("grid", "ext"):
-        su(grid_points() if name == "grid" else ext_points(), core)
+        points = grid_points() if name == "grid" else ext_points()
+        if campaign == "grid7":
+            # Tighter local truncation error control resolves the IBIAS Newton
+            # failure on the falling EN edge at ff/typ/-40 C, VIN 2.97 V.
+            points = [dict(p, trtol=3) for p in points]
+        su(points, core)
     elif campaign == "dc":
         for m in MOS:
             for r in RES:
@@ -339,6 +344,7 @@ print load_a"""
     pwl, tstop = PROFILES[unit["profile"]]
     fields.update({
         "LOADNOTE": f"{load * 1e3:g} mA",
+        "TRTOL": f" trtol={unit['trtol']}" if "trtol" in unit else "",
         "ENPWL": pwl.replace("V", f"{unit['vin']:.2f}"), "TSTOP": tstop, "DT": unit["dt"],
         "SSR": "v(xtop.ssr)" if unit["core"] in RAMP_CORES else "",
     })
