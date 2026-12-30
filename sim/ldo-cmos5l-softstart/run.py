@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,7 +46,7 @@ def _load(name: str, path: Path):
 sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
-CAMPAIGNS = ("seven", "quick", "css", "grid", "ext", "dc", "lg",
+CAMPAIGNS = ("return6", "seven", "quick", "css", "grid", "ext", "dc", "lg",
             "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop",
              "seven3", "quick3", "css3", "dc3", "lg3", "inner2", "inner3", "seven4", "quick4",
              *(f"{name}{n}" for n in (5, 6) for name in
@@ -166,6 +167,13 @@ def units(campaign: str) -> list[dict]:
                                               f"i{int(round(load * 1e3))}",
                                         "kind": "dc", "mos": m, "res": r, "temp": t,
                                         "vin": v, "load": load, "core": "ss"})
+    elif name == "return":
+        conditions = product(MOS, RES, TEMPS, sweep.LOADS, sweep.COUTS, sweep.ESRS)
+        for mos, res, temp, load, cout, esr in conditions:
+            p = dict(mos=mos, res=res, temp=temp, vin=3.30, load=load, cout=cout, esr=esr)
+            for measured in ("c", core):
+                out.append(dict(p, id=f"{campaign}-{measured}-{point_id(p)}",
+                                core=measured, kind="matched_return"))
     elif name == "dc":
         for m in MOS:
             for r in RES:
@@ -216,6 +224,29 @@ def fill(template: str, fields: dict) -> str:
     if "@@" in text:
         raise SystemExit(f"{template}: unfilled placeholder")
     return text
+
+
+def divider_probe(core: str, netlist: Path) -> dict[str, str]:
+    body = sweep.subckt_body(netlist, "ldo_core_cmos5l")
+    original, = [line for line in body if line.startswith("XRtop VOUT FB ")]
+    body[body.index(original)] = original.replace("XRtop VOUT ", "XRtop DIVIN ")
+    if core == "s6":
+        # Both additional output-sensing paths belong behind the break.
+        for prefix in ("XCff VOUT FB ", "XMt KDRV ENI VOUT "):
+            branch, = [line for line in body if line.startswith(prefix)]
+            body[body.index(branch)] = branch.replace(" VOUT ", " DIVIN ")
+    body.extend(["Vbreak VOUT PROBE 0 ac 1", "Vsense PROBE DIVIN 0",
+                 "Iinj 0 PROBE dc 0 ac 0"])
+
+    # Sample both terminal ratios at the divider top. Their combined
+    # return ratio includes the impedances on both sides of the break.
+    ratio = f"""let tv = -v(vout)/v(divin)
+alter @vbreak[acmag] = 0
+alter @iinj[acmag] = 1
+{sweep.LG_AC}
+let ti = -i(vbreak)/i(vsense)
+let lg = (ac1.tv * ti - 1)/(ac1.tv + ti + 2)"""
+    return {"CORE_BODY": "\n".join(body), "RETURN_RATIO": ratio}
 
 
 def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
@@ -270,28 +301,22 @@ print load_a"""
         "COUT": repr(unit["cout"]),
         **sweep.esr_fields(unit["esr"]),
     })
+    if unit["kind"] == "matched_return":
+        nodes = ["vout", "fb", "fbm", "eaout", "ibias", "xamp.g1", "xamp.n1",
+                 "xamp.tail", "xamp.mz", "xamp.enb"]
+        if unit["core"] == "s6":
+            nodes += ["ssr", "ssrbias", "kdrv", "renb", "eni", "xamp.zs", "xamp.zsm"]
+        fields.update(divider_probe(unit["core"], work / fields["NETLIST"]))
+        fields.update(LOAD=repr(load), AC=sweep.LG_AC,
+                      SEEDS="\n".join(f".param seed{i}=0\n.nodeset v({n})={{seed{i}}}"
+                                      for i, n in enumerate(nodes)),
+                      SET_SEEDS="\n".join(f"let seed = v({n})[last]\nalterparam seed{i} = $&seed"
+                                          for i, n in enumerate(nodes)))
+        return fill("matched_return.spice.tmpl", fields), ["loopgain.dat"]
     if unit["kind"] == "rload_lg":
         fields["AC"] = sweep.LG_AC
         if unit.get("divider_injection"):
-            body = sweep.subckt_body(work / fields["NETLIST"], "ldo_core_cmos5l")
-            original, = [line for line in body if line.startswith("XRtop VOUT FB ")]
-            body[body.index(original)] = original.replace("XRtop VOUT ", "XRtop DIVIN ")
-            if unit["core"] == "s6":
-                # Both additional output-sensing paths belong behind the break.
-                for prefix in ("XCff VOUT FB ", "XMt KDRV ENI VOUT "):
-                    branch, = [line for line in body if line.startswith(prefix)]
-                    body[body.index(branch)] = branch.replace(" VOUT ", " DIVIN ")
-            body.extend(["Vbreak VOUT PROBE 0 ac 1", "Vsense PROBE DIVIN 0",
-                         "Iinj 0 PROBE dc 0 ac 0"])
-            fields["CORE_BODY"] = "\n".join(body)
-            # Sample both terminal ratios at the divider top. Their combined
-            # return ratio includes the impedances on both sides of the break.
-            fields["RETURN_RATIO"] = f"""let tv = -v(vout)/v(divin)
-alter @vbreak[acmag] = 0
-alter @iinj[acmag] = 1
-{sweep.LG_AC}
-let ti = -i(vbreak)/i(vsense)
-let lg = (ac1.tv * ti - 1)/(ac1.tv + ti + 2)"""
+            fields.update(divider_probe(unit["core"], work / fields["NETLIST"]))
         else:
             fields["CORE_BODY"] = sweep.core_body(work / fields["NETLIST"])
             fields["RETURN_RATIO"] = "let lg = -v(fb)/v(fbamp)"

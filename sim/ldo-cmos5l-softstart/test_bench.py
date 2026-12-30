@@ -279,7 +279,7 @@ class Candidate5(unittest.TestCase):
 
 class Candidate6(unittest.TestCase):
     def test_campaigns_measure_same_conditions_as_candidate_five(self):
-        for campaign in (c for c in run.CAMPAIGNS if c.endswith("6")):
+        for campaign in (c[:-1] + "6" for c in run.CAMPAIGNS if c.endswith("5")):
             with self.subTest(campaign=campaign):
                 new = run.units(campaign)
                 old = run.units(campaign[:-1] + "5")
@@ -289,6 +289,22 @@ class Candidate6(unittest.TestCase):
                         before, core=before["core"].replace("s5", "s6"),
                         id=before["id"].replace(campaign[:-1] + "5-", campaign + "-")
                                        .replace("-s5-", "-s6-")))
+
+    def test_return_ratio_pairs_both_circuits_at_the_current_sink_points(self):
+        units = run.units("return6")
+        self.assertEqual(len(units), 1620)
+        self.assertEqual(len({u["id"] for u in units}), 1620)
+        candidate = {run.point_id(u) for u in units if u["core"] == "s6"}
+        self.assertEqual(len(candidate), 810)
+        self.assertEqual(candidate, {run.point_id(u) for u in units if u["core"] == "c"})
+
+    def test_return_ratio_requires_regulation_for_both_injections(self):
+        values = "dc_load = 0\nv_load = 0\ni_load = 0\ndc_vout = 1.8\nv_out = 1.8\ni_out = -0.1\n"
+        with tempfile.TemporaryDirectory() as root:
+            stdout = Path(root) / "stdout"
+            stdout.write_text(values)
+            with self.assertRaisesRegex(ValueError, "i_out outside"):
+                reduce.matched_return_row(unit("return6"), stdout)
 
     def test_loop_breaks_include_output_coupled_kick(self):
         with tempfile.TemporaryDirectory() as root:
