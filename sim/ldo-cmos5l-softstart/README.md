@@ -14,7 +14,7 @@ Five test-only soft starts around the unmodified 1.2 V core (issue #5,
 | `softstart5_core.spice` | Candidate 5 uses an NMOS-only reset and a smaller ramp capacitor ([DR-0009](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)) |
 | `LIMITS.md` | Pass limits, committed before the candidate was simulated |
 | `run.py`, `testbench/`, `reduce.py` | Decks, fleet submission, records |
-| `startup_eval.py` | The source's startup evaluator, unchanged |
+| `startup_eval.py` | The source's startup evaluator, changed to grade each window through the falling EN crossing (DR-0009) |
 | `records/` | Append-only results |
 
 ```bash
@@ -88,7 +88,9 @@ Run from this directory after sourcing `sim/env.sh` at the repository root. The
 example uses local KLT, the backend used for DR-0009. Each group gets a fresh
 staging directory and record. Fleet runs use the same commands with `--local`
 omitted from both submission and reduction. Local KLT receipts are under
-`out/klt-local/`. A reducer reads only the selected backend's receipts.
+`out/klt-local/`. A reducer reads only the selected backend's receipts. A local
+reduction rejects any stdout or data file whose sha256 differs from the KLT
+report.
 
 ```bash
 record=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)
@@ -118,10 +120,11 @@ side by the square root of each area factor.
 
 ## Result so far
 
-- **Candidate 5 passes both seven-point profiles.** Point 6 quick re-enable
-  draws 65.26 mA against 67.07 mA. All 270 settled comparisons meet the IQ and
+- **Candidate 5: not passed.** 7 of 7 points with 5 us off, 6 of 7 with 2 ms
+  off: point 6 leaves the regulation band before EN falls. Point 6 quick
+  re-enable now draws 65.26 mA against 67.07 mA. All 270 settled comparisons meet the IQ and
   output-shift limits. The wider startup sweeps pass 80/135 grid points and
-  18/24 extension cases. Issue #5 remains open.
+  17/24 extension cases. Issue #5 remains open.
   [Decision, evidence and remaining gates](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)
 - **Candidate 4: not passed**
   ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md),
