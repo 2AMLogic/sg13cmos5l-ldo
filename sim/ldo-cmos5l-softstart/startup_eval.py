@@ -219,8 +219,10 @@ def evaluate_case(tr, cfg, t0, t_end, prefix):
     # at the previous sample would make the verdict depend on step placement.
     closed = t[b - 1] < t_end <= t[-1]
 
+    # Peak and stress channels likewise take their interpolated values at both
+    # ends: a sample just before the rising crossing carries part of the edge.
     def windowed(y):
-        return y[a:b] + ([_interp(t, y, t_end)] if closed else [])
+        return [_interp(t, y, t0)] + y[a:b] + ([_interp(t, y, t_end)] if closed else [])
 
     if closed:
         ts.append(observed)

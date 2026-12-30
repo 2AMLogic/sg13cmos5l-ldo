@@ -232,6 +232,32 @@ class FallingEdgeWindow(unittest.TestCase):
         self.assertEqual(r["verdict"], "pass", r["reasons"])
 
 
+class RisingEdgeWindow(unittest.TestCase):
+    """The re-enable window starts at the rising EN/2 crossing (9.0005 ms),
+    between the samples at 9.000 and 9.001 ms."""
+
+    def peaks(self, column, before, after, key):
+        """``key`` without and with a collinear sample at the crossing."""
+        out = []
+        for extra in ((), (9.0005e-3,)):
+            tr = make(good, extra_t=extra)
+            for i, x in enumerate(tr["t"]):
+                if 9e-3 - 1e-12 <= x <= 9.001e-3 + 1e-12:
+                    tr[column][i] = before + (after - before) * (x - 9e-3) / 1e-6
+            out.append(se.evaluate(tr)[key])
+        return out
+
+    def test_supply_current_at_the_crossing_is_graded(self):
+        sparse, dense = self.peaks("ivin", -150e-3, -2e-3, "reen_peak_supply_current_a")
+        self.assertAlmostEqual(sparse, 76e-3, places=6)
+        self.assertAlmostEqual(dense, sparse, places=6)
+
+    def test_stress_at_the_crossing_is_graded(self):
+        sparse, dense = self.peaks("eaout", 0.0, 0.4, "reen_max_vsg_pass_v")
+        self.assertAlmostEqual(sparse, VIN - 0.2, places=6)
+        self.assertAlmostEqual(dense, sparse, places=6)
+
+
 def _edge_trace(**kw):
     tr = make(good, extra_t=EDGE, **kw)
     tr["ivin"] = [-2e-6 if x <= 1e-3 else -1e-3 for x in tr["t"]]   # off: 2 uA
