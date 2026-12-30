@@ -1,6 +1,6 @@
 # ldo-cmos5l-softstart
 
-Five test-only soft starts around the unmodified 1.2 V core (issue #5,
+Six test-only soft starts around the unmodified 1.2 V core (issue #5,
 [DR-0004](../../spec/decision-records/DR-0004-soft-start.md) and
 [DR-0005](../../spec/decision-records/DR-0005-soft-start-slow-bias-kick.md)).
 `design/` is not changed. Every figure is **simulated**, at schematic level.
@@ -12,6 +12,7 @@ Five test-only soft starts around the unmodified 1.2 V core (issue #5,
 | `softstart3_core.spice` | Candidate 3: candidate 2 with a load-following compensation zero (four devices, [DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)) |
 | `softstart4_core.spice` | Candidate 4: candidate 3 with a larger enable kick `XCk` ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md)) |
 | `softstart5_core.spice` | Candidate 5 uses an NMOS-only reset and a smaller ramp capacitor ([DR-0009](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)) |
+| `softstart6_core.spice` | Candidate 6 buffers the shutdown clamps and switches the kick capacitor to the residual output voltage ([DR-0010](../../spec/decision-records/DR-0010-soft-start-output-kick.md)) |
 | `LIMITS.md` | Pass limits, committed before the candidate was simulated |
 | `run.py`, `testbench/`, `reduce.py` | Decks, fleet submission, records |
 | `startup_eval.py` | The source's startup evaluator, changed to grade each window through the falling EN crossing (DR-0009) |
@@ -124,13 +125,59 @@ two cores at matched loads reached by DC continuation. `lg5` uses the PR #13
 control rows at 3.30 V. `css5` scales candidate 5's nominal 58 µm capacitor
 side by the square root of each area factor.
 
+## Candidate 6 and 7 campaigns
+
+From this bench directory, use the `run_group` function above. The commands
+below stage candidate 7. Set `candidate=6` to reproduce the rejected option.
+For local KLT, add `--local` to both `submit` and `reduce`. The nominal profiles
+include fresh matched bare controls.
+
+```bash
+candidate=7
+record="$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)-c$candidate"
+run_group primary "seven$candidate" "quick$candidate" "css$candidate" "p6loop$candidate" "p6return$candidate"
+# After both nominal profiles pass
+run_group wide "grid$candidate" "ext$candidate"
+run_group settled "dc$candidate"
+run_group lg "lg$candidate"
+run_group inner "inner$candidate"
+run_group returns "return$candidate"
+```
+
+`lg7` repeats the historical amplifier-input measurement against the PR #13
+control rows. `return7` measures both circuits at the same 810 current-sink
+conditions. It uses the point-6 divider break with voltage and current injection,
+including every branch sensing VOUT. Each deck sweeps the load from zero and
+uses the resulting node voltages as initial guesses for the AC solves. The
+reducer checks the final load, both AC operating points and the full frequency
+grid before comparing margins. The CSV gives the voltage of each operating point
+and the reason for each ambiguous verdict. The candidate 6 campaigns use the
+same conditions and procedure.
+
+`grid7` uses a tighter transient truncation-error tolerance at all 135 points.
+`dc7` varies each load from the resistor sized for the requested current at
+1.8 V to an ideal constant-current sink. The reducer checks the final sweep
+parameter and independently measured currents on the control and wrapper.
+
 ## Result so far
 
+- **Candidate 7 is selected for the test-only soft start.** Both seven-point
+  profiles, all 14 ramp-capacitor variants, all 159 wider startup cases and
+  all 270 matched settled cases pass. At point 6 quick re-enable draws
+  61.29 mA against 66.96 mA. Divider PM / GM are 51.43° / 13.10 dB.
+  Across 810 matched pairs the regulator has zero new numerical misses,
+  168 removed and 272 inherited. All 360 inner-loop winding verdicts are stable.
+  [Decision, measurements and coverage limits](../../spec/decision-records/DR-0011-soft-start-limited-kick.md)
+- **Candidate 6 passes the startup campaigns.** Both seven-point profiles,
+  both capacitor-area factors, all 135 grid points and all 24 extensions pass.
+  Four hot no-load extensions exceeded the off-state limit, and the divider
+  comparison found 22 new numerical regulator-loop misses.
+  [Decision and measured limits](../../spec/decision-records/DR-0010-soft-start-output-kick.md)
 - **Candidate 5: not passed.** 7 of 7 points with 5 us off, 6 of 7 with 2 ms
   off: point 6 leaves the regulation band before EN falls. Point 6 quick
   re-enable now draws 65.26 mA against 67.07 mA. All 270 settled comparisons meet the IQ and
   output-shift limits. The wider startup sweeps pass 80/135 grid points and
-  17/24 extension cases. Issue #5 remains open.
+  17/24 extension cases.
   [Decision, evidence and remaining gates](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)
 - **Candidate 4: not passed**
   ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md),
