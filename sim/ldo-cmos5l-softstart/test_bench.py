@@ -234,6 +234,40 @@ class Candidate2(unittest.TestCase):
         self.assertIn("- 9 paired conditions", "\n".join(reduce.lg_summary(rows, "lg2")))
 
 
+class Candidate5(unittest.TestCase):
+    def test_profiles_and_wide_sweeps_use_candidate_five(self):
+        for name in ("seven", "quick", "grid", "ext"):
+            with self.subTest(name=name):
+                expected = run.units(name)
+                actual = run.units(name + "5")
+                self.assertEqual(len(actual), len(expected))
+                for old, new in zip(expected, actual):
+                    self.assertEqual(run.point_id(new), run.point_id(old))
+                    self.assertEqual((new["profile"], new["dt"]), (old["profile"], old["dt"]))
+                    self.assertEqual(new["core"], "c" if old["core"] == "c" else "s5")
+                    self.assertEqual(run.netlist_name(new), run.CORES[new["core"]])
+
+    def test_dc_rejects_a_truncated_load_sweep(self):
+        heavy = unit("dc5", 1)
+        self.assertEqual(heavy["load"], 0.05)
+        with self.assertRaisesRegex(ValueError, "DC sweep ended at"):
+            reduce.dc_row(heavy, dc_text(24e-6) + "load_a = 0.049\n")
+
+    def test_divider_probe_keeps_amplifier_feedback_connected(self):
+        for u in run.units("p6return5"):
+            with tempfile.TemporaryDirectory() as root:
+                work = Path(root)
+                netlist = run.gen_softstart.NETLIST if u["core"] == "c" else run.HERE / run.netlist_name(u)
+                shutil.copyfile(netlist, work / run.netlist_name(u))
+                deck, outputs = run.render(u, work, mock.Mock(osdi=[]))
+                self.assertIn("Xamp FB VREF", deck)
+                self.assertIn("XRtop DIVIN FB", deck)
+                self.assertIn("Vbreak VOUT PROBE 0 ac 1", deck)
+                self.assertIn("Vsense PROBE DIVIN 0", deck)
+                self.assertEqual(deck.count(run.sweep.LG_AC), 2)
+                self.assertEqual(outputs, ["loopgain.dat", "pulse.dat"])
+
+
 class PointSix(unittest.TestCase):
     def test_matched_decks_use_the_startup_output_network(self):
         pdk = mock.Mock(osdi=[])
@@ -381,6 +415,27 @@ class Staged(unittest.TestCase):
     def csv_rows(self, campaign, record="r1"):
         with open(self.here / "records" / f"{record}.{campaign}.csv") as f:
             return list(csv.DictReader(f))
+
+    def test_local_receipts_do_not_mix_with_fleet_receipts(self):
+        def launch(cmd, stdout, stderr):
+            dest = Path(cmd[cmd.index("-o") + 1])
+            self.assertEqual(cmd[cmd.index("--backend") + 1], "local-parallel")
+            request = json.loads(Path(cmd[2]).read_text())
+            uid = request["decks"][0]["id"]
+            (dest / uid).mkdir()
+            (dest / uid / "stdout.bin").write_text(dc_text(25e-6))
+            json.dump({"backend": "local-parallel", "environment": {"engine_version": "47"},
+                       "units": [{"id": uid, "stdout": uid + "/stdout.bin", "exit_code": 0}]}, stdout)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(run.subprocess, "run", launch), QUIET(io.StringIO()):
+            self.assertEqual(run.submit(self.work, ["dc"], 0, local=True), 0)
+            reduce.reduce(self.work, "local", ["dc"], local=True)
+        summary = (self.here / "records/local.summary.md").read_text()
+        self.assertIn("local KLT reports", summary)
+        self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc", "local")], ["25", "25"])
+        self.reduce()
+        self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc")], ["21"])
 
     def test_changed_staged_netlist_is_refused(self):
         (self.work / "softstart_core.spice").write_text("* other\n")

@@ -67,6 +67,16 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(len(changed), 1)
         self.assertTrue(changed[0].startswith("XCk EN SSR "))
 
+    def test_candidate_5_removes_only_pmos_reset_at_the_smaller_ramp_area(self):
+        committed = (gen_softstart.HERE / "softstart5_core.spice").read_text()
+        self.assertEqual(committed, gen_softstart.generate5())
+        for scale in (0.8, 1.0, 1.2):
+            side = 58e-6 * scale ** 0.5
+            expected = [line for line in gen_softstart.generate4(side).splitlines()
+                        if not line.startswith("XMssswp ")]
+            self.assertEqual(gen_softstart.generate5(side).splitlines(), expected)
+        self.assertIn("XCss SSR VSS cap_cmomi w=5.8e-05 l=5.8e-05", committed)
+
     def test_changed_core_is_refused(self):
         with self.assertRaises(SystemExit):
             gen_softstart.once("no such card", "Xamp", "")

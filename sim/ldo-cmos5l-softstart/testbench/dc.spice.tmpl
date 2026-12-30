@@ -15,20 +15,17 @@ Vref VREF 0 dc 1.2
 Vinc VINC 0 dc @@VIN@@
 Ibc IBC 0 dc 2u
 Xc VINC OUTC 0 VREF IBC VINC ldo_core_cmos5l
-Ilc OUTC 0 dc @@LOAD@@
+@@CONTROL_LOAD@@
 Vins VINS 0 dc @@VIN@@
 Ibs IBS 0 dc 2u
 Xs VINS OUTS 0 VREF IBS VINS ldo_core_cmos5l_ss
-Ils OUTS 0 dc @@LOAD@@
+@@WRAPPED_LOAD@@
 @@OP_SETUP@@
 .control
 set num_threads=1
 set numdgt=10
 @@OSDI@@
-op
-let iqc = -i(vinc) - @@LOAD@@
-let iqs = -i(vins) - @@LOAD@@
-let ssr = v(xs.ssr)
+@@SOLVE@@
 print v(outc) v(outs) iqc iqs ssr
 .endc
 .end

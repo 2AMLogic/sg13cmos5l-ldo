@@ -139,9 +139,21 @@ def generate4(css_side: float = CSS_SIDE) -> str:
     return once(generate3(css_side), side(KICK_SIDE), side(KICK_SIDE4))
 
 
+# Candidate 5 tracks the disabled output using the NMOS half of the switch.
+# A smaller ramp capacitor reduces the tracking lag during a fast discharge.
+CSS_SIDE5 = 58e-6
+
+
+def generate5(css_side: float = CSS_SIDE5) -> str:
+    """Candidate 4 with an NMOS-only reset and a 58 um nominal ramp capacitor."""
+    reset_pmos = "XMssswp FB EN SSR VIN sg13_hv_pmos w=5u l=0.5u ng=1 m=1 mm_ok=1\n"
+    return once(generate4(css_side), reset_pmos, "")
+
+
 if __name__ == "__main__":
     (HERE / "softstart_core.spice").write_text(generate())
     (HERE / "softstart2_core.spice").write_text(generate2())
     (HERE / "softstart3_core.spice").write_text(generate3())
     (HERE / "softstart4_core.spice").write_text(generate4())
+    (HERE / "softstart5_core.spice").write_text(generate5())
     sys.exit(0)
