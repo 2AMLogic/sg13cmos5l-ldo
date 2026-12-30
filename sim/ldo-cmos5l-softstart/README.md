@@ -1,6 +1,6 @@
 # ldo-cmos5l-softstart
 
-Three test-only soft starts around the unmodified 1.2 V core (issue #5,
+Four test-only soft starts around the unmodified 1.2 V core (issue #5,
 [DR-0004](../../spec/decision-records/DR-0004-soft-start.md) and
 [DR-0005](../../spec/decision-records/DR-0005-soft-start-slow-bias-kick.md)).
 `design/` is not changed. Every figure is **simulated**, at schematic level.
@@ -10,6 +10,7 @@ Three test-only soft starts around the unmodified 1.2 V core (issue #5,
 | `gen_softstart.py`, `softstart_core.spice` | Candidate 1: committed core plus one amplifier input and six devices |
 | `softstart2_core.spice` | Candidate 2: candidate 1 with a slow-start bias and an enable kick (nine devices) |
 | `softstart3_core.spice` | Candidate 3: candidate 2 with a load-following compensation zero (four devices, [DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)) |
+| `softstart4_core.spice` | Candidate 4: candidate 3 with a larger enable kick `XCk` ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md)) |
 | `LIMITS.md` | Pass limits, committed before the candidate was simulated |
 | `run.py`, `testbench/`, `reduce.py` | Decks, fleet submission, records |
 | `startup_eval.py` | The source's startup evaluator, unchanged |
@@ -59,18 +60,32 @@ python3 run.py reduce /tmp/ss-dc2 "$record-dc2" dc2
 ```
 
 Candidate 3 has `seven3`, `quick3` (both with their controls), `css3`,
-`dc3` and `lg3`.
+`dc3` and `lg3`. Candidate 4 has `seven4` and `quick4` (both with their
+controls).
 
-All twelve point-6 decks use 36 Ω, 0.33 µF, zero ESR, tt/typ, 27 °C and 3.63 V.
+`inner2` and `inner3` measure the loop inside the amplifier (broken in the
+gate lead of `XMn3`, outer loop opened at AC) without and with the
+load-following zero: 45 corners, four loads and two capacitors, 360 units
+each. The verdict is the number of encirclements of -1, because this loop has
+no DC gain.
+
+All fifteen point-6 decks use 36 Ω, 0.33 µF, zero ESR, tt/typ, 27 °C and 3.63 V.
 `p6start` (2 ms off) and `p6quick` (5 µs off) each run the bare core (`c`),
-candidate 1 (`ss`), candidate 2 (`s2`) and candidate 3 (`s3`). Their CSVs include late output
+candidate 1 (`ss`), candidate 2 (`s2`), candidate 3 (`s3`) and
+candidate 4 (`s4`). Their CSVs include late output
 ripple in each enable window. `p6loop` holds EN high, measures feedback loop
 gain and applies a 1 µA load pulse to the closed loop. Its resistor-loaded AC
 results have their own control. The startup verdicts use the original limits.
 
 ## Result so far
 
-- **Candidate 3: not passed, current lead**
+- **Candidate 4: not passed, current lead**
+  ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md),
+  [record](records/20261230-043144-e80970b-c4.summary.md)). 7 of 7 points with 2 ms off, 6 of 7 with 5 us off:
+  point 6 quick re-enable draws 71.1 mA against 66.14 mA. The loop inside the
+  amplifier, measured on candidate 3, is stable in all 360 units but falls to
+  30 deg / 7.4 dB (5 mA, 0.33 uF, ESR 0, ff/wcs/-40 C).
+- **Candidate 3: not passed**
   ([DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)).
   Point 6 no longer rings. It passes 4 of 7 points with 2 ms off and 6 of 7
   with 5 us off: a re-enable excursion about 0.1 mV over at the three 1 mA
