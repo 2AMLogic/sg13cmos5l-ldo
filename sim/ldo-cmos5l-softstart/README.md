@@ -1,6 +1,6 @@
 # ldo-cmos5l-softstart
 
-Two test-only soft starts around the unmodified 1.2 V core (issue #5,
+Three test-only soft starts around the unmodified 1.2 V core (issue #5,
 [DR-0004](../../spec/decision-records/DR-0004-soft-start.md) and
 [DR-0005](../../spec/decision-records/DR-0005-soft-start-slow-bias-kick.md)).
 `design/` is not changed. Every figure is **simulated**, at schematic level.
@@ -9,6 +9,7 @@ Two test-only soft starts around the unmodified 1.2 V core (issue #5,
 |---|---|
 | `gen_softstart.py`, `softstart_core.spice` | Candidate 1: committed core plus one amplifier input and six devices |
 | `softstart2_core.spice` | Candidate 2: candidate 1 with a slow-start bias and an enable kick (nine devices) |
+| `softstart3_core.spice` | Candidate 3: candidate 2 with a load-following compensation zero (four devices, [DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)) |
 | `LIMITS.md` | Pass limits, committed before the candidate was simulated |
 | `run.py`, `testbench/`, `reduce.py` | Decks, fleet submission, records |
 | `startup_eval.py` | The source's startup evaluator, unchanged |
@@ -57,15 +58,25 @@ python3 run.py submit /tmp/ss-dc2 dc2
 python3 run.py reduce /tmp/ss-dc2 "$record-dc2" dc2
 ```
 
-All nine point-6 decks use 36 Ω, 0.33 µF, zero ESR, tt/typ, 27 °C and 3.63 V.
+Candidate 3 has `seven3`, `quick3` (both with their controls), `css3`,
+`dc3` and `lg3`.
+
+All twelve point-6 decks use 36 Ω, 0.33 µF, zero ESR, tt/typ, 27 °C and 3.63 V.
 `p6start` (2 ms off) and `p6quick` (5 µs off) each run the bare core (`c`),
-candidate 1 (`ss`) and candidate 2 (`s2`). Their CSVs include late output
+candidate 1 (`ss`), candidate 2 (`s2`) and candidate 3 (`s3`). Their CSVs include late output
 ripple in each enable window. `p6loop` holds EN high, measures feedback loop
 gain and applies a 1 µA load pulse to the closed loop. Its resistor-loaded AC
 results have their own control. The startup verdicts use the original limits.
 
 ## Result so far
 
+- **Candidate 3: not passed, current lead**
+  ([DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)).
+  Point 6 no longer rings. It passes 4 of 7 points with 2 ms off and 6 of 7
+  with 5 us off: a re-enable excursion about 0.1 mV over at the three 1 mA
+  points, and 69.2 mA against 66.14 mA on quick re-enable at point 6. The
+  loop inside the amplifier is not yet measured, and the loop-gain comparison
+  has 48 new misses against 106 removed.
 - **Candidate 1: not passed**: see
   [records/20261229-091333-884724a.status.md](records/20261229-091333-884724a.status.md).
   It misses the start-up peak current at point 1 (15.0 mA against 10.3 mA).
@@ -84,7 +95,7 @@ results have their own control. The startup verdicts use the original limits.
   at 13.6 mA, at x 1.2 the tt and ff re-enable drop 1.1 to 1.3 mV. The new
   point-6 probes find ripple with EN held high on the bare core and both
   wrappers. Candidate 2 meets the settled limits in 270 local DC comparisons.
-  Fleet certification of these new runs is pending. [Measurements and decision
+  The fleet has since certified point 6 and the 270 comparisons (DR-0007). [Measurements and decision
   (DR-0006)](../../spec/decision-records/DR-0006-soft-start-point-six.md).
 
 ## How it works
