@@ -1,6 +1,6 @@
 # ldo-cmos5l-softstart
 
-Four test-only soft starts around the unmodified 1.2 V core (issue #5,
+Five test-only soft starts around the unmodified 1.2 V core (issue #5,
 [DR-0004](../../spec/decision-records/DR-0004-soft-start.md) and
 [DR-0005](../../spec/decision-records/DR-0005-soft-start-slow-bias-kick.md)).
 `design/` is not changed. Every figure is **simulated**, at schematic level.
@@ -11,6 +11,7 @@ Four test-only soft starts around the unmodified 1.2 V core (issue #5,
 | `softstart2_core.spice` | Candidate 2: candidate 1 with a slow-start bias and an enable kick (nine devices) |
 | `softstart3_core.spice` | Candidate 3: candidate 2 with a load-following compensation zero (four devices, [DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)) |
 | `softstart4_core.spice` | Candidate 4: candidate 3 with a larger enable kick `XCk` ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md)) |
+| `softstart5_core.spice` | Candidate 5 uses an NMOS-only reset and a smaller ramp capacitor ([DR-0009](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)) |
 | `LIMITS.md` | Pass limits, committed before the candidate was simulated |
 | `run.py`, `testbench/`, `reduce.py` | Decks, fleet submission, records |
 | `startup_eval.py` | The source's startup evaluator, unchanged |
@@ -77,9 +78,52 @@ ripple in each enable window. `p6loop` holds EN high, measures feedback loop
 gain and applies a 1 µA load pulse to the closed loop. Its resistor-loaded AC
 results have their own control. The startup verdicts use the original limits.
 
+## Candidate 5 campaigns
+
+Candidate 5 uses `s5` in every deck ID. `seven5` and `quick5` also stage the bare
+control (`c`). Use `grid5` and `ext5` for its wider startup sweeps after both
+profiles pass. The unsuffixed `grid` and `ext` stage candidate 1.
+
+Run from this directory after sourcing `sim/env.sh` at the repository root. The
+example uses local KLT, the backend used for DR-0009. Each group gets a fresh
+staging directory and record. Fleet runs use the same commands with `--local`
+omitted from both submission and reduction. Local KLT receipts are under
+`out/klt-local/`. A reducer reads only the selected backend's receipts.
+
+```bash
+record=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)
+run_group() {
+    group=$1
+    shift
+    work="../build/$record-$group"
+    python3 run.py stage "$work" "$@" &&
+        python3 run.py submit "$work" "$@" --local &&
+        python3 run.py reduce "$work" "$record-$group" "$@" --local
+}
+run_group primary seven5 quick5 p6loop5 css5
+run_group settled dc5 p6return5
+run_group inner inner5
+run_group lg lg5
+# After checking that seven5 and quick5 each pass 7/7 on s5
+run_group wide grid5 ext5
+```
+
+`p6loop5` repeats the voltage-injection test at the amplifier input.
+`p6return5` measures the return ratio at the divider top with voltage and
+current injection. Both run the same closed-loop load pulse and bare-core
+control. `inner5` measures all 360 amplifier-loop points. `dc5` compares the
+two cores at matched loads reached by DC continuation. `lg5` uses the PR #13
+control rows at 3.30 V. `css5` scales candidate 5's nominal 58 µm capacitor
+side by the square root of each area factor.
+
 ## Result so far
 
-- **Candidate 4: not passed, current lead**
+- **Candidate 5 passes both seven-point profiles.** Point 6 quick re-enable
+  draws 65.26 mA against 67.07 mA. All 270 settled comparisons meet the IQ and
+  output-shift limits. The wider startup sweeps pass 80/135 grid points and
+  18/24 extension cases. Issue #5 remains open.
+  [Decision, evidence and remaining gates](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)
+- **Candidate 4: not passed**
   ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md),
   [record](records/20261230-043144-e80970b-c4.summary.md)). 7 of 7 points with 2 ms off, 6 of 7 with 5 us off:
   point 6 quick re-enable draws 71.1 mA against 66.14 mA. The loop inside the

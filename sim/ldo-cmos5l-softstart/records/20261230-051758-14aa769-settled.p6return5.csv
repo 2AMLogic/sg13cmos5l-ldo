@@ -1,0 +1,3 @@
+core,mos,res,temp,vin,rload_ohm,cout_uf,esr_ohm,vout_op_v,crossings_0db,first_ugf_hz,pm_first_deg,pm_min_deg,gm_db,ceiling_db,ceiling_bounded,pm_verdict,gm_verdict,nyquist,before_pulse_pp_v,after_pulse_pp_v
+c,tt,typ,27,3.63,36,0.33,0,1.800145,1,1677232,-16.03485,-16.03485,-3.632811,-271.4339,True,fail,fail,unstable,4.23e-07,0.06830167
+s5,tt,typ,27,3.63,36,0.33,0,1.800145,1,562841.4,57.07892,57.07892,21.55116,-272.0788,True,pass,pass,stable,0,0
