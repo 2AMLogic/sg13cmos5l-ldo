@@ -63,12 +63,32 @@ def member_reports(work: Path, manifest: str, staged: dict[str, str], local: boo
             if not isinstance(data.get("units"), list):
                 continue
             request_data = read_object(work / request, staged[request])
-            members = {deck["id"] for deck in request_data.get("decks", [])}
+            members = {deck["id"]: deck.get("outputs", [])
+                       for deck in request_data.get("decks", [])}
             yield report.parent, data, members, digest
 
 
+def digest_problems(unit: dict, stdout: Path, outputs: list[str]) -> list[str]:
+    """Consumed files that are not the ones the report describes. An absent
+    file is left to the reader, which names it."""
+    digests = unit.get("output_sha256")
+    digests = digests if isinstance(digests, dict) else {}
+    expected = [(stdout, unit.get("stdout_sha256")),
+                *((stdout.parent / name, digests.get(name)) for name in outputs)]
+    out = []
+    for path, digest in expected:
+        if not path.is_file():
+            continue
+        if not isinstance(digest, str):
+            out.append(f"{path.name}: report has no sha256")
+        elif run.sha256(path) != digest:
+            out.append(f"{path.name}: sha256 differs from the report")
+    return out
+
+
 def found_units(work: Path, manifest: str, staged: dict[str, str], local: bool = False) -> tuple[dict, list[str]]:
-    """Map each unit id to its latest completed run's stdout and missing outputs."""
+    """Map each unit id to its latest completed run's stdout, missing outputs
+    and, for a local run, digest problems."""
     found, jobs = {}, set()
     for directory, data, members, digest in member_reports(work, manifest, staged, local):
         env = data.get("environment")
@@ -90,7 +110,8 @@ def found_units(work: Path, manifest: str, staged: dict[str, str], local: bool =
                 continue
             stdout = directory / rel
             if stdout.resolve().parent == directory.resolve() / uid:
-                found[uid] = (stdout, unit.get("missing_outputs") or [])
+                found[uid] = (stdout, unit.get("missing_outputs") or [],
+                              digest_problems(unit, stdout, members[uid]) if local else [])
     return found, sorted(jobs)
 
 
@@ -648,8 +669,10 @@ def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -
             if uid not in found:
                 missing.append(uid)
                 continue
-            stdout, missing_outputs = found[uid]
+            stdout, missing_outputs, mismatched = found[uid]
             try:
+                if mismatched:
+                    raise ValueError("; ".join(mismatched))
                 if missing_outputs:
                     raise ValueError("missing outputs: " + ", ".join(missing_outputs))
                 if not stdout.is_file():
