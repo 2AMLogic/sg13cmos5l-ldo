@@ -12,7 +12,7 @@ Every figure is **simulated**, at schematic level.
 | `reduce.py` | Raw outputs to `records/` |
 | `testbench/` | Bench templates |
 | `inherited/` | The source core netlist, unchanged (0.90 V), for the before/after comparison |
-| `ac_metrics.py`, `dc_metrics.py` | The source's trace parsers |
+| `ac_metrics.py`, `dc_metrics.py` | The source's AC trace parser, and the `wrdata` reader it and `reduce.py` use |
 | `records/` | Append-only results |
 
 ```bash
