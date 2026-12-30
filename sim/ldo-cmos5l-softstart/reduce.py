@@ -293,7 +293,7 @@ def dc_values(text: str, names: tuple[str, ...]) -> dict:
 
 def dc_row(unit: dict, text: str) -> dict:
     vals = dc_values(text, ("v(outc)", "v(outs)", "iqc", "iqs", "ssr"))
-    if unit["core"] in ("s5", "s6"):
+    if unit["core"] in ("s5", "s6", "s7"):
         actual = dc_values(text, ("load_a",))["load_a"]
         if not math.isclose(actual, unit["load"], abs_tol=1e-12):
             raise ValueError(f"DC sweep ended at {actual:g} A, expected {unit['load']:g} A")

@@ -46,14 +46,14 @@ def _load(name: str, path: Path):
 sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
-CAMPAIGNS = ("return6", "seven", "quick", "css", "grid", "ext", "dc", "lg",
+CAMPAIGNS = ("return6", "return7", "seven", "quick", "css", "grid", "ext", "dc", "lg",
             "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop",
              "seven3", "quick3", "css3", "dc3", "lg3", "inner2", "inner3", "seven4", "quick4",
-             *(f"{name}{n}" for n in (5, 6) for name in
+             *(f"{name}{n}" for n in (5, 6, 7) for name in
                ("seven", "quick", "css", "inner", "p6loop", "p6return", "grid", "ext", "dc", "lg")))
 CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_core.spice",
          "s3": "softstart3_core.spice", "s4": "softstart4_core.spice", "s5": "softstart5_core.spice",
-         "s6": "softstart6_core.spice"}
+         "s6": "softstart6_core.spice", "s7": "softstart7_core.spice"}
 #: Candidate cores keep the ramp node ``SSR`` in their traces; the control does
 #: not. Their capacitor-sweep netlists are ``<stem>_css<percent>.spice``.
 RAMP_CORES = tuple(core for core in CORES if core != "c")
@@ -134,7 +134,7 @@ def units(campaign: str) -> list[dict]:
 
     if campaign not in CAMPAIGNS:
         raise SystemExit(f"unknown campaign {campaign}")
-    name = campaign.rstrip("23456")
+    name = campaign.rstrip("234567")
     core = "ss" if name == campaign else "s" + campaign[-1]
     if name in ("seven", "quick"):
         profile = "off5us" if name == "quick" else "off2ms"
@@ -230,9 +230,10 @@ def divider_probe(core: str, netlist: Path) -> dict[str, str]:
     body = sweep.subckt_body(netlist, "ldo_core_cmos5l")
     original, = [line for line in body if line.startswith("XRtop VOUT FB ")]
     body[body.index(original)] = original.replace("XRtop VOUT ", "XRtop DIVIN ")
-    if core == "s6":
+    if core in ("s6", "s7"):
         # Both additional output-sensing paths belong behind the break.
-        for prefix in ("XCff VOUT FB ", "XMt KDRV ENI VOUT "):
+        kick_input = "XMt KDRV ENI VOUT " if core == "s6" else "XMcaplim KCL VREF VOUT "
+        for prefix in ("XCff VOUT FB ", kick_input):
             branch, = [line for line in body if line.startswith(prefix)]
             body[body.index(branch)] = branch.replace(" VOUT ", " DIVIN ")
     body.extend(["Vbreak VOUT PROBE 0 ac 1", "Vsense PROBE DIVIN 0",
@@ -267,7 +268,7 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
         fields["WRAPPED_LOAD"] = f"Ils OUTS 0 dc {load}"
         fields["SOLVE"] = (f"op\nlet iqc = -i(vinc) - {load}\nlet iqs = -i(vins) - {load}"
                            "\nlet ssr = v(xs.ssr)")
-        if unit["core"] in ("s5", "s6"):
+        if unit["core"] in ("s5", "s6", "s7"):
             # Continue both ideal loads from zero. Direct 50 mA OP can
             # converge off the regulating branch, even on the bare core.
             fields["CONTROL_LOAD"] = "Vload loadset 0 0\nGlc OUTC 0 loadset 0 1"
@@ -286,7 +287,7 @@ print load_a"""
         # Initial guesses only. The ideal current sinks give Newton a
         # nonregulating solution at the cold heavy-load corner without them.
         fields["OP_SETUP"] = ""
-        if unit["core"] in ("s2", "s3", "s5", "s6"):
+        if unit["core"] in ("s2", "s3", "s5", "s6", "s7"):
             bias = unit["vin"] - 1.0
             # Resolve the small difference between two currents of order 50 mA.
             fields["OP_SETUP"] = (
@@ -304,8 +305,10 @@ print load_a"""
     if unit["kind"] == "matched_return":
         nodes = ["vout", "fb", "fbm", "eaout", "ibias", "xamp.g1", "xamp.n1",
                  "xamp.tail", "xamp.mz", "xamp.enb"]
-        if unit["core"] == "s6":
+        if unit["core"] in ("s6", "s7"):
             nodes += ["ssr", "ssrbias", "kdrv", "renb", "eni", "xamp.zs", "xamp.zsm"]
+        if unit["core"] == "s7":
+            nodes.append("kcl")
         fields.update(divider_probe(unit["core"], work / fields["NETLIST"]))
         fields.update(LOAD=repr(load), AC=sweep.LG_AC,
                       SEEDS="\n".join(f".param seed{i}=0\n.nodeset v({n})={{seed{i}}}"
@@ -324,7 +327,7 @@ print load_a"""
     if unit["kind"] == "inner":
         body = sweep.core_body(work / inner_netlist(unit["core"])).splitlines()
         body[body.index("Vbreak FB FBAMP 0 ac 1")] = "Lopen FB FBAMP 1e9\nCopen FBAMP 0 1"
-        if unit["core"] == "s6":
+        if unit["core"] in ("s6", "s7"):
             # The switched kick cap also couples VOUT to the ramp input when
             # enabled. Open both external feedback paths for the inner-loop AC.
             amp, = [line for line in body if line.startswith("Xamp FBAMP VREF SSR ")]
@@ -388,15 +391,17 @@ def stage(work: Path, campaigns: list[str]) -> None:
         (work / sub).mkdir(parents=True, exist_ok=True)
         for source in files:
             shutil.copyfile(source, work / sub / source.name)
-    # Keep historical stages byte-reproducible. Candidate 6 stages just its
-    # own wrapper and the bare control when run by itself.
+    # Keep the historical manifests reproducible. Stage the two newer cores
+    # independently so each run identifies its own wrapper and bare control.
     generators = {}
-    if any(not campaign.endswith("6") for campaign in campaigns):
+    if any(not campaign.endswith(("6", "7")) for campaign in campaigns):
         generators.update(ss=gen_softstart.generate, s2=gen_softstart.generate2,
                           s3=gen_softstart.generate3, s4=gen_softstart.generate4,
                           s5=gen_softstart.generate5)
     if any(campaign.endswith("6") for campaign in campaigns):
         generators["s6"] = gen_softstart.generate6
+    if any(campaign.endswith("7") for campaign in campaigns):
+        generators["s7"] = gen_softstart.generate7
     for core, make in generators.items():
         committed = (HERE / CORES[core]).read_text()
         if committed != make():
@@ -412,7 +417,8 @@ def stage(work: Path, campaigns: list[str]) -> None:
         for core, make in generators.items():
             if core == "s4":
                 continue  # No candidate-4 capacitor campaign.
-            nominal = gen_softstart.CSS_SIDE5 if core in ("s5", "s6") else gen_softstart.CSS_SIDE
+            nominal = {"s5": gen_softstart.CSS_SIDE5, "s6": gen_softstart.CSS_SIDE5,
+                       "s7": gen_softstart.CSS_SIDE7}.get(core, gen_softstart.CSS_SIDE)
             side = nominal * css ** 0.5
             (work / f"{STEMS[core]}_css{int(round(css * 100))}.spice").write_text(make(side))
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]

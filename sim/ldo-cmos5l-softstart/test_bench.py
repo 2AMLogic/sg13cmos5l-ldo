@@ -321,6 +321,33 @@ class Candidate6(unittest.TestCase):
                 self.assertIn(line, inner)
 
 
+class Candidate7(unittest.TestCase):
+    def test_matches_candidate_six_conditions(self):
+        for old_name in (c for c in run.CAMPAIGNS if c.endswith("6")):
+            new_name = old_name[:-1] + "7"
+            pairs = zip(run.units(old_name), run.units(new_name), strict=True)
+            for old, new in pairs:
+                self.assertEqual(new, dict(old, core=old["core"].replace("s6", "s7"),
+                                           id=old["id"].replace(old_name + "-", new_name + "-")
+                                                       .replace("-s6-", "-s7-")))
+
+    def test_return_break_routes_kick_sensor_but_keeps_output_bleeder_attached(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            netlist = run.gen_softstart.generate7()
+            (work / run.CORES["s7"]).write_text(netlist)
+            for campaign in ("p6return7", "return7"):
+                deck, _ = run.render(unit(campaign, 1), work, mock.Mock(osdi=[]))
+                for line in ("XMcaplim KCL VREF DIVIN ", "XMt KDRV ENI KCL ",
+                             "XCff DIVIN FB ", "XRtop DIVIN FB ", "XMoff VOUT RENB ",
+                             "XMpass VOUT EAOUT "):
+                    self.assertIn(line, deck)
+            (work / run.inner_netlist("s7")).write_text(run.inner_break(netlist))
+            deck, _ = run.render(unit("inner7"), work, mock.Mock(osdi=[]))
+            self.assertIn("Xamp FBAMP VREF SSRAMP ", deck)
+            self.assertIn("Lramp SSR SSRAMP", deck)
+
+
 class PointSix(unittest.TestCase):
     def test_matched_decks_use_the_startup_output_network(self):
         pdk = mock.Mock(osdi=[])
