@@ -34,7 +34,7 @@ def trace(u, step=None, profile=None, ramp_at=None):
     starts = ramp_at or [times[1], times[-2]]
 
     def ssr(x):
-        if points[3][0] < x < starts[-1]:  # disabled: output discharged
+        if points[4][0] < x < starts[-1]:  # disabled: output discharged
             return 0.0
         done = [s for s in starts if x >= s]
         return min(1.2, (x - done[-1]) * 1.2 / 300e-6) if done else 0.0
@@ -115,7 +115,7 @@ class Grading(unittest.TestCase):
         self.assertEqual(u["dt"], "0.5u")
         self.rejected(u, trace(u, step=1e-6), "sample gap")
 
-    def test_committed_point_one_is_unchanged(self):
+    def test_committed_point_one_regrades_to_the_crossing(self):
         records = run.HERE / "records"
         stem = "20261229-091333-884724a.probe"
         want = (records / f"{stem}.csv").read_text().splitlines()[1:]
@@ -126,7 +126,16 @@ class Grading(unittest.TestCase):
                 path, out = Path(d) / "wave.dat", Path(d) / "row.csv"
                 path.write_bytes(gzip.decompress(wave.read_bytes()))
                 reduce.write_csv(out, [reduce.startup_row(u, reduce.read_trace(path))])
-                self.assertEqual(out.read_text().splitlines()[1], line)
+                got = out.read_text().splitlines()[1].split(",")
+                old = line.split(",")
+                # The record predates grading through the falling edge. Only
+                # the soft-start row's last first-window VOUT moves with it.
+                header = (records / f"{stem}.csv").read_text().split("\n")[0].split(",")
+                moved = [k for k, a, b in zip(header, got, old) if a != b]
+                self.assertLessEqual(set(moved), {"start_final_vout_v"})
+                for k in moved:
+                    i = header.index(k)
+                    self.assertAlmostEqual(float(got[i]), float(old[i]), delta=1e-4)
 
 
 def report_path(attempt, request, layout=""):
@@ -232,6 +241,40 @@ class Candidate2(unittest.TestCase):
                 (Path(d) / name).write_text(text)
             rows = reduce.lg_rows(unit("lg2"), Path(d))
         self.assertIn("- 9 paired conditions", "\n".join(reduce.lg_summary(rows, "lg2")))
+
+
+class Candidate5(unittest.TestCase):
+    def test_profiles_and_wide_sweeps_use_candidate_five(self):
+        for name in ("seven", "quick", "grid", "ext"):
+            with self.subTest(name=name):
+                expected = run.units(name)
+                actual = run.units(name + "5")
+                self.assertEqual(len(actual), len(expected))
+                for old, new in zip(expected, actual):
+                    self.assertEqual(run.point_id(new), run.point_id(old))
+                    self.assertEqual((new["profile"], new["dt"]), (old["profile"], old["dt"]))
+                    self.assertEqual(new["core"], "c" if old["core"] == "c" else "s5")
+                    self.assertEqual(run.netlist_name(new), run.CORES[new["core"]])
+
+    def test_dc_rejects_a_truncated_load_sweep(self):
+        heavy = unit("dc5", 1)
+        self.assertEqual(heavy["load"], 0.05)
+        with self.assertRaisesRegex(ValueError, "DC sweep ended at"):
+            reduce.dc_row(heavy, dc_text(24e-6) + "load_a = 0.049\n")
+
+    def test_divider_probe_keeps_amplifier_feedback_connected(self):
+        for u in run.units("p6return5"):
+            with tempfile.TemporaryDirectory() as root:
+                work = Path(root)
+                netlist = run.gen_softstart.NETLIST if u["core"] == "c" else run.HERE / run.netlist_name(u)
+                shutil.copyfile(netlist, work / run.netlist_name(u))
+                deck, outputs = run.render(u, work, mock.Mock(osdi=[]))
+                self.assertIn("Xamp FB VREF", deck)
+                self.assertIn("XRtop DIVIN FB", deck)
+                self.assertIn("Vbreak VOUT PROBE 0 ac 1", deck)
+                self.assertIn("Vsense PROBE DIVIN 0", deck)
+                self.assertEqual(deck.count(run.sweep.LG_AC), 2)
+                self.assertEqual(outputs, ["loopgain.dat", "pulse.dat"])
 
 
 class PointSix(unittest.TestCase):
@@ -381,6 +424,71 @@ class Staged(unittest.TestCase):
     def csv_rows(self, campaign, record="r1"):
         with open(self.here / "records" / f"{record}.{campaign}.csv") as f:
             return list(csv.DictReader(f))
+
+    def test_local_receipts_do_not_mix_with_fleet_receipts(self):
+        def launch(cmd, stdout, stderr):
+            dest = Path(cmd[cmd.index("-o") + 1])
+            self.assertEqual(cmd[cmd.index("--backend") + 1], "local-parallel")
+            self.assertEqual(cmd[cmd.index("--max-workers") + 1], "2")
+            request = json.loads(Path(cmd[2]).read_text())
+            uid = request["decks"][0]["id"]
+            (dest / uid).mkdir()
+            (dest / uid / "stdout.bin").write_text(dc_text(25e-6))
+            json.dump({"backend": "local-parallel", "environment": {"engine_version": "47"},
+                       "units": [{"id": uid, "stdout": uid + "/stdout.bin", "exit_code": 0,
+                                  "stdout_sha256": run.sha256(dest / uid / "stdout.bin")}]}, stdout)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(run.subprocess, "run", launch), QUIET(io.StringIO()):
+            self.assertEqual(run.submit(self.work, ["dc"], 0, local=True), 0)
+            reduce.reduce(self.work, "local", ["dc"], local=True)
+        summary = (self.here / "records/local.summary.md").read_text()
+        self.assertIn("local KLT reports", summary)
+        self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc", "local")], ["25", "25"])
+        self.reduce()
+        self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc")], ["21"])
+
+    def test_local_output_must_match_the_report_digest(self):
+        def launch(cmd, stdout, stderr):
+            dest = Path(cmd[cmd.index("-o") + 1])
+            uid = json.loads(Path(cmd[2]).read_text())["decks"][0]["id"]
+            (dest / uid).mkdir()
+            path = dest / uid / "stdout.bin"
+            path.write_text(dc_text(25e-6))
+            unit = {"id": uid, "stdout": uid + "/stdout.bin", "exit_code": 0}
+            if digest:
+                unit["stdout_sha256"] = run.sha256(path)
+            json.dump({"backend": "local-parallel", "environment": {"engine_version": "47"},
+                       "units": [unit]}, stdout)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        for record, digest, reason in (("nodigest", False, "report has no sha256"),
+                                       ("swapped", True, "sha256 differs from the report")):
+            with self.subTest(record=record):
+                with mock.patch.object(run.subprocess, "run", launch), QUIET(io.StringIO()):
+                    self.assertEqual(run.submit(self.work, ["dc"], 0, local=True), 0)
+                if digest:
+                    newest = max((self.work / run.LOCAL_KLT).glob(f"*/{run.RECEIPT}"),
+                                 key=lambda p: p.stat().st_mtime_ns)
+                    for path in newest.parent.glob("results/*/*/stdout.bin"):
+                        path.write_text(dc_text(21e-6))  # another run's output
+                with QUIET(io.StringIO()):
+                    reduce.reduce(self.work, record, ["dc"], local=True)
+                summary = (self.here / f"records/{record}.summary.md").read_text()
+                self.assertIn(f"stdout.bin: {reason}", summary)
+                self.assertFalse((self.here / f"records/{record}.dc.csv").exists())
+
+    def test_swapped_data_file_is_a_digest_problem(self):
+        out = self.work / "swap"
+        out.mkdir()
+        (out / "stdout.bin").write_text("log")
+        (out / "loopgain.dat").write_text("candidate")
+        unit = {"stdout_sha256": run.sha256(out / "stdout.bin"),
+                "output_sha256": {"loopgain.dat": run.sha256(out / "loopgain.dat")}}
+        check = lambda: reduce.digest_problems(unit, out / "stdout.bin", ["loopgain.dat"])
+        self.assertEqual(check(), [])
+        (out / "loopgain.dat").write_text("control")
+        self.assertEqual(check(), ["loopgain.dat: sha256 differs from the report"])
 
     def test_changed_staged_netlist_is_refused(self):
         (self.work / "softstart_core.spice").write_text("* other\n")

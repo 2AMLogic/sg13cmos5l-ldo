@@ -30,7 +30,8 @@ def en_wave(t):
 def make(shape, t_end=T_END, dt=DT, drop_after=None, extra_t=()):
     """shape(tau) -> vout for tau = time since the first EN/2 crossing
     (1.0005 ms); the re-enable reuses the same shape from 9.0005 ms and the
-    disabled stretch is 0."""
+    disabled stretch is 0. VOUT holds until the falling EN edge has ended,
+    so it is still up at the falling crossing."""
     t = [i * dt for i in range(int(round(t_end / dt)) + 1)]
     if extra_t:
         t = sorted(set(t) | set(extra_t))
@@ -38,9 +39,9 @@ def make(shape, t_end=T_END, dt=DT, drop_after=None, extra_t=()):
         t = [x for x in t if not (drop_after[0] < x < drop_after[1])]
     vout = []
     for x in t:
-        if x < 1.0005e-3 or 7.0005e-3 <= x < 9.0005e-3:
+        if x < 1.0005e-3 or 7.001e-3 + 1e-12 < x < 9.0005e-3:
             vout.append(0.0)
-        elif x < 7.0005e-3:
+        elif x <= 7.001e-3 + 1e-12:
             vout.append(shape(x - 1.0005e-3))
         else:
             vout.append(shape(x - 9.0005e-3))
@@ -199,6 +200,62 @@ class StartupEval(unittest.TestCase):
 # ---- cold-start disabled plateau (issue #130) -------------------------------
 EDGE = (1.0001e-3, 1.0002e-3, 1.0003e-3, 1.0004e-3)   # inside the 1 us EN edge,
 #                                                        before the VIN/2 crossing
+
+
+class FallingEdgeWindow(unittest.TestCase):
+    """The first window ends at the falling EN/2 crossing (7.0005 ms), which
+    the solver need not sample."""
+
+    def trace(self, after, extra=()):
+        """VOUT is 1.8 V at 7.000 ms and ``after`` volts at 7.001 ms."""
+        tr = make(good, extra_t=extra)
+        for i, x in enumerate(tr["t"]):
+            if 7e-3 < x <= 7.001e-3 + 1e-12:
+                tr["vout"][i] = 1.8 + (after - 1.8) * (x - 7e-3) / 1e-6
+        return tr
+
+    def test_departure_bracketed_by_samples_fails(self):
+        r = se.evaluate(self.trace(1.72))  # 1.760 V at the crossing
+        self.assertFalse(r["start_pass"])
+        self.assertEqual(r["verdict"], "fail", r["reasons"])
+        self.assertAlmostEqual(r["start_final_vout_v"], 1.76, places=6)
+        self.assertTrue(any(x.startswith("start_not settled") for x in r["reasons"]))
+
+    def test_verdict_does_not_depend_on_sample_placement(self):
+        sparse = se.evaluate(self.trace(1.72))
+        dense = se.evaluate(self.trace(1.72, extra=(7.00049e-3,)))
+        self.assertEqual(dense["start_pass"], sparse["start_pass"])
+        self.assertAlmostEqual(dense["start_final_vout_v"], sparse["start_final_vout_v"], places=6)
+
+    def test_departure_after_the_crossing_is_not_graded(self):
+        r = se.evaluate(self.trace(1.74))  # 1.770 V at the crossing
+        self.assertEqual(r["verdict"], "pass", r["reasons"])
+
+
+class RisingEdgeWindow(unittest.TestCase):
+    """The re-enable window starts at the rising EN/2 crossing (9.0005 ms),
+    between the samples at 9.000 and 9.001 ms."""
+
+    def peaks(self, column, before, after, key):
+        """``key`` without and with a collinear sample at the crossing."""
+        out = []
+        for extra in ((), (9.0005e-3,)):
+            tr = make(good, extra_t=extra)
+            for i, x in enumerate(tr["t"]):
+                if 9e-3 - 1e-12 <= x <= 9.001e-3 + 1e-12:
+                    tr[column][i] = before + (after - before) * (x - 9e-3) / 1e-6
+            out.append(se.evaluate(tr)[key])
+        return out
+
+    def test_supply_current_at_the_crossing_is_graded(self):
+        sparse, dense = self.peaks("ivin", -150e-3, -2e-3, "reen_peak_supply_current_a")
+        self.assertAlmostEqual(sparse, 76e-3, places=6)
+        self.assertAlmostEqual(dense, sparse, places=6)
+
+    def test_stress_at_the_crossing_is_graded(self):
+        sparse, dense = self.peaks("eaout", 0.0, 0.4, "reen_max_vsg_pass_v")
+        self.assertAlmostEqual(sparse, VIN - 0.2, places=6)
+        self.assertAlmostEqual(dense, sparse, places=6)
 
 
 def _edge_trace(**kw):

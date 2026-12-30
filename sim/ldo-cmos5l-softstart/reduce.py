@@ -39,9 +39,9 @@ def read_object(path: Path, digest: str | None = None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def member_reports(work: Path, manifest: str, staged: dict[str, str]):
+def member_reports(work: Path, manifest: str, staged: dict[str, str], local: bool = False):
     """Yield certified member reports in attempt completion order."""
-    receipts = (work / run.FLEET).glob(f"*/{run.RECEIPT}")
+    receipts = (work / (run.LOCAL_KLT if local else run.FLEET)).glob(f"*/{run.RECEIPT}")
     for receipt in sorted(receipts, key=lambda p: (p.stat().st_mtime_ns, p)):
         record = read_object(receipt)
         reports = record.get("reports")
@@ -57,18 +57,44 @@ def member_reports(work: Path, manifest: str, staged: dict[str, str]):
                     break
             else:
                 continue
+            if local and (data.get("backend") != "local-parallel"
+                          or not isinstance(data.get("environment"), dict)):
+                continue
             if not isinstance(data.get("units"), list):
                 continue
             request_data = read_object(work / request, staged[request])
-            members = {deck["id"] for deck in request_data.get("decks", [])}
-            yield report.parent, data, members
+            members = {deck["id"]: deck.get("outputs", [])
+                       for deck in request_data.get("decks", [])}
+            yield report.parent, data, members, digest
 
 
-def found_units(work: Path, manifest: str, staged: dict[str, str]) -> tuple[dict, list[str]]:
-    """Map each unit id to its latest completed run's stdout and missing outputs."""
+def digest_problems(unit: dict, stdout: Path, outputs: list[str]) -> list[str]:
+    """Consumed files that are not the ones the report describes. An absent
+    file is left to the reader, which names it."""
+    digests = unit.get("output_sha256")
+    digests = digests if isinstance(digests, dict) else {}
+    expected = [(stdout, unit.get("stdout_sha256")),
+                *((stdout.parent / name, digests.get(name)) for name in outputs)]
+    out = []
+    for path, digest in expected:
+        if not path.is_file():
+            continue
+        if not isinstance(digest, str):
+            out.append(f"{path.name}: report has no sha256")
+        elif run.sha256(path) != digest:
+            out.append(f"{path.name}: sha256 differs from the report")
+    return out
+
+
+def found_units(work: Path, manifest: str, staged: dict[str, str], local: bool = False) -> tuple[dict, list[str]]:
+    """Map each unit id to its latest completed run's stdout, missing outputs
+    and, for a local run, digest problems."""
     found, jobs = {}, set()
-    for directory, data, members in member_reports(work, manifest, staged):
+    for directory, data, members, digest in member_reports(work, manifest, staged, local):
         env = data.get("environment")
+        if local:
+            jobs.add(f"{directory.name} (KLT {env.get('klt_version')}, ngspice {env.get('engine_version')}, "
+                     f"report sha256 {digest})")
         remote = env.get("remote") if isinstance(env, dict) else None
         fleet = remote.get("fleet") if isinstance(remote, dict) else None
         for job in fleet if isinstance(fleet, list) else [remote]:
@@ -84,7 +110,8 @@ def found_units(work: Path, manifest: str, staged: dict[str, str]) -> tuple[dict
                 continue
             stdout = directory / rel
             if stdout.resolve().parent == directory.resolve() / uid:
-                found[uid] = (stdout, unit.get("missing_outputs") or [])
+                found[uid] = (stdout, unit.get("missing_outputs") or [],
+                              digest_problems(unit, stdout, members[uid]) if local else [])
     return found, sorted(jobs)
 
 
@@ -266,6 +293,10 @@ def dc_values(text: str, names: tuple[str, ...]) -> dict:
 
 def dc_row(unit: dict, text: str) -> dict:
     vals = dc_values(text, ("v(outc)", "v(outs)", "iqc", "iqs", "ssr"))
+    if unit["core"] == "s5":
+        actual = dc_values(text, ("load_a",))["load_a"]
+        if not math.isclose(actual, unit["load"], abs_tol=1e-12):
+            raise ValueError(f"DC sweep ended at {actual:g} A, expected {unit['load']:g} A")
     measurements = {
         "vout_without_v": vals["v(outc)"], "vout_with_v": vals["v(outs)"],
         "error_uv": (vals["v(outs)"] - vals["v(outc)"]) * 1e6,
@@ -335,7 +366,9 @@ def rload_loop_row(unit: dict, stdout: Path) -> dict:
             "esr_ohm": unit["esr"], "vout_op_v": vout,
             "crossings_0db": len(crossings), "first_ugf_hz": first and first["freq_hz"],
             "pm_first_deg": first and 180.0 + first["phase_deg"], "pm_min_deg": margins["pm"]["value_deg"],
-            "gm_db": margins["gm"]["value_db"], "pm_verdict": margins["pm"]["verdict"],
+            "gm_db": margins["gm"]["value_db"], "ceiling_db": margins["ceiling"]["gain_db"],
+            "ceiling_bounded": margins["ceiling"]["bounded"],
+            "pm_verdict": margins["pm"]["verdict"],
             "gm_verdict": margins["gm"]["verdict"], "nyquist": margins["nyquist"]["class"],
             "before_pulse_pp_v": peak_to_peak(0.5e-6, 4.5e-6),
             "after_pulse_pp_v": peak_to_peak(90e-6, 110e-6)}
@@ -406,7 +439,10 @@ def inner_margins(freqs: list[float], t: list[complex]) -> dict:
     pm = min((c["distance_deg"] for c in crossings["zero_db_crossings"]), default=None)
     gm = min((-c["gain_db"] for c in crossings["critical_crossings"]), default=None)
     return {"max_gain_db": max(20 * math.log10(max(abs(x), 1e-30)) for x in t),
-            "crossings_0db": len(crossings["zero_db_crossings"]), "pm_deg": pm, "gm_db": gm,
+            "crossings_0db": len(crossings["zero_db_crossings"]),
+            "unity_hz": " ".join(f"{c['freq_hz']:.7g}" for c in crossings["zero_db_crossings"]),
+            "critical_phase_hz": " ".join(f"{c['freq_hz']:.7g}" for c in crossings["critical_crossings"]),
+            "pm_deg": pm, "gm_db": gm,
             "min_distance_to_critical": min(abs(1 + x) for x in t),
             "encirclements": round(winding),
             "verdict": "unresolved" if not resolved
@@ -484,7 +520,8 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
         label = {"ss": "with soft start (candidate 1)", "c": "control (no soft start)",
                  "s2": "with soft start (candidate 2)",
                  "s3": "with soft start (candidate 3)",
-                 "s4": "with soft start (candidate 4)"}[r["core"]]
+                 "s4": "with soft start (candidate 4)",
+                 "s5": "with soft start (candidate 5)"}[r["core"]]
         if r["css"] != 1.0:
             label += f", Css x {r['css']}"
         groups.setdefault(label, []).append(r)
@@ -615,9 +652,9 @@ def lg_summary(rows: list[dict], campaign: str = "lg") -> list[str]:
         f"- gain margin change {change('gm_db', 'dB')}", ""]
 
 
-def reduce(work: Path, record: str, campaigns: list[str]) -> None:
+def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -> None:
     manifest, staged = run.verify(work)
-    found, jobs = found_units(work, manifest, staged)
+    found, jobs = found_units(work, manifest, staged, local)
     out = HERE / "records"
     tables = {}
     md = [f"# Soft-start record {record}", "",
@@ -632,8 +669,10 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
             if uid not in found:
                 missing.append(uid)
                 continue
-            stdout, missing_outputs = found[uid]
+            stdout, missing_outputs, mismatched = found[uid]
             try:
+                if mismatched:
+                    raise ValueError("; ".join(mismatched))
                 if missing_outputs:
                     raise ValueError("missing outputs: " + ", ".join(missing_outputs))
                 if not stdout.is_file():
@@ -663,12 +702,12 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
         tables[campaign] = rows
         if units[0]["kind"] == "startup":
             md += startup_tables(campaign, rows)
-        elif campaign in ("dc", "dc2", "dc3"):
+        elif units[0]["kind"] == "dc":
             md += dc_summary(rows, campaign)
-        elif campaign in ("inner2", "inner3"):
+        elif units[0]["kind"] == "inner":
             md += inner_summary(rows, campaign)
-        elif campaign == "p6loop":
-            md += ["## p6loop (enabled, startup resistor load)", "",
+        elif units[0]["kind"] == "rload_lg":
+            md += [f"## {campaign} (enabled, startup resistor load)", "",
                    "| Core | Rload (ohm) | VOUT (V) | PM at first crossing (deg) | PM / GM verdict | Late ripple (mVpp) |",
                    "|---|---:|---:|---:|---|---:|"]
             for r in rows:
@@ -680,13 +719,10 @@ def reduce(work: Path, record: str, campaigns: list[str]) -> None:
         else:
             md += lg_summary(rows, campaign)
     md += ["## Provenance", "", f"- PDK {json.loads((work / 'provenance.json').read_text())['pdk_version']}",
-           "- fleet jobs: " + "; ".join(jobs),
+           ("- local KLT reports: " if local else "- fleet jobs: ") + "; ".join(jobs),
            f"- staged manifest (sha256): {manifest}",
            "- netlists (sha256): " + "; ".join(
-               f"{n} {staged[n]}" for n in ("control.spice", "softstart_core.spice",
-                                            "softstart2_core.spice",
-                                               "softstart3_core.spice",
-                                            "softstart4_core.spice") if n in staged),
+               f"{n} {staged[n]}" for n in run.CORES.values() if n in staged),
            f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""),
            f"- units with unusable output: {len(unusable)}",
            *(f"  - {reason}" for reason in unusable), ""]
