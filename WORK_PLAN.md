@@ -7,12 +7,12 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-29T19:26:57Z (snapshot; compare against live labels)_
+_Generated: 2026-12-30T23:45:35Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#7**: spec: target specification and partial ratification of the reference interface (#1) *(held: champion merge-risk hold)*
+- **#7**: spec: target specification and partial ratification of the reference interface (#1) *(held: champion ratification hold)*
 
 ## Very Important
 
@@ -43,7 +43,6 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#1**: Take the draft target specification through EE and market review
-- **#5**: Design a soft start that also survives a quick off-and-on
 
 ## PRs Awaiting Review
 
@@ -55,18 +54,17 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides), and PRs marked `*(draft: not queued)*` are drafts the Champion queue skips.
 
-- **#7**: spec: target specification and partial ratification of the reference interface (#1) — closes #1 *(held: champion merge-risk hold)*
+- **#7**: spec: target specification and partial ratification of the reference interface (#1) — closes #1 *(held: champion ratification hold)*
 
 ## Proposed
 
 Issues carrying `loom:curated`.
 
 - **#1**: Take the draft target specification through EE and market review *(curated)*
-- **#5**: Design a soft start that also survives a quick off-and-on *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#14**: Remove the uncalled dc_metrics() function from the migrated DC parser *(hermit)*
+- **#23**: Pass the core name directly to the soft-start DC filename helper *(hermit)*
 
 ## Epics
 
@@ -80,11 +78,11 @@ _None._
 | Very important | 0 |
 | Important | 1 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 2 |
-| Held, no other bucket | 0 |
+| In Progress (`loom:building`) | 1 |
+| Held, no other bucket | 1 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 1 |
-| Curated | 2 |
+| Curated | 1 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
