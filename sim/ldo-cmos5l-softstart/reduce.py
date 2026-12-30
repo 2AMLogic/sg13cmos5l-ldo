@@ -293,7 +293,7 @@ def dc_values(text: str, names: tuple[str, ...]) -> dict:
 
 def dc_row(unit: dict, text: str) -> dict:
     vals = dc_values(text, ("v(outc)", "v(outs)", "iqc", "iqs", "ssr"))
-    if unit["core"] == "s5":
+    if unit["core"] in ("s5", "s6", "s7"):
         actual = dc_values(text, ("load_a",))["load_a"]
         if not math.isclose(actual, unit["load"], abs_tol=1e-12):
             raise ValueError(f"DC sweep ended at {actual:g} A, expected {unit['load']:g} A")
@@ -306,6 +306,14 @@ def dc_row(unit: dict, text: str) -> dict:
     }
     if not all(map(math.isfinite, measurements.values())):
         raise ValueError("DC measurement out of numeric range")
+    if unit["core"] == "s7":
+        endpoint = dc_values(text, ("fraction", "wrapped_load_a"))
+        if not math.isclose(endpoint["fraction"], 1.0, rel_tol=0, abs_tol=1e-12):
+            raise ValueError("DC continuation did not reach the ideal current sink")
+        if not math.isclose(endpoint["wrapped_load_a"], unit["load"], abs_tol=1e-12):
+            raise ValueError(f"wrapped load is {endpoint['wrapped_load_a']:g} A, expected {unit['load']:g} A")
+        measurements.update(control_load_a=actual, wrapped_load_a=endpoint["wrapped_load_a"],
+                            fraction=endpoint["fraction"])
     return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin")},
             "load_ma": unit["load"] * 1e3, **measurements}
 
@@ -328,18 +336,47 @@ def lg_rows(unit: dict, out: Path) -> list[dict]:
 PULSE_OP_TOL = 1e-3
 
 
-def rload_loop_row(unit: dict, stdout: Path) -> dict:
-    """Grade the single resistor-loaded trace using the PVT sweep's margins."""
-    vout = dc_values(stdout.read_text(errors="replace"), ("v(vout)",))["v(vout)"]
-    if not startup_eval.BAND_LO <= vout <= startup_eval.BAND_HI:
-        raise ValueError(f"out-of-band AC operating point ({vout:g} V)")
-    path = stdout.parent / "loopgain.dat"
+def checked_margins(path: Path) -> dict:
     with path.open() as f:
         rows = numeric_rows(f, ("frequency", "gain", "frequency", "phase"), path.name)
     # The staged sweep is dec 20, 1 Hz to 10 GHz. A partial sweep can omit a crossing.
     if len(rows) != 201 or any(f != scale or not math.isclose(f, 10**(i / 20), rel_tol=1e-7)
                                for i, (f, _, scale, _) in enumerate(rows)):
         raise ValueError("loopgain.dat: expected the complete 1 Hz to 10 GHz frequency grid")
+    return sweep_reduce.classify_margins(path)
+
+
+def matched_return_row(unit: dict, stdout: Path) -> dict:
+    bias = dc_values(stdout.read_text(errors="replace"),
+                     ("dc_load", "dc_vout", "v_load", "v_out", "i_load", "i_out"))
+    for key in ("dc_load", "v_load", "i_load"):
+        if not math.isclose(bias[key], unit["load"], abs_tol=1e-12):
+            raise ValueError(f"{key} is {bias[key]:g} A, expected {unit['load']:g} A")
+    for key in ("dc_vout", "v_out", "i_out"):
+        if not startup_eval.BAND_LO <= bias[key] <= startup_eval.BAND_HI:
+            raise ValueError(f"{key} outside the regulation band ({bias[key]:g} V)")
+        if abs(bias[key] - bias["dc_vout"]) > PULSE_OP_TOL:
+            raise ValueError(f"{key} differs from the DC continuation by over 1 mV")
+
+    margins = checked_margins(stdout.parent / "loopgain.dat")
+    pm, gm = margins["pm"], margins["gm"]
+    return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin", "esr")},
+            "load": f"{unit['load'] * 1e3:g}mA", "cout": f"{unit['cout'] * 1e6:g}uF",
+            **bias, "pm_min_deg": pm["value_deg"], "gm_db": gm["value_db"],
+            "dr0014_pm": pm["verdict"], "dr0014_gm": gm["verdict"],
+            "pm_reasons": " ".join(pm["reasons"]), "gm_reasons": " ".join(gm["reasons"]),
+            "crossings_0db": len(margins["zero_db_crossings"]),
+            "nyquist": margins["nyquist"]["class"], "ceiling_db": margins["ceiling"]["gain_db"],
+            "miss": int(pm["value_deg"] is None or pm["value_deg"] < sweep_reduce.PM_MIN
+                        or (gm["value_db"] is not None and gm["value_db"] < sweep_reduce.GM_MIN))}
+
+
+def rload_loop_row(unit: dict, stdout: Path) -> dict:
+    """Grade the single resistor-loaded trace using the PVT sweep's margins."""
+    vout = dc_values(stdout.read_text(errors="replace"), ("v(vout)",))["v(vout)"]
+    if not startup_eval.BAND_LO <= vout <= startup_eval.BAND_HI:
+        raise ValueError(f"out-of-band AC operating point ({vout:g} V)")
+    margins = checked_margins(stdout.parent / "loopgain.dat")
     pulse = stdout.parent / "pulse.dat"
     with pulse.open() as f:
         samples = numeric_rows(f, ("time", "vout"), pulse.name)
@@ -356,7 +393,6 @@ def rload_loop_row(unit: dict, stdout: Path) -> dict:
         window = v[bisect_left(t, start):bisect_left(t, stop)]
         return max(window) - min(window)
 
-    margins = sweep_reduce.classify_margins(path)
     # The all-crossing grader's list, which counts a crossing sampled at exactly
     # 0 dB. PM keeps the first-crossing convention: 180 deg plus unwrapped phase.
     crossings = margins["zero_db_crossings"]
@@ -517,11 +553,9 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
     out = [f"## {name}", ""]
     groups = {}
     for r in rows:
-        label = {"ss": "with soft start (candidate 1)", "c": "control (no soft start)",
-                 "s2": "with soft start (candidate 2)",
-                 "s3": "with soft start (candidate 3)",
-                 "s4": "with soft start (candidate 4)",
-                 "s5": "with soft start (candidate 5)"}[r["core"]]
+        core = r["core"]
+        number = "1" if core == "ss" else core[1:]
+        label = "control (no soft start)" if core == "c" else f"with soft start (candidate {number})"
         if r["css"] != 1.0:
             label += f", Css x {r['css']}"
         groups.setdefault(label, []).append(r)
@@ -620,10 +654,10 @@ def control_loopgain() -> list[dict]:
                 for r in csv.DictReader(f) if float(r["vin"]) == 3.30 and float(r["cc"]) == 1.0]
 
 
-def lg_summary(rows: list[dict], campaign: str = "lg") -> list[str]:
+def lg_summary(rows: list[dict], campaign: str = "lg", *, archived_control: bool = True) -> list[str]:
     md = [f"## {campaign} (loop gain, VIN 3.30 V, 45 corners x ESR 0/0.5 x 3 loads x 3 Cout)", ""]
     key = lambda r: tuple(r[k] for k in ("mos", "res", "temp", "esr", "load", "cout"))
-    if not any(r["core"] == "c" for r in rows):
+    if archived_control and not any(r["core"] == "c" for r in rows):
         rows = rows + control_loopgain()
         md += [f"- control rows from {CONTROL_LG.name} (PR #13), not re-run", ""]
     base = {key(r): r for r in rows if r["core"] == "c"}
@@ -686,6 +720,8 @@ def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -
                     rows.append(dc_row(unit, stdout.read_text(errors="replace")))
                 elif unit["kind"] == "inner":
                     rows.append(inner_row(unit, stdout))
+                elif unit["kind"] == "matched_return":
+                    rows.append(matched_return_row(unit, stdout))
                 elif unit["kind"] == "rload_lg":
                     rows.append(rload_loop_row(unit, stdout))
                 else:
@@ -717,7 +753,7 @@ def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -
                           f"{pm_text} | {r['pm_verdict']} / {r['gm_verdict']} | {1e3*r['after_pulse_pp_v']:.2f} |")
             md.append("")
         else:
-            md += lg_summary(rows, campaign)
+            md += lg_summary(rows, campaign, archived_control=units[0]["kind"] != "matched_return")
     md += ["## Provenance", "", f"- PDK {json.loads((work / 'provenance.json').read_text())['pdk_version']}",
            ("- local KLT reports: " if local else "- fleet jobs: ") + "; ".join(jobs),
            f"- staged manifest (sha256): {manifest}",

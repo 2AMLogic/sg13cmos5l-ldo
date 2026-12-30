@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,12 +46,14 @@ def _load(name: str, path: Path):
 sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
-CAMPAIGNS = ("seven", "quick", "css", "grid", "ext", "dc", "lg",
+CAMPAIGNS = ("return6", "return7", "seven", "quick", "css", "grid", "ext", "dc", "lg",
             "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop",
              "seven3", "quick3", "css3", "dc3", "lg3", "inner2", "inner3", "seven4", "quick4",
-             "seven5", "quick5", "css5", "inner5", "p6loop5", "p6return5", "grid5", "ext5", "dc5", "lg5")
+             *(f"{name}{n}" for n in (5, 6, 7) for name in
+               ("seven", "quick", "css", "inner", "p6loop", "p6return", "grid", "ext", "dc", "lg")))
 CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_core.spice",
-         "s3": "softstart3_core.spice", "s4": "softstart4_core.spice", "s5": "softstart5_core.spice"}
+         "s3": "softstart3_core.spice", "s4": "softstart4_core.spice", "s5": "softstart5_core.spice",
+         "s6": "softstart6_core.spice", "s7": "softstart7_core.spice"}
 #: Candidate cores keep the ramp node ``SSR`` in their traces; the control does
 #: not. Their capacitor-sweep netlists are ``<stem>_css<percent>.spice``.
 RAMP_CORES = tuple(core for core in CORES if core != "c")
@@ -129,44 +132,36 @@ def units(campaign: str) -> list[dict]:
             out.append(dict(p, id=f"{campaign}-{core}{tag}-{point_id(p)}", kind="startup",
                             core=core, profile=profile, css=css, late_ripple=late_ripple))
 
-    if campaign == "seven":
-        su(seven_points(), "ss")
-        su(seven_points(), "c")
-    elif campaign == "quick":
-        su(seven_points(), "ss", "off5us")
-        su(seven_points(), "c", "off5us")
-    elif campaign == "css":
+    if campaign not in CAMPAIGNS:
+        raise SystemExit(f"unknown campaign {campaign}")
+    name = campaign.rstrip("234567")
+    core = "ss" if name == campaign else "s" + campaign[-1]
+    if name in ("seven", "quick"):
+        profile = "off5us" if name == "quick" else "off2ms"
+        for measured in (core, "c"):
+            su(seven_points(), measured, profile, late_ripple=core not in ("ss", "s2"))
+    elif name == "css":
         for css in (0.8, 1.2):
-            su(seven_points(), "ss", css=css)
-    elif campaign == "seven2":
-        su(seven_points(), "s2")
-        su(seven_points(), "c")
-    elif campaign == "quick2":
-        su(seven_points(), "s2", "off5us")
-        su(seven_points(), "c", "off5us")
-    elif campaign in ("seven3", "quick3", "seven4", "quick4", "seven5", "quick5"):
-        profile = "off5us" if campaign.startswith("quick") else "off2ms"
-        for core in ("s" + campaign[-1], "c"):
-            su(seven_points(), core, profile, late_ripple=True)
-    elif campaign in ("css2", "css3", "css5"):
-        for css in (0.8, 1.2):
-            su(seven_points(), "s" + campaign[-1], css=css)
-    elif campaign in ("inner2", "inner3", "inner5"):
-        core = "s" + campaign[-1]
+            su(seven_points(), core, css=css)
+    elif name == "inner":
         out += [dict(p, id=f"{campaign}-{core}-{point_id(p)}", kind="inner", core=core)
                 for p in inner_points()]
-    elif campaign in ("p6loop", "p6loop5", "p6return5"):
+    elif name in ("p6loop", "p6return"):
         point = seven_points()[5]
-        for core in (P6_CORES if campaign == "p6loop" else ("c", "s5")):
-            out.append(dict(point, id=f"{campaign}-{core}-{point_id(point)}",
-                            core=core, kind="rload_lg", divider_injection=campaign == "p6return5"))
+        for measured in (P6_CORES if campaign == "p6loop" else ("c", core)):
+            out.append(dict(point, id=f"{campaign}-{measured}-{point_id(point)}",
+                            core=measured, kind="rload_lg", divider_injection=name == "p6return"))
     elif campaign in ("p6start", "p6quick"):
         for core in P6_CORES:
             su([seven_points()[5]], core, "off5us" if campaign == "p6quick" else "off2ms",
                late_ripple=True)
-    elif campaign in ("grid", "grid5", "ext", "ext5"):
-        points = grid_points() if campaign.startswith("grid") else ext_points()
-        su(points, "s5" if campaign.endswith("5") else "ss")
+    elif name in ("grid", "ext"):
+        points = grid_points() if name == "grid" else ext_points()
+        if campaign == "grid7":
+            # Tighter local truncation error control resolves the IBIAS Newton
+            # failure on the falling EN edge at ff/typ/-40 C, VIN 2.97 V.
+            points = [dict(p, trtol=3) for p in points]
+        su(points, core)
     elif campaign == "dc":
         for m in MOS:
             for r in RES:
@@ -177,8 +172,14 @@ def units(campaign: str) -> list[dict]:
                                               f"i{int(round(load * 1e3))}",
                                         "kind": "dc", "mos": m, "res": r, "temp": t,
                                         "vin": v, "load": load, "core": "ss"})
-    elif campaign in ("dc2", "dc3", "dc5"):
-        core = "s" + campaign[-1]
+    elif name == "return":
+        conditions = product(MOS, RES, TEMPS, sweep.LOADS, sweep.COUTS, sweep.ESRS)
+        for mos, res, temp, load, cout, esr in conditions:
+            p = dict(mos=mos, res=res, temp=temp, vin=3.30, load=load, cout=cout, esr=esr)
+            for measured in ("c", core):
+                out.append(dict(p, id=f"{campaign}-{measured}-{point_id(p)}",
+                                core=measured, kind="matched_return"))
+    elif name == "dc":
         for m in MOS:
             for r in RES:
                 for t in TEMPS:
@@ -188,8 +189,7 @@ def units(campaign: str) -> list[dict]:
                                                f"i{int(round(load * 1e3))}",
                                         "kind": "dc", "mos": m, "res": r, "temp": t,
                                         "vin": v, "load": load, "core": core})
-    elif campaign in ("lg2", "lg3", "lg5"):
-        core = "s" + campaign[-1]
+    elif name == "lg" and core != "ss":
         for m in MOS:
             for r in RES:
                 for t in TEMPS:
@@ -231,6 +231,30 @@ def fill(template: str, fields: dict) -> str:
     return text
 
 
+def divider_probe(core: str, netlist: Path) -> dict[str, str]:
+    body = sweep.subckt_body(netlist, "ldo_core_cmos5l")
+    original, = [line for line in body if line.startswith("XRtop VOUT FB ")]
+    body[body.index(original)] = original.replace("XRtop VOUT ", "XRtop DIVIN ")
+    if core in ("s6", "s7"):
+        # Both additional output-sensing paths belong behind the break.
+        kick_input = "XMt KDRV ENI VOUT " if core == "s6" else "XMcaplim KCL VREF VOUT "
+        for prefix in ("XCff VOUT FB ", kick_input):
+            branch, = [line for line in body if line.startswith(prefix)]
+            body[body.index(branch)] = branch.replace(" VOUT ", " DIVIN ")
+    body.extend(["Vbreak VOUT PROBE 0 ac 1", "Vsense PROBE DIVIN 0",
+                 "Iinj 0 PROBE dc 0 ac 0"])
+
+    # Sample both terminal ratios at the divider top. Their combined
+    # return ratio includes the impedances on both sides of the break.
+    ratio = f"""let tv = -v(vout)/v(divin)
+alter @vbreak[acmag] = 0
+alter @iinj[acmag] = 1
+{sweep.LG_AC}
+let ti = -i(vbreak)/i(vsense)
+let lg = (ac1.tv * ti - 1)/(ac1.tv + ti + 2)"""
+    return {"CORE_BODY": "\n".join(body), "RETURN_RATIO": ratio}
+
+
 def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
     if unit["kind"] == "lg":
         text, outputs = sweep.render(
@@ -249,7 +273,7 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
         fields["WRAPPED_LOAD"] = f"Ils OUTS 0 dc {load}"
         fields["SOLVE"] = (f"op\nlet iqc = -i(vinc) - {load}\nlet iqs = -i(vins) - {load}"
                            "\nlet ssr = v(xs.ssr)")
-        if unit["core"] == "s5":
+        if unit["core"] in ("s5", "s6"):
             # Continue both ideal loads from zero. Direct 50 mA OP can
             # converge off the regulating branch, even on the bare core.
             fields["CONTROL_LOAD"] = "Vload loadset 0 0\nGlc OUTC 0 loadset 0 1"
@@ -264,11 +288,33 @@ let iqc = -dc1.i(vinc)[dc1.last] - load_a
 let iqs = -dc1.i(vins)[dc1.last] - load_a
 let ssr = dc1.v(xs.ssr)[dc1.last]
 print load_a"""
+        elif unit["core"] == "s7":
+            # At fraction zero each load is a resistor sized for the requested
+            # current at 1.8 V. At one it is the ideal independent current sink.
+            # This path avoids the spurious DC branch on the climb from 0 mA.
+            def load_branch(node, suffix):
+                return (f"Vtest{suffix} {node} L{suffix} 0\n"
+                        f"Bload{suffix} L{suffix} 0 I={load}*(v(blend)+(1-v(blend))*v({node})/1.8)")
+
+            fields["CONTROL_LOAD"] = "Vblend blend 0 1\n" + load_branch("OUTC", "c")
+            fields["WRAPPED_LOAD"] = load_branch("OUTS", "s")
+            fields["SOLVE"] = """dc Vblend 0 1 0.1
+let last = length(v(blend)) - 1
+setplot new
+let fraction = dc1.v(blend)[dc1.last]
+let load_a = dc1.i(vtestc)[dc1.last]
+let wrapped_load_a = dc1.i(vtests)[dc1.last]
+let v(outc) = dc1.v(outc)[dc1.last]
+let v(outs) = dc1.v(outs)[dc1.last]
+let iqc = -dc1.i(vinc)[dc1.last] - load_a
+let iqs = -dc1.i(vins)[dc1.last] - wrapped_load_a
+let ssr = dc1.v(xs.ssr)[dc1.last]
+print load_a wrapped_load_a fraction"""
         fields["SSNL"] = renamed(unit)
         # Initial guesses only. The ideal current sinks give Newton a
         # nonregulating solution at the cold heavy-load corner without them.
         fields["OP_SETUP"] = ""
-        if unit["core"] in ("s2", "s3", "s5"):
+        if unit["core"] in ("s2", "s3", "s5", "s6", "s7"):
             bias = unit["vin"] - 1.0
             # Resolve the small difference between two currents of order 50 mA.
             fields["OP_SETUP"] = (
@@ -283,23 +329,24 @@ print load_a"""
         "COUT": repr(unit["cout"]),
         **sweep.esr_fields(unit["esr"]),
     })
+    if unit["kind"] == "matched_return":
+        nodes = ["vout", "fb", "fbm", "eaout", "ibias", "xamp.g1", "xamp.n1",
+                 "xamp.tail", "xamp.mz", "xamp.enb"]
+        if unit["core"] in ("s6", "s7"):
+            nodes += ["ssr", "ssrbias", "kdrv", "renb", "eni", "xamp.zs", "xamp.zsm"]
+        if unit["core"] == "s7":
+            nodes.append("kcl")
+        fields.update(divider_probe(unit["core"], work / fields["NETLIST"]))
+        fields.update(LOAD=repr(load), AC=sweep.LG_AC,
+                      SEEDS="\n".join(f".param seed{i}=0\n.nodeset v({n})={{seed{i}}}"
+                                      for i, n in enumerate(nodes)),
+                      SET_SEEDS="\n".join(f"let seed = v({n})[last]\nalterparam seed{i} = $&seed"
+                                          for i, n in enumerate(nodes)))
+        return fill("matched_return.spice.tmpl", fields), ["loopgain.dat"]
     if unit["kind"] == "rload_lg":
         fields["AC"] = sweep.LG_AC
         if unit.get("divider_injection"):
-            body = sweep.subckt_body(work / fields["NETLIST"], "ldo_core_cmos5l")
-            original, = [line for line in body if line.startswith("XRtop VOUT FB ")]
-            body[body.index(original)] = original.replace("XRtop VOUT ", "XRtop DIVIN ")
-            body.extend(["Vbreak VOUT PROBE 0 ac 1", "Vsense PROBE DIVIN 0",
-                         "Iinj 0 PROBE dc 0 ac 0"])
-            fields["CORE_BODY"] = "\n".join(body)
-            # Sample both terminal ratios at the divider top. Their combined
-            # return ratio includes the impedances on both sides of the break.
-            fields["RETURN_RATIO"] = f"""let tv = -v(vout)/v(divin)
-alter @vbreak[acmag] = 0
-alter @iinj[acmag] = 1
-{sweep.LG_AC}
-let ti = -i(vbreak)/i(vsense)
-let lg = (ac1.tv * ti - 1)/(ac1.tv + ti + 2)"""
+            fields.update(divider_probe(unit["core"], work / fields["NETLIST"]))
         else:
             fields["CORE_BODY"] = sweep.core_body(work / fields["NETLIST"])
             fields["RETURN_RATIO"] = "let lg = -v(fb)/v(fbamp)"
@@ -307,12 +354,19 @@ let lg = (ac1.tv * ti - 1)/(ac1.tv + ti + 2)"""
     if unit["kind"] == "inner":
         body = sweep.core_body(work / inner_netlist(unit["core"])).splitlines()
         body[body.index("Vbreak FB FBAMP 0 ac 1")] = "Lopen FB FBAMP 1e9\nCopen FBAMP 0 1"
+        if unit["core"] in ("s6", "s7"):
+            # The switched kick cap also couples VOUT to the ramp input when
+            # enabled. Open both external feedback paths for the inner-loop AC.
+            amp, = [line for line in body if line.startswith("Xamp FBAMP VREF SSR ")]
+            body[body.index(amp)] = amp.replace(" VREF SSR ", " VREF SSRAMP ")
+            body.extend(["Lramp SSR SSRAMP 1e9", "Cramp SSRAMP 0 1"])
         fields.update({"NETLIST": inner_netlist(unit["core"]),
                        "CORE_BODY": "\n".join(body), "AC": INNER_AC})
         return fill("inner_loopgain.spice.tmpl", fields), list(INNER_OUTPUTS)
     pwl, tstop = PROFILES[unit["profile"]]
     fields.update({
         "LOADNOTE": f"{load * 1e3:g} mA",
+        "TRTOL": f" trtol={unit['trtol']}" if "trtol" in unit else "",
         "ENPWL": pwl.replace("V", f"{unit['vin']:.2f}"), "TSTOP": tstop, "DT": unit["dt"],
         "SSR": "v(xtop.ssr)" if unit["core"] in RAMP_CORES else "",
     })
@@ -365,9 +419,18 @@ def stage(work: Path, campaigns: list[str]) -> None:
         (work / sub).mkdir(parents=True, exist_ok=True)
         for source in files:
             shutil.copyfile(source, work / sub / source.name)
-    for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2),
-                       ("s3", gen_softstart.generate3), ("s4", gen_softstart.generate4),
-                       ("s5", gen_softstart.generate5)):
+    # Keep the historical manifests reproducible. Stage the two newer cores
+    # independently so each run identifies its own wrapper and bare control.
+    generators = {}
+    if any(not campaign.endswith(("6", "7")) for campaign in campaigns):
+        generators.update(ss=gen_softstart.generate, s2=gen_softstart.generate2,
+                          s3=gen_softstart.generate3, s4=gen_softstart.generate4,
+                          s5=gen_softstart.generate5)
+    if any(campaign.endswith("6") for campaign in campaigns):
+        generators["s6"] = gen_softstart.generate6
+    if any(campaign.endswith("7") for campaign in campaigns):
+        generators["s7"] = gen_softstart.generate7
+    for core, make in generators.items():
         committed = (HERE / CORES[core]).read_text()
         if committed != make():
             raise SystemExit(f"{CORES[core]} is stale: run gen_softstart.py")
@@ -379,9 +442,11 @@ def stage(work: Path, campaigns: list[str]) -> None:
     shutil.copyfile(gen_softstart.NETLIST, work / "control.spice")
     for css in (0.8, 1.2):
         # Value sweep of the MoM capacitor: it has no corner models.
-        for core, make in (("ss", gen_softstart.generate), ("s2", gen_softstart.generate2),
-                           ("s3", gen_softstart.generate3), ("s5", gen_softstart.generate5)):
-            nominal = gen_softstart.CSS_SIDE5 if core == "s5" else gen_softstart.CSS_SIDE
+        for core, make in generators.items():
+            if core == "s4":
+                continue  # No candidate-4 capacitor campaign.
+            nominal = {"s5": gen_softstart.CSS_SIDE5, "s6": gen_softstart.CSS_SIDE5,
+                       "s7": gen_softstart.CSS_SIDE7}.get(core, gen_softstart.CSS_SIDE)
             side = nominal * css ** 0.5
             (work / f"{STEMS[core]}_css{int(round(css * 100))}.spice").write_text(make(side))
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]

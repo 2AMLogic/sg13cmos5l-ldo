@@ -150,10 +150,58 @@ def generate5(css_side: float = CSS_SIDE5) -> str:
     return once(generate4(css_side), reset_pmos, "")
 
 
+def generate6(css_side: float = CSS_SIDE5) -> str:
+    """Buffer the shutdown clamps and kick SSR in proportion to residual VOUT."""
+    core = generate5(css_side)
+    core = once(core, "XMen EAOUT EN ", "XMen EAOUT ENI ")
+    core = once(core, "XMbdis IBIAS EN ", "XMbdis IBIAS ENI ")
+    core = once(core, "XMssswn FB", """\
+XMssbufp ENI RENB VIN VIN sg13_hv_pmos w=2u l=0.5u ng=1 m=1 mm_ok=1
+XMssbufn ENI RENB VSS VSS sg13_hv_nmos w=2u l=0.5u ng=1 m=1 mm_ok=1
+XMssswn FB""")
+    # Switch the kick capacitor's bottom plate from ground to the output.
+    # A discharged output gets almost no kick, a charged output wakes the pass FET.
+    core = once(core, "XCk EN SSR cap_cmomi w=4.7e-06 l=4.7e-06", """\
+XMt KDRV ENI VOUT VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XMg KDRV RENB VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XCk KDRV SSR cap_cmomi w=12u l=12u""")
+    core = once(core, "XCsb SSRBIAS VIN cap_cmomi w=3.05175e-05 l=3.05175e-05",
+                "XCsb SSRBIAS VIN cap_cmomi w=53u l=53u")
+    return once(core, "XRtop VOUT FB", """\
+XCff VOUT FB cap_cmomi w=100u l=100u mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XRtop VOUT FB""")
+
+
+CSS_SIDE7 = 40e-6
+
+
+def generate7(css_side: float = CSS_SIDE7) -> str:
+    """Limit the residual-output kick, drain off-state leakage and retune compensation."""
+    core = generate6(css_side)
+    # Resize the ramp and its mirror together so the disabled ramp tracks FB
+    # faster while the charging current still gives the intended start time.
+    core = once(core, "XMssi SSR SSRBIAS VIN VIN sg13_hv_pmos w=0.5u l=20u",
+                "XMssi SSR SSRBIAS VIN VIN sg13_hv_pmos w=0.5u l=44u")
+    core = once(core, "XCk KDRV SSR cap_cmomi w=12u l=12u",
+                "XCk KDRV SSR cap_cmomi w=8u l=8u")
+    core = once(core, "XMt KDRV ENI VOUT ", """\
+XMcaplim KCL VREF VOUT VSS sg13_hv_nmos w=5u l=0.5u ng=1 m=1 mm_ok=1
+XMt KDRV ENI KCL """)
+    core = once(core, "XRtop VOUT FB ", """\
+XMoff VOUT RENB VSS VSS sg13_hv_nmos w=0.5u l=20u ng=1 m=1 mm_ok=1
+XRtop VOUT FB """)
+    core = once(core, "XCff VOUT FB cap_cmomi w=100u l=100u",
+                "XCff VOUT FB cap_cmomi w=20u l=20u")
+    return once(core, "XMsns ZS OUT VDD VDD sg13_hv_pmos w=0.5u l=1.4u",
+                "XMsns ZS OUT VDD VDD sg13_hv_pmos w=0.5u l=4.7u")
+
+
 if __name__ == "__main__":
     (HERE / "softstart_core.spice").write_text(generate())
     (HERE / "softstart2_core.spice").write_text(generate2())
     (HERE / "softstart3_core.spice").write_text(generate3())
     (HERE / "softstart4_core.spice").write_text(generate4())
     (HERE / "softstart5_core.spice").write_text(generate5())
+    (HERE / "softstart6_core.spice").write_text(generate6())
+    (HERE / "softstart7_core.spice").write_text(generate7())
     sys.exit(0)

@@ -11,3 +11,5 @@ Ratified specification and decision records. No specification is ratified yet
 | [DR-0005](decision-records/DR-0005-soft-start-slow-bias-kick.md) | Soft start with a slow-start bias and an enable kick (test-only, proposed) |
 | [DR-0006](decision-records/DR-0006-soft-start-point-six.md) | Point-6 startup and enabled-loop comparison under a 36 Ω load, with candidate 2 settled DC results (proposed) |
 | [DR-0009](decision-records/DR-0009-soft-start-nmos-reset.md) | Candidate 5 quick re-enable, loop return ratio and full startup sweep (test-only, proposed) |
+| [DR-0010](decision-records/DR-0010-soft-start-output-kick.md) | Output-dependent startup kick and matched divider return ratios (test-only, proposed) |
+| [DR-0011](decision-records/DR-0011-soft-start-limited-kick.md) | Limited re-enable kick, off-state discharge and retuned loop compensation (test-only, proposed) |

@@ -1,0 +1,44 @@
+* Enabled divider return ratio at a constant load current, @@ID@@
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" cap_typ
+.options temp=@@TEMP@@ tnom=27 reltol=1e-6
+.include "@@NETLIST@@"
+
+Vin VIN 0 dc @@VIN@@
+Vref VREF 0 dc 1.2
+Ibias IBIAS 0 dc 2u
+Ven EN VIN dc 0
+Vgnd VSS 0 dc 0
+Vload LOADSET 0 dc @@LOAD@@
+Gload VOUT 0 LOADSET 0 1
+Cout VOUT @@COUT_BOTTOM@@ @@COUT@@
+@@ESR_LINE@@
+@@CORE_BODY@@
+@@SEEDS@@
+
+.control
+set num_threads=1
+set numdgt=15
+@@OSDI@@
+* Continue the load from zero. The final solution seeds both AC solves.
+dc Vload 0 @@LOAD@@ 0.001
+let last = length(v(loadset)) - 1
+let dc_load = v(loadset)[last]
+let dc_vout = v(vout)[last]
+print dc_load dc_vout
+@@SET_SEEDS@@
+reset
+set keepopinfo
+@@AC@@
+@@RETURN_RATIO@@
+let v_load = op1.v(loadset)
+let v_out = op1.v(vout)
+let i_load = op2.v(loadset)
+let i_out = op2.v(vout)
+print v_load v_out i_load i_out
+let lg_db = db(lg)
+let lg_deg = ph(lg)*180/3.14159265358979
+wrdata loopgain.dat lg_db lg_deg
+.endc
+.end

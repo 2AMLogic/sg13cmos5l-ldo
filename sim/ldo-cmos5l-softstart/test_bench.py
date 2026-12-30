@@ -277,6 +277,90 @@ class Candidate5(unittest.TestCase):
                 self.assertEqual(outputs, ["loopgain.dat", "pulse.dat"])
 
 
+class Candidate6(unittest.TestCase):
+    def test_campaigns_measure_same_conditions_as_candidate_five(self):
+        for campaign in (c[:-1] + "6" for c in run.CAMPAIGNS if c.endswith("5")):
+            with self.subTest(campaign=campaign):
+                new = run.units(campaign)
+                old = run.units(campaign[:-1] + "5")
+                self.assertEqual(len(new), len(old))
+                for before, after in zip(old, new):
+                    self.assertEqual(after, dict(
+                        before, core=before["core"].replace("s5", "s6"),
+                        id=before["id"].replace(campaign[:-1] + "5-", campaign + "-")
+                                       .replace("-s5-", "-s6-")))
+
+    def test_return_ratio_pairs_both_circuits_at_the_current_sink_points(self):
+        units = run.units("return6")
+        self.assertEqual(len(units), 1620)
+        self.assertEqual(len({u["id"] for u in units}), 1620)
+        candidate = {run.point_id(u) for u in units if u["core"] == "s6"}
+        self.assertEqual(len(candidate), 810)
+        self.assertEqual(candidate, {run.point_id(u) for u in units if u["core"] == "c"})
+
+    def test_return_ratio_requires_regulation_for_both_injections(self):
+        values = "dc_load = 0\nv_load = 0\ni_load = 0\ndc_vout = 1.8\nv_out = 1.8\ni_out = -0.1\n"
+        with tempfile.TemporaryDirectory() as root:
+            stdout = Path(root) / "stdout"
+            stdout.write_text(values)
+            with self.assertRaisesRegex(ValueError, "i_out outside"):
+                reduce.matched_return_row(unit("return6"), stdout)
+
+    def test_loop_breaks_include_output_coupled_kick(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            netlist = run.gen_softstart.generate6()
+            (work / run.CORES["s6"]).write_text(netlist)
+            (work / run.inner_netlist("s6")).write_text(run.inner_break(netlist))
+            outer, _ = run.render(unit("p6return6", 1), work, mock.Mock(osdi=[]))
+            for line in ("XMpass VOUT EAOUT ", "XRtop DIVIN FB ", "XCff DIVIN FB ",
+                         "XMt KDRV ENI DIVIN ", "Rload VOUT 0 36"):
+                self.assertIn(line, outer)
+            inner, _ = run.render(unit("inner6"), work, mock.Mock(osdi=[]))
+            for line in ("Xamp FBAMP VREF SSRAMP ", "Lopen FB FBAMP", "Lramp SSR SSRAMP"):
+                self.assertIn(line, inner)
+
+
+class Candidate7(unittest.TestCase):
+    def test_matches_candidate_six_conditions(self):
+        for old_name in (c for c in run.CAMPAIGNS if c.endswith("6")):
+            new_name = old_name[:-1] + "7"
+            pairs = zip(run.units(old_name), run.units(new_name), strict=True)
+            for old, new in pairs:
+                if new_name == "grid7":
+                    old = dict(old, trtol=3)
+                self.assertEqual(new, dict(old, core=old["core"].replace("s6", "s7"),
+                                           id=old["id"].replace(old_name + "-", new_name + "-")
+                                                       .replace("-s6-", "-s7-")))
+
+    def test_dc_continuation_reaches_ideal_current_on_both_circuits(self):
+        heavy = unit("dc7", 1)
+        values = dc_text(24e-6) + "load_a = 0.05\n"
+        result = reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.05\n")
+        self.assertEqual((result["control_load_a"], result["wrapped_load_a"], result["fraction"]),
+                         (0.05, 0.05, 1.0))
+        with self.assertRaisesRegex(ValueError, "ideal current sink"):
+            reduce.dc_row(heavy, values + "fraction = 0.9\nwrapped_load_a = 0.05\n")
+        with self.assertRaisesRegex(ValueError, "wrapped load"):
+            reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.049\n")
+
+    def test_return_break_routes_kick_sensor_but_keeps_output_bleeder_attached(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            netlist = run.gen_softstart.generate7()
+            (work / run.CORES["s7"]).write_text(netlist)
+            for campaign in ("p6return7", "return7"):
+                deck, _ = run.render(unit(campaign, 1), work, mock.Mock(osdi=[]))
+                for line in ("XMcaplim KCL VREF DIVIN ", "XMt KDRV ENI KCL ",
+                             "XCff DIVIN FB ", "XRtop DIVIN FB ", "XMoff VOUT RENB ",
+                             "XMpass VOUT EAOUT "):
+                    self.assertIn(line, deck)
+            (work / run.inner_netlist("s7")).write_text(run.inner_break(netlist))
+            deck, _ = run.render(unit("inner7"), work, mock.Mock(osdi=[]))
+            self.assertIn("Xamp FBAMP VREF SSRAMP ", deck)
+            self.assertIn("Lramp SSR SSRAMP", deck)
+
+
 class PointSix(unittest.TestCase):
     def test_matched_decks_use_the_startup_output_network(self):
         pdk = mock.Mock(osdi=[])
