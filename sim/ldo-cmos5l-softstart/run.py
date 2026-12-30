@@ -273,7 +273,7 @@ def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
         fields["WRAPPED_LOAD"] = f"Ils OUTS 0 dc {load}"
         fields["SOLVE"] = (f"op\nlet iqc = -i(vinc) - {load}\nlet iqs = -i(vins) - {load}"
                            "\nlet ssr = v(xs.ssr)")
-        if unit["core"] in ("s5", "s6", "s7"):
+        if unit["core"] in ("s5", "s6"):
             # Continue both ideal loads from zero. Direct 50 mA OP can
             # converge off the regulating branch, even on the bare core.
             fields["CONTROL_LOAD"] = "Vload loadset 0 0\nGlc OUTC 0 loadset 0 1"
@@ -288,6 +288,28 @@ let iqc = -dc1.i(vinc)[dc1.last] - load_a
 let iqs = -dc1.i(vins)[dc1.last] - load_a
 let ssr = dc1.v(xs.ssr)[dc1.last]
 print load_a"""
+        elif unit["core"] == "s7":
+            # At fraction zero each load is a resistor sized for the requested
+            # current at 1.8 V. At one it is the ideal independent current sink.
+            # This path avoids the spurious DC branch on the climb from 0 mA.
+            def load_branch(node, suffix):
+                return (f"Vtest{suffix} {node} L{suffix} 0\n"
+                        f"Bload{suffix} L{suffix} 0 I={load}*(v(blend)+(1-v(blend))*v({node})/1.8)")
+
+            fields["CONTROL_LOAD"] = "Vblend blend 0 1\n" + load_branch("OUTC", "c")
+            fields["WRAPPED_LOAD"] = load_branch("OUTS", "s")
+            fields["SOLVE"] = """dc Vblend 0 1 0.1
+let last = length(v(blend)) - 1
+setplot new
+let fraction = dc1.v(blend)[dc1.last]
+let load_a = dc1.i(vtestc)[dc1.last]
+let wrapped_load_a = dc1.i(vtests)[dc1.last]
+let v(outc) = dc1.v(outc)[dc1.last]
+let v(outs) = dc1.v(outs)[dc1.last]
+let iqc = -dc1.i(vinc)[dc1.last] - load_a
+let iqs = -dc1.i(vins)[dc1.last] - wrapped_load_a
+let ssr = dc1.v(xs.ssr)[dc1.last]
+print load_a wrapped_load_a fraction"""
         fields["SSNL"] = renamed(unit)
         # Initial guesses only. The ideal current sinks give Newton a
         # nonregulating solution at the cold heavy-load corner without them.

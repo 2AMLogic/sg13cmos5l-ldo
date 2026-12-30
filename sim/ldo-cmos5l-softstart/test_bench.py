@@ -333,6 +333,15 @@ class Candidate7(unittest.TestCase):
                                            id=old["id"].replace(old_name + "-", new_name + "-")
                                                        .replace("-s6-", "-s7-")))
 
+    def test_dc_continuation_reaches_ideal_current_on_both_circuits(self):
+        heavy = unit("dc7", 1)
+        values = dc_text(24e-6) + "load_a = 0.05\n"
+        reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.05\n")
+        with self.assertRaisesRegex(ValueError, "ideal current sink"):
+            reduce.dc_row(heavy, values + "fraction = 0.9\nwrapped_load_a = 0.05\n")
+        with self.assertRaisesRegex(ValueError, "wrapped load"):
+            reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.049\n")
+
     def test_return_break_routes_kick_sensor_but_keeps_output_bleeder_attached(self):
         with tempfile.TemporaryDirectory() as root:
             work = Path(root)

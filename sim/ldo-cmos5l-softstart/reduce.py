@@ -306,6 +306,12 @@ def dc_row(unit: dict, text: str) -> dict:
     }
     if not all(map(math.isfinite, measurements.values())):
         raise ValueError("DC measurement out of numeric range")
+    if unit["core"] == "s7":
+        endpoint = dc_values(text, ("fraction", "wrapped_load_a"))
+        if not math.isclose(endpoint["fraction"], 1.0, rel_tol=0, abs_tol=1e-12):
+            raise ValueError("DC continuation did not reach the ideal current sink")
+        if not math.isclose(endpoint["wrapped_load_a"], unit["load"], abs_tol=1e-12):
+            raise ValueError(f"wrapped load is {endpoint['wrapped_load_a']:g} A, expected {unit['load']:g} A")
     return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin")},
             "load_ma": unit["load"] * 1e3, **measurements}
 
