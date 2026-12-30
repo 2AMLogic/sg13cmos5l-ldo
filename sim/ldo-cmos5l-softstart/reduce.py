@@ -293,7 +293,7 @@ def dc_values(text: str, names: tuple[str, ...]) -> dict:
 
 def dc_row(unit: dict, text: str) -> dict:
     vals = dc_values(text, ("v(outc)", "v(outs)", "iqc", "iqs", "ssr"))
-    if unit["core"] == "s5":
+    if unit["core"] in ("s5", "s6"):
         actual = dc_values(text, ("load_a",))["load_a"]
         if not math.isclose(actual, unit["load"], abs_tol=1e-12):
             raise ValueError(f"DC sweep ended at {actual:g} A, expected {unit['load']:g} A")
@@ -517,11 +517,9 @@ def startup_tables(name: str, rows: list[dict]) -> list[str]:
     out = [f"## {name}", ""]
     groups = {}
     for r in rows:
-        label = {"ss": "with soft start (candidate 1)", "c": "control (no soft start)",
-                 "s2": "with soft start (candidate 2)",
-                 "s3": "with soft start (candidate 3)",
-                 "s4": "with soft start (candidate 4)",
-                 "s5": "with soft start (candidate 5)"}[r["core"]]
+        core = r["core"]
+        number = "1" if core == "ss" else core[1:]
+        label = "control (no soft start)" if core == "c" else f"with soft start (candidate {number})"
         if r["css"] != 1.0:
             label += f", Css x {r['css']}"
         groups.setdefault(label, []).append(r)

@@ -277,6 +277,34 @@ class Candidate5(unittest.TestCase):
                 self.assertEqual(outputs, ["loopgain.dat", "pulse.dat"])
 
 
+class Candidate6(unittest.TestCase):
+    def test_campaigns_measure_same_conditions_as_candidate_five(self):
+        for campaign in (c for c in run.CAMPAIGNS if c.endswith("6")):
+            with self.subTest(campaign=campaign):
+                new = run.units(campaign)
+                old = run.units(campaign[:-1] + "5")
+                self.assertEqual(len(new), len(old))
+                for before, after in zip(old, new):
+                    self.assertEqual(after, dict(
+                        before, core=before["core"].replace("s5", "s6"),
+                        id=before["id"].replace(campaign[:-1] + "5-", campaign + "-")
+                                       .replace("-s5-", "-s6-")))
+
+    def test_loop_breaks_include_output_coupled_kick(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            netlist = run.gen_softstart.generate6()
+            (work / run.CORES["s6"]).write_text(netlist)
+            (work / run.inner_netlist("s6")).write_text(run.inner_break(netlist))
+            outer, _ = run.render(unit("p6return6", 1), work, mock.Mock(osdi=[]))
+            for line in ("XMpass VOUT EAOUT ", "XRtop DIVIN FB ", "XCff DIVIN FB ",
+                         "XMt KDRV ENI DIVIN ", "Rload VOUT 0 36"):
+                self.assertIn(line, outer)
+            inner, _ = run.render(unit("inner6"), work, mock.Mock(osdi=[]))
+            for line in ("Xamp FBAMP VREF SSRAMP ", "Lopen FB FBAMP", "Lramp SSR SSRAMP"):
+                self.assertIn(line, inner)
+
+
 class PointSix(unittest.TestCase):
     def test_matched_decks_use_the_startup_output_network(self):
         pdk = mock.Mock(osdi=[])
