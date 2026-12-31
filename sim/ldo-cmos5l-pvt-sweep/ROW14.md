@@ -1,8 +1,79 @@
 # Row 14 stability evidence (issue #27)
 
-## Gate-clamped core after integrating main
+## Production circuit
 
-The production schematic and netlists use the #36 gate-clamped core. The
+The gate-clamped two-stage amplifier uses AC-coupled feedback through a split
+NMOS mirror. The pass gate drives one auxiliary gate and VIN drives the
+corresponding gate on the other leg. At DC each gate returns to the mirror
+bias. The wider PMOS input pair and larger tail current give the amplifier
+more drive during a load step. The Cdiv bypass across Rtop supplies phase
+lead. All capacitor instances use integer multiplicities.
+
+| On-chip capacitor widths | Pass | Miss | Unresolved | Invalid | Worst PM | Worst GM |
+|---|---:|---:|---:|---:|---:|---:|
+| [0.8×](records/20261231-doctor38-mirror-cc080.row14/20261231-doctor38-mirror-cc080.row14.md) | 2396 | 19 | 15 | 0 | 44.06° | 11.87 dB |
+| [Nominal](records/20261231-doctor38-mirror.row14/20261231-doctor38-mirror.row14.md) | 2430 | 0 | 0 | 0 | 48.34° | 11.69 dB |
+| [1.2×](records/20261231-doctor38-mirror-cc120.row14/20261231-doctor38-mirror-cc120.row14.md) | 2430 | 0 | 0 | 0 | 51.49° | 11.47 dB |
+
+The nominal grid includes 135 corners at each load, capacitance and ESR.
+All 405 cases at 0.33 µF and zero ESR pass, as do the two additional 15
+and 22 mA cases. The regulator-loop sweep covers 0.01 Hz to 100 MHz. The
+local-loop sweep opens Mn3's gate, checks its DC operating point against
+the outer bench, and covers 0.01 Hz to 1 GHz at 50 samples per decade.
+With a 100 MHz local ceiling, 18 no-load cases at FF/WCS and 125 °C had
+a local gain minimum in the final decade. Extending every local trace by
+one decade retains those samples and grades all crossings and the new
+100 MHz–1 GHz upper bound. Each nominal point has 501 outer and 551 local
+samples in the trace archive. For sweeps run in overlapping segments, the
+operating-point rows matched and the gain and phase agreed at 100 MHz.
+
+The [side screen](records/20261231-doctor38-production.row14-side/20261231-doctor38-production.row14-side.md) compares the generated production netlist
+with the byte-identical gate-clamped base at `51cf252`. Each column uses
+135 PVT/supply corners.
+
+| Measurement | Base | Repaired |
+|---|---:|---:|
+| Worst DC load shift, 0–50 mA | 0.43 mV | 0.49 mV |
+| Worst peak load-step excursion | 136.9 mV | 79.2 mV |
+| Steps outside the ±1% recovery window | 81/810 | 0/810 |
+| Minimum 1 kHz / 100 kHz PSRR, all loads | 53.70 / 27.68 dB | 59.83 / 22.70 dB |
+| Maximum enabled / shutdown current | 28.897 / 2.26 µA | 28.672 / 2.26 µA |
+
+The 49.95→50 mA kick at TT/Typ, 27 °C, 3.30 V, 0.33 µF and zero ESR
+settled at 1.800090 V at both maximum timesteps. The side screen still
+finds gate stress up to 3.662 V and enable overshoot up to
+2.102 V. Rows 1 and 13 remain open.
+
+Area is a material cost. The two 240-stripe damping resistors each use
+0.5 µm × 380 µm straight segments, together 0.0912 mm² of resistor
+stripes before bends and spacing. Macro area, extracted parasitics and
+mismatch remain unverified.
+
+### Replay
+
+Use ngspice 47 and the SG13CMOS5L PDK at `f7bca326`. Build the four OSDI
+models using the [simulation setup](../README.md). From a clean checkout:
+
+```bash
+source sim/env.sh
+cd sim/ldo-cmos5l-pvt-sweep
+work=$(mktemp -d)
+for scale in 1.0 0.8 1.2; do
+    python3 row14.py local "$work/loop-$scale" --cc "$scale"
+    if [ "$scale" = 1.0 ]; then
+        python3 row14_kick.py "$work/loop-$scale"
+        python3 row14.py reduce "$work/loop-$scale" "replay-$scale"
+    else
+        python3 row14.py reduce "$work/loop-$scale" "replay-$scale" --no-traces
+    fi
+done
+python3 row14_side.py local "$work/side" --clamped-baseline
+python3 row14_side.py reduce "$work/side" replay --check-reviewed-rows
+```
+
+## Archived gate-clamped core at `1ada6f5`
+
+At that reviewed head the production schematic and netlists matched the #36 gate-clamped core. The
 inner-loop bench opens the second-stage NMOS gate and leaves its drain at N3D
 with Rclamp between N3D and the pass gate. An unexcited replica provides the
 DC feedback voltage. At each point the reducer checks the load and compares
@@ -41,8 +112,8 @@ The [trial side screen](records/20261231-doctor38-clamped-ac-reviewed.row14-side
 shows a 0.47 mV worst DC load shift, 26.891 µA full-load current above load,
 and 2.26 µA shutdown current. Peak load-step droop is 125 mV and all 810
 steps miss the 20 µs recovery limit. At 50 mA, 57 of 810 cases miss the
-100 kHz PSRR target. The trial stays in the fixtures. Row 14 and load
-transient recovery on the production circuit remain open.
+100 kHz PSRR target. This trial remains in the fixtures. Row 14 and load-transient recovery were
+open on the production circuit at `1ada6f5`.
 
 A [second trial](fixtures/row14-clamped-ac-tuned/ldo_core_cmos5l.spice) reduces
 the AC feedback by narrowing each auxiliary mirror leg from 2.5 to 0.68 µm
@@ -255,7 +326,7 @@ cd sim/ldo-cmos5l-pvt-sweep
 python3 row14.py local /tmp/row14-production
 python3 row14_kick.py /tmp/row14-production
 python3 row14.py reduce /tmp/row14-production <loop-record-id>
-python3 row14_side.py local /tmp/row14-side-production
+python3 row14_side.py local /tmp/row14-side-production --clamped-baseline
 python3 row14_side.py reduce /tmp/row14-side-production <side-record-id> --check-reviewed-rows
 python3 row14.py local /tmp/row14-replacement --replacement-amp
 python3 row14.py reduce /tmp/row14-replacement <record-id>
@@ -263,11 +334,10 @@ python3 row14.py reduce /tmp/row14-replacement <record-id>
 
 `run` submits the same decks to the batch fleet. Each stage needs a fresh
 directory. Reduction exits 1 if any point misses a margin, is unresolved, or
-has invalid evidence. `--cc 0.8` and `--cc 1.2` scale the MoM compensation
-width of both arrays together on the repaired circuit. Use a fresh stage per scale.
+has invalid evidence. `--cc 0.8` and `--cc 1.2` scale the widths of all six production MoM capacitors together. Use a fresh stage per scale.
 New reductions publish all files in one directory under `records/<record-id>.row14/`
 or `records/<record-id>.row14-side/`. The optional side-effect check returns 1 if any measured point of the staged
-new circuit fails rows 7, 8, 10 or 11 and publishes the measurements either way.
+new circuit fails rows 7 through 11 and publishes the measurements either way.
 The local runs in the exact-zero-ESR table use nominal
 width and ngspice 47.
 
@@ -282,7 +352,9 @@ replacement netlist reviewed at `adc9118`. Standard row 9 always stages the
 live design unless historical replay is requested. Both row 14 runners accept
 `--resistive-amp` to replay `695d420` and `--clamped-ac-trial` to stage the
 clamped AC-damping experiment. The width sweep scales XCc, the four damping
-capacitors and the divider bypass together in the clamped trial.
+capacitors and the divider bypass together in the clamped trial and production
+design. `--clamped-baseline` uses the unmodified `51cf252` netlist as the
+comparison column in the side screen.
 
 ## Earlier replacement-amplifier results
 
