@@ -214,7 +214,7 @@ class Candidate2(unittest.TestCase):
         self.assertIn(".nodeset v(outc)=1.8 v(outs)=1.8", text)
         self.assertIn(f"v(xs.ssr)={d['vin']:.2f}", text)
         self.assertIn('.include "softstart2_renamed.spice"', text)
-        self.assertEqual(run.renamed(unit("dc")), "softstart_renamed.spice")
+        self.assertEqual(run.renamed("ss"), "softstart_renamed.spice")
 
     def test_candidate_2_trace_keeps_its_ramp_column(self):
         u = unit("seven2")
