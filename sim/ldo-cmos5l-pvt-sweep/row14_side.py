@@ -44,7 +44,7 @@ from harness import toolchain  # noqa: E402
 CLAMPED_BASELINE = HERE / "fixtures/pre-row14-clamped/ldo_core_cmos5l.spice"
 CORES = {"pre": run.PRE_ROW14, "new": run.NETLIST}
 CAPS = [(c, e) for c in run.COUTS for e in run.ESRS]
-MEASUREMENT_VERSION = 3
+MEASUREMENT_VERSION = 4
 # Transient stop times. ngspice can end a run early, exit 0 and still return
 # finite measurements over the samples it has, so each row records its last time.
 STEP_STOP_S, EN_STOP_S = 500e-6, 4.1e-3
@@ -94,8 +94,10 @@ def render(core: str, netlist: Path, corner: tuple, pdk, esr: float) -> str:
         control += [f"alter cout = {cout!r}",
                     "tran 0.1u 500u 0 0.1u",
                     "let tend = vecmax(time)",
-                    "meas tran v0 find v(vout) at=99u", "meas tran lo min v(vout) from=100u to=300u",
-                    "meas tran hi max v(vout) from=300u to=500u",
+                    # Both polarities over both edges: a load step can ring
+                    # past the settled voltage in either direction.
+                    "meas tran v0 find v(vout) at=99u", "meas tran lo min v(vout) from=100u to=500u",
+                    "meas tran hi max v(vout) from=100u to=500u",
                     "meas tran e1 find v(vout) at=121u", "meas tran e2 find v(vout) at=321u",
                     "meas tran l1 min v(vout) from=121u to=300u",
                     "meas tran h1 max v(vout) from=121u to=300u",

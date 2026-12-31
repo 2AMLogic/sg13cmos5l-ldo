@@ -1,6 +1,8 @@
 """The row 14 grid (#27): complete axes, and no pass without complete evidence."""
 
 import json
+import shutil
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 import tempfile
@@ -249,6 +251,43 @@ class Row14(unittest.TestCase):
         self.assertEqual(row14_side.step_violations(
             1.8, 1.7, 1.951, 1.8, 1.8, 1.8), (True, False))
 
+    @unittest.skipUnless(shutil.which("ngspice"), "ngspice not installed")
+    def test_load_step_measurements_see_both_polarities_on_both_edges(self):
+        """A 200 mV rise while loaded and dip after release both recover early."""
+        netlist = row14_side.run.NETLIST
+        deck = row14_side.render("new", netlist, ("tt", "typ", 27, 3.30),
+                                 SimpleNamespace(osdi=[]), 0.5)
+        lines = deck.splitlines()
+        first = next(i for i, line in enumerate(lines) if line.startswith("tran 0.1u 500u"))
+        last = next(i for i in range(first, len(lines)) if lines[i].startswith("echo ROW step"))
+        diagnostic = "\n".join([
+            "* row 8 diagnostic waveform",
+            "Vd VOUT 0 pwl(0 1.8 104u 1.8 105u 2.0 106u 1.8 304u 1.8 305u 1.6 306u 1.8 500u 1.8)",
+            "R1 VOUT 0 1k", ".control", *lines[first:last + 1], ".endc", ".end", ""])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "diag.spice"
+            path.write_text(diagnostic)
+            out = subprocess.run(["ngspice", "-b", path.name], cwd=tmp, capture_output=True,
+                                 text=True, timeout=60).stdout
+        row = next(line.split() for line in out.splitlines() if line.startswith("ROW step"))
+        v0, lo, hi, *recovery = map(float, row[3:-1])
+        self.assertAlmostEqual(lo, 1.6, places=3)
+        self.assertAlmostEqual(hi, 2.0, places=3)
+        self.assertEqual(row14_side.step_violations(v0, lo, hi, *recovery), (True, False))
+
+    def test_outer_sweep_retains_a_critical_crossing_above_100_mhz(self):
+        deck, _ = row14.render("outer", ("tt", "typ", 27, 3.30), row14.run.NETLIST,
+                               SimpleNamespace(osdi=[]), 0.0, "ac-damped-miller")
+        self.assertIn("ac dec 50 0.01 1e+10", deck.splitlines())
+        self.assertNotIn("100meg", deck)
+        axis = row14.frequencies(row14.OUTER_F_HI)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "outer.dat"
+            path.write_text("".join(f"{f} -20 {f} 0\n" for f in axis))
+            self.assertEqual(row14.read_trace(path, ceiling=row14.OUTER_F_HI)[0], axis)
+            with self.assertRaises(ValueError):
+                row14.read_trace(path)
+
     def test_review_points_are_extra_and_have_exact_zero_esr(self):
         pdk = SimpleNamespace(osdi=[])
         for corner, point in row14.REVIEW_POINTS.items():
@@ -354,7 +393,7 @@ class Row14(unittest.TestCase):
         inner, _ = row14.render("inner", corner, net, pdk, 0, method)
         outer, _ = row14.render("outer", corner, net, pdk, 0, method)
         self.assertIn("ac dec 50 0.01 1e+09", inner)
-        self.assertIn(row14.AC, outer)
+        self.assertIn(row14.OUTER_AC, outer)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "inner_00.dat"
             write_trace(path, lambda f: -20, lambda f: 0)

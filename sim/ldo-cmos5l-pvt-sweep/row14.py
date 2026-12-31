@@ -54,6 +54,11 @@ VREF = 1.2
 PER_DECADE, F_LO, F_HI = 50, 0.01, 1e8
 AC = f"ac dec {PER_DECADE} {F_LO} 100meg"
 N_FREQ = PER_DECADE * round(math.log10(F_HI / F_LO)) + 1
+# The regulator loop crosses the critical phase again above 1 GHz, so it is read
+# to the ceiling of the row 9 bench. F_HI stays the local Miller loop's ceiling
+# and the outer ceiling of stages that predate "outer_ceiling_hz".
+OUTER_F_HI = 1e10
+OUTER_AC = f"ac dec {PER_DECADE} {F_LO} {OUTER_F_HI:g}"
 AC_DAMPED_F_HI = 1e9
 SENSE_GATE = "XMsns S OUT VDD VDD "
 MILLER_GATE = re.compile(r"(?m)^XMn3 (OUT|N3D) G1 VSS VSS (?=sg13_hv_nmos\b)")
@@ -106,11 +111,11 @@ def inner_netlist(text: str, method: str) -> str:
 
 
 def double_injection(vsrc: str, isrc: str, before: str, after: str,
-                     current_in: str, current_out: str) -> list[str]:
+                     current_in: str, current_out: str, ac: str = AC) -> list[str]:
     return [
-        f"alter @{vsrc}[acmag] = 1", f"alter @{isrc}[acmag] = 0", AC,
+        f"alter @{vsrc}[acmag] = 1", f"alter @{isrc}[acmag] = 0", ac,
         f"let tv = -v({before})/v({after})",
-        f"alter @{vsrc}[acmag] = 0", f"alter @{isrc}[acmag] = 1", AC,
+        f"alter @{vsrc}[acmag] = 0", f"alter @{isrc}[acmag] = 1", ac,
         f"let ti = -i({current_in})/i({current_out})",
         # destroy all at the end of each point resets the AC plot numbering.
         "let lg = (ac1.tv*ti - 1)/(ac1.tv + ti + 2)",
@@ -163,7 +168,8 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
         if bench == "outer":
             control += ["let iq = -i(vin) - i(vload)",
                         f"echo OP {n} $&v(vout) $&v(fb) $&v(eaout) $&i(vload) $&iq"]
-            control += double_injection("vbreak", "iinj", "fb", "fbamp", "vbreak", "vsense")
+            control += double_injection("vbreak", "iinj", "fb", "fbamp", "vbreak", "vsense",
+                                        ac=OUTER_AC)
         elif method in MATCHED_LOCAL_OP:
             control += ["let iq = -i(vin) - i(vload)",
                         f"echo OP {n} $&v(vout) $&v(fbamp) $&v(eaout) $&i(vload) $&iq"]
@@ -247,6 +253,7 @@ def stage(work: Path, cc: float, core: Path = run.NETLIST) -> Path:
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "cc_scale": cc, "netlist_sha256": hashlib.sha256(source).hexdigest(),
          "exact_esr": True, "inner_method": method,
+         "outer_ceiling_hz": OUTER_F_HI,
          "inner_ceiling_hz": AC_DAMPED_F_HI if method == "ac-damped-miller" else F_HI,
          "file_sha256": pdk.file_hashes()}, indent=1) + "\n")
     request = work / "request.json"
@@ -340,7 +347,8 @@ def unit_log(unit: Path) -> str:
 
 
 def score(corner: tuple, n: int, outer: Path | None, inner: Path | None, ops: dict,
-          method: str, inner_ops: dict | None = None, inner_ceiling: float = F_HI) -> tuple[dict, tuple | None]:
+          method: str, inner_ops: dict | None = None, inner_ceiling: float = F_HI,
+          outer_ceiling: float = F_HI) -> tuple[dict, tuple | None]:
     mos, res, temp, vin = corner
     load, cout, esr = corner_points(corner)[n]
     row = {"id": f"{corner_id(*corner)}-{n:02d}", "mos": mos, "res": res, "temp_c": temp,
@@ -356,7 +364,7 @@ def score(corner: tuple, n: int, outer: Path | None, inner: Path | None, ops: di
                 raise ValueError("local and regulator loop operating points disagree")
             row["inner_vout"], row["inner_fb"], row["inner_eaout"] = (
                 local_op[key] for key in ("vout", "fb", "eaout"))
-        trace = read_trace(outer / f"outer_{n:02d}.dat")
+        trace = read_trace(outer / f"outer_{n:02d}.dat", ceiling=outer_ceiling)
         local = read_trace(inner / f"inner_{n:02d}.dat", dc_prefix=method == "resistive-miller",
                            ceiling=inner_ceiling)
     except (KeyError, OSError, TypeError, ValueError) as exc:
@@ -417,7 +425,7 @@ FIELDS = ["id", "set", "mos", "res", "temp_c", "vin_v", "load_a", "cout_f", "esr
           "inner_vout", "inner_fb", "inner_eaout", "inner_max_db", "inner_dc_gain_db", "inner_floor_max_abs_phase_deg", "inner_ok", "pm_verdict", "gm_verdict", "reasons", "verdict"]
 
 
-def summarize(rows: list[dict]) -> str:
+def summarize(rows: list[dict], ceiling: float = F_HI) -> str:
     reviews = [r for r in rows if r["set"] == "review"]
     rows = [r for r in rows if r["set"] == "nominal"]
     valid = [r for r in rows if r["verdict"] != "invalid"]
@@ -450,7 +458,7 @@ def summarize(rows: list[dict]) -> str:
                    f"{show(worst(group, 'inner_max_db', max))} |")
     vout = [float(r["vout"]) for r in valid]
     out += ["", f"V_OUT {min(vout):.4f} to {max(vout):.4f} V.",
-            f"Ceiling ({F_HI:g} Hz) loop gain at most {worst(valid, 'ceiling_gain_db', max):.1f} dB; "
+            f"Ceiling ({ceiling:g} Hz) loop gain at most {worst(valid, 'ceiling_gain_db', max):.1f} dB; "
             f"non-rising over the last decade at "
             f"{sum(r['ceiling_non_increasing'] for r in valid)} of {len(valid)} points.",
             f"Points with no critical-phase crossing: "
@@ -515,6 +523,9 @@ def reduce(work: Path, record: str, traces: bool = True) -> int:
     inner_ceiling = prov.get("inner_ceiling_hz", F_HI)
     if inner_ceiling not in (F_HI, AC_DAMPED_F_HI):
         raise ValueError(f"unsupported local-loop ceiling {inner_ceiling}")
+    outer_ceiling = prov.get("outer_ceiling_hz", F_HI)
+    if outer_ceiling not in (F_HI, OUTER_F_HI):
+        raise ValueError(f"unsupported regulator-loop ceiling {outer_ceiling}")
     units = index_units(work / "out")
     rows, lines = [], []
     for corner in corners():
@@ -525,7 +536,8 @@ def reduce(work: Path, record: str, traces: bool = True) -> int:
             traces_by_esr[esr] = (outer, inner, read_ops(unit_log(outer)) if outer else {},
                                   prov["inner_method"], read_ops(unit_log(inner)) if inner else {})
         for n, (_, _, esr) in enumerate(corner_points(corner)):
-            row, pair = score(corner, n, *traces_by_esr[esr], inner_ceiling=inner_ceiling)
+            row, pair = score(corner, n, *traces_by_esr[esr], inner_ceiling=inner_ceiling,
+                              outer_ceiling=outer_ceiling)
             rows.append(row)
             if traces and pair:
                 for bench, (_, db, deg) in zip(("outer", "inner"), pair):
@@ -550,9 +562,9 @@ def reduce(work: Path, record: str, traces: bool = True) -> int:
                 f"{F_LO:g} Hz to {F_HI:g} Hz, {PER_DECADE} points per decade. "
                 f"Zero ESR is a direct connection. Local loop {prov['inner_method']} measured through "
                 f"{inner_ceiling:g} Hz.\n\n")
-        Path(f"{base}.md").write_text(note + summarize(rows))
+        Path(f"{base}.md").write_text(note + summarize(rows, outer_ceiling))
         Path(f"{base}.provenance.json").write_text(json.dumps(prov, indent=1) + "\n")
-    print(summarize(rows))
+    print(summarize(rows, outer_ceiling))
     return sum(r["verdict"] != "pass" for r in rows)
 
 

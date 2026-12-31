@@ -1,5 +1,28 @@
 # Row 14 stability evidence (issue #27)
 
+## Open findings on the production circuit
+
+The review at `9c7450a` found that the circuit below does not yet close #27.
+Rows 14 and 15 are both open.
+
+- **The grid was read only to 100 MHz on the regulator loop.** Read to 10 GHz,
+  each nominal trace has one more critical-phase crossing. Margins still pass,
+  but the review counted 27 no-load points whose gain rises in the final decade,
+  which leaves them unresolved. FF/Typ, 125 °C, 2.97 V, 0 mA, 0.33 µF, 0.5 Ω
+  also crosses at 2.401 GHz and −163.72 dB. The bench now reads to 10 GHz. The
+  records below predate that change and their pass counts cover 100 MHz only.
+- **The damping resistors do not fit row 15 (< 0.1 mm²).** Rhp1 and Rhp2 each
+  request 239 bends; the pinned PDK lists 100 as the maximum. With 0.18 µm
+  spacing the straight runs of the two take about 0.124 mm². Splitting each into
+  three series sections changes the response: the review measured 44.896° at
+  FS/Bcs, 125 °C, 2.97 V, 0 mA, 4.7 µF, 0 Ω, below the 45° limit. The network
+  has to be redesigned with the devices that will be drawn.
+
+The side screen's row 8 gate measured only the droop while loaded and the
+overshoot after release. It now takes both extremes over both edges
+(measurement version 4). The records below are version 3; the review checked
+both polarities on their 810 production transients and found at most 79.22 mV.
+
 ## Production circuit
 
 The gate-clamped two-stage amplifier uses AC-coupled feedback through a split
@@ -44,10 +67,10 @@ settled at 1.800090 V at both maximum timesteps. The side screen still
 finds gate stress up to 3.662 V and enable overshoot up to
 2.102 V. Rows 1 and 13 remain open.
 
-Area is a material cost. The two 240-stripe damping resistors each use
-0.5 µm × 380 µm straight segments, together 0.0912 mm² of resistor
-stripes before bends and spacing. Macro area, extracted parasitics and
-mismatch remain unverified.
+The two 240-stripe damping resistors each use 0.5 µm × 380 µm straight
+segments, together 0.0912 mm² of resistor stripes before bends and spacing;
+see the open findings above. Extracted parasitics and mismatch remain
+unverified.
 
 ### Replay
 
@@ -308,7 +331,8 @@ own deck. At 0 Ω the capacitor connects directly to ground. The two
 intermediate-load points appear separately from the 2,430 nominal grid points.
 
 The regulator loop uses Middlebrook double injection at FB, from 0.01 Hz to
-100 MHz at 50 samples per decade. The reducer checks every crossing and applies
+10 GHz at 50 samples per decade (100 MHz for records before the review at
+`9c7450a`). The reducer checks every crossing and applies
 the PM ≥ 45° and GM ≥ 10 dB limits and the non-increasing last-decade bound.
 The earlier inherited amplifier's local Miller loop uses double injection at the
 second-stage NMOS gate. The replacement's local loop is broken at the sense
