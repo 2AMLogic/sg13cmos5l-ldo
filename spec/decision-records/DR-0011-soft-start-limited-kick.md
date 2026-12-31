@@ -2,6 +2,8 @@
 
 **Decision.** Select candidate 7 for the test-only soft start in issue #5. It passes both seven-point profiles, all 159 wider startup cases and all 270 matched settled comparisons. It adds zero numerical regulator-loop misses and removes 168 relative to the bare core on the verified divider measurement. The 272 inherited misses and the ambiguous margin verdicts below limit the regulator's characterized operating range.
 
+The selection is tied to the [original matched bare core](../../sim/ldo-cmos5l-softstart/fixtures/dr0011/ldo_core_cmos5l.spice) from revision `45e89d0831a7d59d5a783ade1b685dfe9588b0de` and the [qualified candidate 7 netlist](../../sim/ldo-cmos5l-softstart/softstart7_core.spice). The row 9 divider and compensation resize in issue #29 requires fresh qualification when integrated with soft start.
+
 ## Circuit and rejected options
 
 Candidate 7 retains candidate 6's buffered shutdown clamps and residual-output kick. The smaller 40 µm square ramp capacitor follows the feedback divider faster while EN is low. Lengthening the charging PMOS from 20 to 44 µm reduces the enabled charging current. The kick capacitor now has an 8 µm side. An NMOS in its output-sampling path, with gate tied to VREF, limits the voltage applied to its bottom plate when the output retains charge. This device carries the kick capacitor's charging current. [Test-only circuit](../../sim/ldo-cmos5l-softstart/softstart7_core.spice)

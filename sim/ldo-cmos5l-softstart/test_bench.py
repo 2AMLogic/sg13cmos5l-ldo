@@ -7,6 +7,7 @@ from itertools import product
 import json
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -332,6 +333,64 @@ class Row9(unittest.TestCase):
         self.assertEqual({tuple(u[k] for k in axes) for u in units}, expected)
         self.assertEqual(len({u["id"] for u in units}), len(units))
         self.assertEqual(len(units), len(expected))
+
+    def test_stage_uses_qualified_softstart_and_current_row9_design(self):
+        # A small representative stage exercises the real staging and deck
+        # rendering paths without requiring an installed PDK or simulator.
+        row9_units = run.units("row9")
+        cases = {
+            "row9": [next(u for u in row9_units if u["cc"] == cc) for cc in run.ROW9_CC],
+            "return7": run.units("return7")[:2],
+            "dc7": [unit("dc7")],
+        }
+        pdk = mock.Mock(version="test-pin", osdi=[])
+        pdk.model_closure.return_value = []
+        pdk.file_hashes.return_value = {}
+        legacy = ["return7", "dc7"]
+        with (mock.patch.object(run.pdk_mod, "find_pdk", return_value=pdk),
+              mock.patch.object(run.toolchain, "load_pins", return_value={"pdk_version": pdk.version}),
+              mock.patch.object(run, "units", side_effect=cases.__getitem__)):
+            for campaigns in (legacy, ["row9"], [*legacy, "row9"]):
+                with self.subTest(campaigns=campaigns), tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp) / "work"
+                    with QUIET(io.StringIO()):
+                        run.stage(work, campaigns)
+                    _, staged = run.verify(work)
+                    if "return7" in campaigns:
+                        # Hashes from the DR-0011 return7 qualification record.
+                        self.assertEqual(staged["control.spice"],
+                                         "d9301d125a82206ca598f0661fd0188ca2c62e1fa9ca950d22c3a6ea12d2b7bd")
+                        self.assertEqual(staged["softstart7_core.spice"],
+                                         "5b86f752093f5db16355bdd389502f108e965b7e1f030cf828deb881ba437ad2")
+                        for u in cases["return7"]:
+                            deck = (work / f"{u['id']}.spice").read_text()
+                            self.assertIn(f'.include "{run.CORES[u["core"]]}"', deck)
+                        deck = (work / f"{cases['dc7'][0]['id']}.spice").read_text()
+                        self.assertIn('.include "control.spice"', deck)
+                        self.assertIn('.include "softstart7_renamed.spice"', deck)
+                    if "row9" not in campaigns:
+                        continue
+                    nominal = run.ROW9_MIXED_CONTROL if "return7" in campaigns else "control.spice"
+                    found = {}
+                    netlists = []
+                    for u in cases["row9"]:
+                        name = nominal if u["cc"] == 1.0 else f"control_cc{u['cc']:g}.spice"
+                        netlists.append(name)
+                        self.assertEqual((work / name).read_text(),
+                                         run.sweep.scale_cc_width(run.sweep.NETLIST.read_text(), u["cc"]))
+                        deck = (work / f"{u['id']}.spice").read_text()
+                        self.assertIn(f'.include "{name}"', deck)
+                        stdout = work / "out" / u["id"] / "stdout.log"
+                        stdout.parent.mkdir(parents=True)
+                        stdout.touch()
+                        stdout.with_name("loopgain.dat").touch()
+                        found[u["id"]] = (stdout, [], [])
+                    (work / "out/report.json").write_text("{}")
+                    archive = Path(tmp) / "record.row9.raw.tar.xz"
+                    reduce.archive_row9(archive, work, found, staged)
+                    with tarfile.open(archive) as raw:
+                        for name in netlists:
+                            self.assertEqual(raw.extractfile(name).read(), (work / name).read_bytes())
 
     def test_strict_psrr_thresholds_and_verified_ac_point(self):
         u = unit("row9")

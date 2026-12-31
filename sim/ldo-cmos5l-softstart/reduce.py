@@ -737,11 +737,12 @@ def row9_summary(rows: list[dict]) -> list[str]:
     return md + [""]
 
 
-def archive_row9(path: Path, work: Path, found: dict) -> None:
+def archive_row9(path: Path, work: Path, found: dict, staged: dict[str, str]) -> None:
     """Keep the per-point ngspice logs and traces alongside the staged inputs' hashes."""
+    control = run.ROW9_MIXED_CONTROL if run.ROW9_MIXED_CONTROL in staged else run.CORES["c"]
     with tarfile.open(path, "x:xz", preset=3) as archive:
-        for name in (run.MANIFEST, "provenance.json", "control.spice",
-                     *(run.netlist_name({"cc": cc}) for cc in run.ROW9_CC if cc != 1)):
+        for name in (run.MANIFEST, "provenance.json",
+                     *(run.netlist_name({"cc": cc}, row9_control=control) for cc in run.ROW9_CC)):
             archive.add(work / name, name)
         reports = set()
         for unit in run.units("row9"):
@@ -843,7 +844,7 @@ def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -
            job_info,
            f"- staged manifest (sha256): {manifest}",
            "- netlists (sha256): " + "; ".join(
-               f"{n} {staged[n]}" for n in run.CORES.values() if n in staged),
+               f"{n} {staged[n]}" for n in (*run.CORES.values(), run.ROW9_MIXED_CONTROL) if n in staged),
            f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""),
            f"- units with unusable output: {len(unusable)}",
            *(f"  - {reason}" for reason in unusable), ""]
@@ -851,7 +852,7 @@ def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -
     for campaign, rows in tables.items():
         write_csv(out / f"{record}.{campaign}.csv", rows, full_precision=campaign == "row9")
     if "row9" in tables:
-        archive_row9(out / f"{record}.row9.raw.tar.xz", work, found)
+        archive_row9(out / f"{record}.row9.raw.tar.xz", work, found, staged)
     if campaigns != ["row9"]:
         with open(out / f"{record}.waves.sha256", "x") as f:
             f.write("\n".join(shas) + "\n")
