@@ -1,15 +1,61 @@
 # Row 14 stability evidence (issue #27)
 
+## Gate-clamped core after integrating main
+
+The production schematic and netlists use the #36 gate-clamped core. The
+inner-loop bench opens the second-stage NMOS gate and leaves its drain at N3D
+with Rclamp between N3D and the pass gate. An unexcited replica provides the
+DC feedback voltage. At each point the reducer checks the load and compares
+the local and outer loop operating points to within 100 µV.
+
+The [nominal loop grid](records/20261231-doctor38-clamped-matched.row14/20261231-doctor38-clamped-matched.row14.md)
+on ngspice 47 and pinned SG13CMOS5L models has 1,043 passes, 1,336 misses and
+51 unresolved points. Both intermediate-load review cases pass. The worst
+nominal phase and gain margins are −42.5° and −11.3 dB, respectively.
+
+The [full side screen](records/20261231-doctor38-clamped-reviewed.row14-side/20261231-doctor38-clamped-reviewed.row14-side.md)
+covers all three supplies and finds zero misses for load regulation, quiescent
+current and shutdown current. The worst 0–50 mA shift is 0.43 mV. Worst enabled
+current above load is 28.897 µA and shutdown current is 2.26 µA. Every load step
+stays within the 150 mV excursion limit. At 0.33 µF and 0 Ω, 81 of 135 cases
+leave the ±1% band during the recovery window. The TT/Typ 3.30 V, 27 °C
+49.95→50 mA transient kick also oscillates at both 5 and 2.5 ns maximum steps.
+
+### Gate-clamped AC-damping trial
+
+The [trial netlist](fixtures/row14-clamped-ac/ldo_core_cmos5l.spice) combines
+the split mirror of the earlier AC-damped experiment with the pass-gate
+clamp. The Miller zero resistor is shorter and a MoM capacitor across the top
+divider leg adds phase lead. The damping branches are AC-coupled, which
+removes the direct current paths of the resistive-feedback circuit.
+
+The [nominal trial grid](records/20261231-doctor38-clamped-ac-nominal.row14/20261231-doctor38-clamped-ac-nominal.row14.md)
+passes 2,430 of 2,430 points and both intermediate-load regressions. The
+worst margins are 47.4° and 16.1 dB. The closed-loop kick settles to 1.800190 V
+at both timesteps. The [0.8× width sweep](records/20261231-doctor38-clamped-ac-cc080.row14/20261231-doctor38-clamped-ac-cc080.row14.md)
+has 2,414 passes, 15 misses and one unresolved point. The
+[1.2× sweep](records/20261231-doctor38-clamped-ac-cc120.row14/20261231-doctor38-clamped-ac-cc120.row14.md)
+passes all 2,430 nominal points.
+
+The [trial side screen](records/20261231-doctor38-clamped-ac-reviewed.row14-side/20261231-doctor38-clamped-ac-reviewed.row14-side.md)
+shows a 0.47 mV worst DC load shift, 26.891 µA full-load current above load,
+and 2.26 µA shutdown current. Peak load-step droop is 125 mV and all 810
+steps miss the 20 µs recovery limit. At 50 mA, 57 of 810 cases miss the
+100 kHz PSRR target. The trial stays in the fixtures. Row 14 and load
+transient recovery on the production circuit remain open.
+
+## Historical resistive-feedback circuit
+
 The simulations use the pinned SG13CMOS5L PDK, ngspice 47, an ideal
 1.200 V reference and a 2 µA bias sink. The pass device, output divider and
-two-stage amplifier topology are inherited. The production schematic now
-uses resistive local feedback around the second stage. Rlocal limits the
+two-stage amplifier topology are inherited. The schematic at `695d420`
+used resistive local feedback around the second stage. Rlocal limits the
 gain from the first-stage drain to the pass gate. Rmatch biases the opposite
 mirror leg through a diode-connected PMOS. The two series RC paths shape the
 local feedback and couple supply changes into the opposite leg. Both MoM
 arrays use eight parallel plates each. Rpull connects the pass gate to VIN.
 
-### Production results
+### Results at the reviewed historical head
 
 The [nominal record](records/20261231-doctor38-local-feedback.row14/20261231-doctor38-local-feedback.row14.md)
 reports **2,430 passes from 2,430 unique points**. Every operating point
@@ -105,7 +151,7 @@ operating point.
   still missed the 20 µs recovery requirement. The no-load enable transient
   peaked at up to 2.640 V and remained above the regulation band at 4 ms.
 
-The production design still uses the resistive-feedback circuit. The fixture
+At `695d420`, the production design used the resistive-feedback circuit. The fixture
 captures the stability and DC results while recovery and startup remain open.
 The experiment used nominal on-chip capacitor values. Capacitor sensitivity,
 layout area and parasitics have yet to be verified for this fixture.
@@ -195,7 +241,9 @@ source sim/env.sh
 cd sim/ldo-cmos5l-pvt-sweep
 python3 row14.py local /tmp/row14-production
 python3 row14_kick.py /tmp/row14-production
-python3 row14.py reduce /tmp/row14-production <record-id>
+python3 row14.py reduce /tmp/row14-production <loop-record-id>
+python3 row14_side.py local /tmp/row14-side-production
+python3 row14_side.py reduce /tmp/row14-side-production <side-record-id> --check-reviewed-rows
 python3 row14.py local /tmp/row14-replacement --replacement-amp
 python3 row14.py reduce /tmp/row14-replacement <record-id>
 ```
@@ -205,7 +253,9 @@ directory. Reduction exits 1 if any point misses a margin, is unresolved, or
 has invalid evidence. `--cc 0.8` and `--cc 1.2` scale the MoM compensation
 width of both arrays together on the repaired circuit. Use a fresh stage per scale.
 New reductions publish all files in one directory under `records/<record-id>.row14/`
-or `records/<record-id>.row14-side/`. The local runs in the exact-zero-ESR table use nominal
+or `records/<record-id>.row14-side/`. The optional side-effect check returns 1 if any measured point of the staged
+new circuit fails rows 7, 8, 10 or 11 and publishes the measurements either way.
+The local runs in the exact-zero-ESR table use nominal
 width and ngspice 47.
 
 ```bash
@@ -216,7 +266,10 @@ python3 row14_side.py reduce /tmp/row14-side-363 <record-id>
 `fixtures/pre-row14/` is the frozen inherited core used by the zero screen
 and optional historical row 9 replay. `fixtures/row14-replacement/` is the
 replacement netlist reviewed at `adc9118`. Standard row 9 always stages the
-live design unless historical replay is requested.
+live design unless historical replay is requested. Both row 14 runners accept
+`--resistive-amp` to replay `695d420` and `--clamped-ac-trial` to stage the
+clamped AC-damping experiment. The width sweep scales XCc, the four damping
+capacitors and the divider bypass together in the clamped trial.
 
 ## Earlier replacement-amplifier results
 
