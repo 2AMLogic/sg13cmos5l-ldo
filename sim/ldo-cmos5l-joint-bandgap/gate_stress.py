@@ -2,6 +2,9 @@
 
     gate_stress.py stage  <work>           # 90 decks and the klt request
     gate_stress.py reduce <work> <record>  # <work>/results -> record/gate_stress.csv
+
+With --hold, both commands use 45 decks that power up with EN low and stay disabled
+for 200 ms, so the leakage-defined nodes can drift (record/gate_hold.csv).
 """
 
 import argparse
@@ -16,6 +19,7 @@ VIN = 3.63
 LIMIT = 3.3
 T_OFF_US = 3610          # after the latest grading window of the first start
 TSTOP_US = 4200
+HOLD_US = 200_000
 # Instance suffix -> (bias pin node, reference node) as named in the startup deck.
 CORES = {"i": ("v(ibi)", "v(vrefi)"), "j": ("v(ibj)", "v(vrefj)")}
 # name -> (gate, drain, source, body), as wired in ldo_erramp_cmos5l.
@@ -29,17 +33,24 @@ DEVICES = {
 INTERNAL = ("ssr", "ssx", "ssen", "tail", "n1")
 
 
-def units() -> list[dict]:
-    return [{**u, "vin": VIN} for u in run.first_start_units()]
+def units(hold: bool = False) -> list[dict]:
+    # A held-off regulator does not depend on much besides the corner: one ramp is enough.
+    return [{**u, "vin": VIN} for u in run.first_start_units() if not hold or u["ramp"] == 10]
 
 
-def deck(unit, pdk) -> str:
+def deck(unit, pdk, hold: bool = False) -> str:
     text = run.render(unit, pdk)
     nodes = " ".join(f"{bias} {ref} " + " ".join(f"v(x{c}.xamp.{n})" for n in INTERNAL)
                      for c, (bias, ref) in CORES.items())
+    if hold:
+        enable = (r"^Ven EN 0 PWL\(.*\)$", "Ven EN 0 0")
+        tran = f"tran 100u {HOLD_US}u 0 100u"
+    else:
+        enable = (r"^(Ven EN 0 PWL\(.*)\)$", rf"\1 {T_OFF_US}u {VIN:.2f} {T_OFF_US + 1}u 0)")
+        tran = f"tran 2u {TSTOP_US}u 0 2u"
     swaps = (
-        (r"^(Ven EN 0 PWL\(.*)\)$", rf"\1 {T_OFF_US}u {VIN:.2f} {T_OFF_US + 1}u 0)"),
-        (r"^tran 2u \S+ 0 2u$", f"tran 2u {TSTOP_US}u 0 2u"),
+        enable,
+        (r"^tran 2u \S+ 0 2u$", tran),
         (r"^(wrdata wave\.dat .*)$", rf"\1 {nodes}"),
     )
     for pattern, repl in swaps:
@@ -49,11 +60,17 @@ def deck(unit, pdk) -> str:
     return text
 
 
-def stage(work: Path) -> None:
+def stage(work: Path, hold: bool = False) -> None:
     run.stage(work, first_start=True)
     pdk = run.pdk_mod.find_pdk(run.SIM)
-    for unit in units():
-        (work / f"{unit['id']}.spice").write_text(deck(unit, pdk))
+    for unit in units(hold):
+        (work / f"{unit['id']}.spice").write_text(deck(unit, pdk, hold))
+    if hold:
+        path = work / "startup0.request.json"
+        request = json.loads(path.read_text())
+        keep = {u["id"] for u in units(hold)}
+        request["decks"] = [d for d in request["decks"] if d["id"] in keep]
+        path.write_text(json.dumps(request, indent=1) + "\n")
 
 
 def stresses(data: dict, core: str) -> dict[str, float]:
@@ -66,18 +83,19 @@ def stresses(data: dict, core: str) -> dict[str, float]:
             for name, (gate, *others) in DEVICES.items()}
 
 
-def campaign(work: Path, record: Path) -> bool:
+def campaign(work: Path, record: Path, hold: bool = False) -> bool:
     rows = []
-    for unit in units():
+    end_us = HOLD_US if hold else TSTOP_US
+    for unit in units(hold):
         data = reduce.wave(work / "results" / unit["id"] / "wave.dat")
-        if data["time"][-1] < TSTOP_US / 1e6 - 1e-9 or abs(max(data["v(vin)"]) - VIN) > 1e-4:
+        if data["time"][-1] < end_us / 1e6 - 1e-9 or abs(max(data["v(vin)"]) - VIN) > 1e-4:
             raise ValueError(f"{unit['id']}: trace is short or not at {VIN} V")
         for core, label in (("i", "ideal"), ("j", "bandgap")):
             worst = stresses(data, core)
             rows.append({"case": unit["id"], "reference": label, **worst,
                          "verdict": "PASS" if max(worst.values()) <= LIMIT else "FAIL"})
     record.mkdir(parents=True, exist_ok=True)
-    reduce.write_csv(record / "gate_stress.csv", rows, digits=5)
+    reduce.write_csv(record / ("gate_hold.csv" if hold else "gate_stress.csv"), rows, digits=5)
     for name in DEVICES:
         worst = max(rows, key=lambda r: r[name])
         print(f"{name}: {worst[name]:.4f} V at {worst['case']} ({worst['reference']} reference)")
@@ -92,11 +110,12 @@ if __name__ == "__main__":
     parser.add_argument("command", choices=("stage", "reduce"))
     parser.add_argument("work", type=Path)
     parser.add_argument("record", type=Path, nargs="?")
+    parser.add_argument("--hold", action="store_true", help="200 ms disabled hold")
     args = parser.parse_args()
     if args.command == "stage":
         args.work.mkdir(parents=True, exist_ok=True)
-        stage(args.work.resolve())
+        stage(args.work.resolve(), args.hold)
     elif args.record is None:
         parser.error("reduce needs a record directory")
     else:
-        raise SystemExit(0 if campaign(args.work, args.record) else 1)
+        raise SystemExit(0 if campaign(args.work, args.record, args.hold) else 1)

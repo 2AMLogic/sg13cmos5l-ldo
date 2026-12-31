@@ -9,6 +9,7 @@ reference (issue #6). Every figure is **simulated**, at schematic level.
 | `run.py` | Renders decks, checks the bandgap hash, submits to the batch fleet |
 | `reduce.py` | Raw outputs to `records/` |
 | `testbench/` | Bench templates (`head.spice.tmpl` is shared) |
+| `first_start.py`, `gate_stress.py` | Startup grading; 3.63 V gate stress of the soft-start devices |
 | `trim_study.py` | Ideal trim applied to the Monte Carlo parts |
 | `records/` | Append-only results |
 
@@ -24,9 +25,9 @@ python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 ## First-start replay for issue #30
 
 The repaired core passes all 90 ideal-reference, supply-first, no-load cases.
-The peak is 1.8014926 V and the longest settling time is 247.77 µs.
-The record includes the corner log, limiting waveforms and design revision.
-[First-start measurements](records/20261231-2f6fa25-first-start/README.md)
+The peak is 1.8013657 V and the longest settling time is 253.48 µs.
+At 3.63 V the soft-start devices stay within the 3.3 V gate rating.
+[First-start and gate-stress measurements](records/20261231-74b11cc-first-start/README.md)
 
 From the repo root, install the pinned PDK and compiled models using the
 [simulation setup](../README.md#from-a-clean-checkout). The local deck runner
@@ -42,7 +43,9 @@ export PATH="$PWD/sim/build/klt-env/bin:$PATH"
 
 Use a fresh work directory for each run. These commands stage the historical
 decks, simulate all 90 locally, and write the per-case CSV and compressed
-ngspice traces under `sim/build/first-start/record/`.
+ngspice traces under `sim/build/first-start/record/`. On a shared dispatch
+host, use `--backend batch --wait-for-capacity 600` instead of
+`--backend local-parallel --max-workers 6`.
 
 ```bash
 source sim/env.sh
@@ -54,6 +57,10 @@ klt sim sim/build/first-start/startup0.request.json --backend local-parallel \
 python3 sim/ldo-cmos5l-joint-bandgap/first_start.py sim/build/first-start \
   sim/build/first-start/record
 ```
+
+The gate-stress sweep stages with `gate_stress.py stage <work> [--hold]` into
+an empty directory, runs the same `klt sim` command on the request there, and
+grades with `gate_stress.py reduce <work> <record> [--hold]`.
 
 ## Historical result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
 
