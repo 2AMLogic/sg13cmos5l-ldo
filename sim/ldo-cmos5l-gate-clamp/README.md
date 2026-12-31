@@ -111,6 +111,33 @@ record supplies the quiescent-current comparison.
 
 ## Results
 
+### Revised clamp on the resized core
+
+The [full ngspice 47 campaign](records/20261231-161700-doctor36.dc-en-step-cc-base.summary.md)
+completed all 3,919 requested units. All 23,177 graded rows passed. The worst
+|V_SG| was **2.957534 V** during short application at SS / BCS / −40 °C,
+3.63 V, no load, 4.7 µF / 0.5 Ω and `XCc` ×0.8. Across the DC loads and
+corners, VOUT was 1.799907–1.800427 V. The largest residual VOUT before
+first enable was 0.0027 µV over 2,792 revised-core starts.
+
+The [repaired baseline traces](records/20261231-161700-doctor36.conv.summary.md)
+at 0.125 µs give 2.638647 V during FF cold start and 2.746543 V during TT
+quick re-enable. Over their complete coarse waveforms, the two repaired
+cases reached 2.638394 V and 2.748072 V. The corresponding frozen controls
+reached 3.626514 V and 3.632227 V under the same discharge stimulus.
+
+The [18-case convergence check](records/20261231-161700-doctor36.conv.summary.md)
+used 0.125 µs maximum steps, then the [nine-case refinement](records/20261231-161700-doctor36.refine.summary.md)
+used 0.03125 µs. The worst short-application peak changed by 0.686 mV at the
+first step cut. EN-fall and load-step peaks on some 0.33 µF networks shifted
+with timestep, including a 1.640 V change on a load-step down. Before that
+edge, the 0.125 µs waveform shows sustained VOUT ripple of about 160 mV peak
+to peak. Across the tested timesteps, the largest EN-fall, load-step up and
+load-step down peaks were at most 2.527 V, 2.604 V and 2.549 V, respectively.
+One lower quick re-enable peak shifted by 10.417 mV and stayed below 2.624 V
+across the three steps. The peak that sets the overall quick re-enable result
+changed by 0.772 mV at the first cut.
+
 ### Quiescent-current comparison after #33
 
 The 135-corner [resized-base DC record](records/20261231-160200-resized-base.dc.summary.md)

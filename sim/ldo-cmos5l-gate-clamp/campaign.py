@@ -583,15 +583,19 @@ def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path]
                   f"{verdict} |")
     md += ["", f"Comparisons over {LIMIT} V: {over_limit}. Units without a valid comparison: {len(bad)}."]
     md += [f"- `{k}`: {v}" for k, v in sorted(bad.items())]
-    md += ["", "Committed traces (time, VIN, EN, VOUT, EAOUT) of the worst fine-step unit per state:", ""]
+    md += ["", "Committed traces (time, VIN, EN, VOUT, EAOUT) cover the worst fine-step",
+           "unit per state and each simulated baseline replay.", ""]
     traces = RECORDS / f"{record}.{campaign}-traces"
     traces.mkdir()
-    for uid in sorted({uid for _, uid in worst.values()}):
+    trace_ids = {uid for _, uid in worst.values()}
+    trace_ids.update(r["id"] for r in rows if r["stimulus"] == "base" and r["id"] not in bad)
+    for uid in sorted(trace_ids):
         wave = found[uid][0].parent / "wave.dat"
-        with gzip.GzipFile(traces / f"{of[uid]}.wave.dat.gz", "xb", mtime=0) as out:
-            out.write(wave.read_bytes())
-        md.append(f"- [`{of[uid]}`]({record}.{campaign}-traces/{of[uid]}.wave.dat.gz): "
-                  + ", ".join(s for s, (_, u) in worst.items() if u == uid))
+        with wave.open("rb") as src, gzip.GzipFile(traces / f"{of[uid]}.wave.dat.gz", "xb", mtime=0) as out:
+            shutil.copyfileobj(src, out)
+        states = ", ".join(state for state, (_, winner) in worst.items() if winner == uid)
+        md.append(f"- [`{of[uid]}`]({record}.{campaign}-traces/{of[uid]}.wave.dat.gz) — "
+                  f"{states or 'baseline replay'}")
     with open(RECORDS / f"{record}.{campaign}.summary.md", "x") as f:
         f.write("\n".join(md) + "\n")
     print("\n".join(md))
