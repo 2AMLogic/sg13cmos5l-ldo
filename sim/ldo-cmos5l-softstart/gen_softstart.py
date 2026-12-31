@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive the test-only soft-start wrapper from the committed core (read-only).
+"""Derive the test-only soft-start wrapper from the archived bare core.
 
 The result keeps the core's subckt name and six ports, so any bench that
 instantiates the core takes it unchanged. It fails if the core changed shape.
@@ -34,7 +34,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-NETLIST = HERE.parents[1] / "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice"
+NETLIST = HERE / "control.spice"  # Bare 1.2 V design at 45e89d0, used by every candidate.
 
 #: Ramp capacitor side length (square cap_cmomi), m.
 CSS_SIDE = 68e-6

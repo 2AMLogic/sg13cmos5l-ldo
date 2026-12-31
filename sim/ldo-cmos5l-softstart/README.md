@@ -1,9 +1,9 @@
 # ldo-cmos5l-softstart
 
-Six test-only soft starts around the unmodified 1.2 V core (issue #5,
+Seven test-only soft starts around the bare 1.2 V core (issue #5,
 [DR-0004](../../spec/decision-records/DR-0004-soft-start.md) and
 [DR-0005](../../spec/decision-records/DR-0005-soft-start-slow-bias-kick.md)).
-`design/` is not changed. Every figure is **simulated**, at schematic level.
+The generator and matched controls use [the bare netlist at 45e89d0](control.spice). Every figure is **simulated**, at schematic level.
 
 | Path | What |
 |---|---|

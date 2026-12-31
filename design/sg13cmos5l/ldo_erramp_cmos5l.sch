@@ -2,6 +2,12 @@ v {xschem version=3.4.7 file_version=1.3
 * ldo_erramp_cmos5l -- SG13CMOS5L error amplifier for ldo_core_cmos5l
 * (issue #20, phase 2/4 of the SG13CMOS5L port tracked by #12).
 *
+* First-start ramp (#30): Msscharge mirrors IBIAS into Css. Mssreset
+* discharges SSR to VSS while disabled. Mssin
+* shares Minn's drain and source, so the lower of SSR and INN sets
+* the target as the output charges. Once SSR approaches VDD, Minn
+* takes over. The seven amplifier pins retain their original order.
+*
 * THE RATIFIED TOPOLOGY THIS CELL IMPLEMENTS is
 * spec/decision-records/DR-0002-sg13cmos5l-device-topology.md (PR #23),
 * Decision (b): "a two-stage, Miller-compensated, single-ended-output OTA
@@ -279,8 +285,7 @@ v {xschem version=3.4.7 file_version=1.3
 *    from the enable alone, and the flattened core copies (loop-gain bench,
 *    LVS reference) only gain one pin on Xamp.
 *
-* NO CURRENT LIMIT, NO SOFT START, NO START-UP CIRCUIT. Same scope boundary
-* the SG13G2 branch drew; phases 3/4 and later increments own those.
+* Current limiting is a separate design task.
 * DR-0001's carried-forward |Vsg| <= 3.3 V constraint binds whatever
 * current-limit loop this branch eventually grows, not this cell.
 }
@@ -405,3 +410,34 @@ C {iopin.sym} -400 400 0 0 {name=p4 lab=VDD}
 C {iopin.sym} -400 500 0 0 {name=p5 lab=VSS}
 C {iopin.sym} -400 600 0 0 {name=p6 lab=IBIAS}
 C {ipin.sym} -400 700 0 0 {name=p7 lab=EN}
+T {First-start reference ramp} 2250 30 0 0 0.45 0.45 {}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 2400 200 0 0 {name=Msscharge model=sg13_hv_pmos w=0.5u l=44u ng=1 m=1}
+N 2420 110 2420 170 {}
+C {lab_pin.sym} 2420 110 0 0 {name=l49 lab=VDD}
+N 2340 200 2380 200 {}
+C {lab_pin.sym} 2340 200 0 0 {name=l50 lab=IBIAS}
+N 2420 200 2500 200 {}
+C {lab_pin.sym} 2500 200 0 0 {name=l51 lab=VDD}
+N 2420 230 2420 400 {}
+N 2420 400 2420 570 {}
+C {lab_pin.sym} 2420 400 0 0 {name=l52 lab=SSR}
+C {sg13cmos5l_pr/cap_cmomi.sym} 2420 600 0 0 {name=Css model=cap_cmomi w=40e-6 l=40e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
+N 2420 630 2420 690 {}
+C {lab_pin.sym} 2420 690 0 0 {name=l53 lab=VSS}
+C {sg13cmos5l_pr/sg13_hv_nmos.sym} 2700 600 0 0 {name=Mssreset model=sg13_hv_nmos w=5u l=1u ng=1 m=1}
+N 2420 400 2720 400 {}
+N 2720 400 2720 570 {}
+N 2720 630 2720 690 {}
+C {lab_pin.sym} 2720 690 0 0 {name=l54 lab=VSS}
+N 2640 600 2680 600 {}
+C {lab_pin.sym} 2640 600 0 0 {name=l55 lab=ENB}
+N 2720 600 2800 600 {}
+C {lab_pin.sym} 2800 600 0 0 {name=l56 lab=VSS}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3000 400 0 0 {name=Mssin model=sg13_hv_pmos w=20u l=1u ng=1 m=1}
+N 2720 400 2980 400 {}
+N 3020 310 3020 370 {}
+C {lab_pin.sym} 3020 310 0 0 {name=l57 lab=TAIL}
+N 3020 430 3020 490 {}
+C {lab_pin.sym} 3020 490 0 0 {name=l58 lab=N1}
+N 3020 400 3100 400 {}
+C {lab_pin.sym} 3100 400 0 0 {name=l59 lab=TAIL}
