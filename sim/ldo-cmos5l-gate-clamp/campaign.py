@@ -30,9 +30,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
 REPO = SIM.parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SIM))
 sys.path.insert(0, str(SIM / "ldo-cmos5l-softstart"))
 
+import phase_bounds  # noqa: E402
 import reduce as ssreduce  # noqa: E402  (soft-start bench)
 import run as ss  # noqa: E402  (soft-start bench)
 from harness import pdk as pdk_mod  # noqa: E402
@@ -73,6 +75,7 @@ BASELINES = (("off2ms", dict(mos="ff", res="typ", temp=27, vin=3.63, load=1e-3, 
 #: ngspice stops with "timestep too small" on an EN edge of these units at its
 #: default truncation-error factor; tighter control gets them through.
 TRTOL = {
+    "en-en-fs-bcs-125c-330-i0-c330-e0": 3,
     "en-en-sf-wcs-27c-330-i50-c330-e0": 3,
     "en-en-fs-typ--40c-363-i50-c330-e0": 3,
 }
@@ -183,14 +186,18 @@ def stimulus(u: dict) -> tuple[dict[str, str], dict, dict, float]:
 
     if u["kind"] in ("en", "base"):
         ic = ".ic v(vout)=0" + (" v(coutn)=0" if u["esr"] else "")
+    state = u.get("bound_state")
+    shift = u.get("edge_delay", 0.0)
+    fall_us = 600 + (shift * 1e6 if state == "en_fall" else 0)
+    release_us = 400 + (shift * 1e6 if state == "step_down" else 0)
     if u["kind"] == "en":
-        en = (f"PWL(0 0 50u 0 51u {v} 600u {v} 601u 0 900u 0 901u {v} 1200u {v} 1201u 0 "
-              f"1205u 0 1206u {v})")
+        en = (f"PWL(0 0 50u 0 51u {v} {fall_us:.12g}u {v} {fall_us + 1:.12g}u 0 "
+              f"900u 0 901u {v} 1200u {v} 1201u 0 1205u 0 1206u {v})")
         load = rload
         short = output_switch(50e-6, " 1500u 0 1501u 1")
     elif u["kind"] == "step":
         en = f"dc {v}"
-        load = "Iload VOUT 0 PWL(0 1m 100u 1m 101u 50m 400u 50m 401u 1m)"
+        load = f"Iload VOUT 0 PWL(0 1m 100u 1m 101u 50m {release_us:.12g}u 50m {release_us + 1:.12g}u 1m)"
     else:  # base: the soft-start bench's EN profile and load
         pwl, tstop = ss.PROFILES[u["profile"]]
         tstop = ssreduce.seconds(tstop)
@@ -198,8 +205,17 @@ def stimulus(u: dict) -> tuple[dict[str, str], dict, dict, float]:
         return ({"EN": f"PWL({pwl.replace('V', v)})", "LOAD": rload,
                  "SHORT": output_switch(release), "IC": ic},
                 {"whole": (0, tstop)}, {"before_enable": (0, release), "whole": (0, tstop)}, tstop)
-    return ({"EN": en, "LOAD": load, "SHORT": short, "IC": ic}, WINDOWS[u["kind"]], VOUT_AT[u["kind"]],
-            TSTOP[u["kind"]])
+    fields = {"EN": en, "LOAD": load, "SHORT": short, "IC": ic}
+    windows = WINDOWS[u["kind"]]
+    if state:
+        start, end = windows[state]
+        start, end = start + shift, end + shift
+        # The larger interval bounds the entire event even when the switch
+        # opens partway through the last settled ripple cycle.
+        windows = {"event": (start, end), "envelope": (start - u["period"], end)}
+        pre = {"before_enable": VOUT_AT["en"]["before_enable"]} if u["kind"] == "en" else {}
+        return fields, windows, pre, end
+    return fields, windows, VOUT_AT[u["kind"]], TSTOP[u["kind"]]
 
 
 def fill(template: str, fields: dict) -> str:
@@ -284,6 +300,14 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
     print(name, len(decks), "decks")
 
 
+def local_ngspice_major() -> int:
+    version = subprocess.check_output(["ngspice", "--version"], text=True)
+    engine_version = toolchain.parse_ngspice_major(version)
+    if engine_version is None or engine_version < toolchain.load_pins(SIM)["ngspice_min_major"]:
+        raise SystemExit("local ngspice is older than the simulation toolchain requires")
+    return engine_version
+
+
 def submit_local(work: Path, campaigns: list[str], workers: int) -> int:
     """Run the same staged requests with ngspice on a shared local worker pool."""
     manifest, staged = ss.verify(work)
@@ -291,10 +315,7 @@ def submit_local(work: Path, campaigns: list[str], workers: int) -> int:
     requests = {p: json.loads((work / p).read_text())["decks"] for p in staged if pattern.fullmatch(p)}
     if not requests:
         raise SystemExit(f"{work}: no staged requests for {', '.join(campaigns)}")
-    version = subprocess.check_output(["ngspice", "--version"], text=True)
-    engine_version = toolchain.parse_ngspice_major(version)
-    if engine_version is None or engine_version < toolchain.load_pins(SIM)["ngspice_min_major"]:
-        raise SystemExit("local ngspice is older than the simulation toolchain requires")
+    engine_version = local_ngspice_major()
     root = work / ss.LOCAL_KLT
     root.mkdir(parents=True, exist_ok=True)
     attempt = Path(tempfile.mkdtemp(prefix="ngspice.", dir=root))
@@ -536,13 +557,18 @@ def select_conv(work: list[Path], campaigns: list[str], top: int = 2) -> list[di
             chosen += [r for r in group if r["cout_f"] == 0.33e-6][:top]
         for r in chosen:
             picked[r["id"]] = by_id[r["id"]]
+    # Keep the nominal-capacitor load-release regression even when a Miller
+    # corner outranks it in a new sweep (PR #36, 1.70 V phase-dependent shift).
+    release = "step-step-ss-wcs--40c-363-i1-c330-e0"
+    if release in by_id:
+        picked[release] = by_id[release]
     # The repaired core's two baseline cases are checked as well.
     picked.update({u["id"]: u for u in wanted if u["kind"] == "base" and u["core"] == "repaired"})
     return list(picked.values())
 
 
 def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path], list[str]]],
-                campaign: str = "conv") -> int:
+                campaign: str = "conv", bound_work: Path | None = None, workers: int = 2) -> int:
     """Compare the fine-step runs with the runs they refine; keep their traces."""
     wanted, rows, bad, jobs, found = collect(works, [campaign])
     source = provenance(works + [d for other, _ in base_work for d in other])
@@ -560,18 +586,19 @@ def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path]
           f"- units requested: {len(wanted)}. Without a valid result: {len(bad)}.", "",
           "| State | Unit | Peak, coarse (V) | Peak, fine (V) | Change (mV) | Verdict |",
           "|---|---|---|---|---|---|"]
-    of = {u["id"]: u["of"] for u in wanted}
     worst = {}
     over_limit = 0
+    pending = []
+    by_id = {u["id"]: u for u in wanted}
     for r in rows:
         uid, state = r["id"], r["state"]
-        key = (of[uid], state)
+        key = (by_id[uid]["of"], state)
         if key not in coarse:
-            bad[uid] = f"no coarse result for {of[uid]}"
+            bad[uid] = f"no coarse result for {key[0]}"
             continue
         a, b = coarse[key], r["peak_vsg_v"]
-        if r["state"] not in worst or b > worst[r["state"]][0]:
-            worst[r["state"]] = (b, r["id"])
+        if state not in worst or b > worst[state][0]:
+            worst[state] = (b, uid)
         if max(a, b) > LIMIT:
             over_limit += 1
             verdict = "over limit"
@@ -579,10 +606,24 @@ def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path]
             verdict = "step-sensitive"
         else:
             verdict = "converged"
-        md.append(f"| {r['state']} | `{of[r['id']]}` | {a:.6f} | {b:.6f} | {(b - a) * 1e3:+.3f} | "
+        if campaign == "refine" and (verdict == "step-sensitive" or phase_candidate(by_id[uid], state)):
+            unit = by_id[uid]
+            prior = max(a, b, unit.get("prior_peaks_v", {}).get(state, 0.0))
+            pending.append((dict(unit, prior_peak_v=prior), state, found[uid][0].parent / "wave.dat"))
+        md.append(f"| {state} | `{key[0]}` | {a:.6f} | {b:.6f} | {(b - a) * 1e3:+.3f} | "
                   f"{verdict} |")
     md += ["", f"Comparisons over {LIMIT} V: {over_limit}. Units without a valid comparison: {len(bad)}."]
     md += [f"- `{k}`: {v}" for k, v in sorted(bad.items())]
+    unresolved = len(pending)
+    if pending and bound_work is not None:
+        # collect() has already verified each input directory and their common provenance.
+        version = local_ngspice_major()
+        results, unresolved = phase_bounds.run(pending, works[0], bound_work, workers, run_bound,
+                                               LIMIT, CONV_TOL, RECORDS / f"{record}.bounds.csv")
+        md.extend(results)
+        md += ["", f"Phase and finer-step simulations used local ngspice {version}."]
+    if campaign == "refine":
+        md += ["", f"Unresolved timestep or phase bounds: {unresolved}."]
     md += ["", "Committed traces (time, VIN, EN, VOUT, EAOUT) cover the worst fine-step",
            "unit per state and each simulated baseline replay.", ""]
     traces = RECORDS / f"{record}.{campaign}-traces"
@@ -591,15 +632,36 @@ def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path]
     trace_ids.update(r["id"] for r in rows if r["stimulus"] == "base" and r["id"] not in bad)
     for uid in sorted(trace_ids):
         wave = found[uid][0].parent / "wave.dat"
-        with wave.open("rb") as src, gzip.GzipFile(traces / f"{of[uid]}.wave.dat.gz", "xb", mtime=0) as out:
+        parent_id = by_id[uid]["of"]
+        with wave.open("rb") as src, gzip.GzipFile(traces / f"{parent_id}.wave.dat.gz", "xb", mtime=0) as out:
             shutil.copyfileobj(src, out)
         states = ", ".join(state for state, (_, winner) in worst.items() if winner == uid)
-        md.append(f"- [`{of[uid]}`]({record}.{campaign}-traces/{of[uid]}.wave.dat.gz) — "
+        md.append(f"- [`{parent_id}`]({record}.{campaign}-traces/{parent_id}.wave.dat.gz) — "
                   f"{states or 'baseline replay'}")
     with open(RECORDS / f"{record}.{campaign}.summary.md", "x") as f:
         f.write("\n".join(md) + "\n")
     print("\n".join(md))
-    return int(bool(bad) or over_limit > 0)
+    return int(bool(bad) or over_limit > 0 or unresolved > 0)
+
+
+def phase_candidate(unit, state):
+    return unit.get("cout") == 0.33e-6 and state in ("en_fall", "step_down")
+
+
+def run_bound(unit, state, period, delay, dt, work, directory):
+    """Rerun the same circuit up through the complete edge window."""
+    directory.mkdir(parents=True)
+    for name in ("models", "osdi", netlist_name(unit)):
+        (directory / name).symlink_to(work / name)
+    u = dict(unit, wave=False, dt=dt, bound_state=state, period=period, edge_delay=delay)
+    deck, _ = render(u, pdk_mod.find_pdk(SIM))
+    (directory / "bound.spice").write_text(deck)
+    with (directory / "stdout.log").open("w") as log:
+        subprocess.run(["ngspice", "-n", "-b", "bound.spice"], cwd=directory, check=True,
+                       stdout=log, stderr=subprocess.STDOUT, timeout=300)
+    rows = rows_for(u, parse((directory / "stdout.log").read_text()))
+    event, envelope = rows[0], rows[-1]
+    return event["peak_vsg_v"], event["t_peak_s"], envelope["peak_vsg_v"], envelope["t_peak_s"]
 
 
 def select_refine(works: list[Path], base_work: list[tuple[list[Path], list[str]]]) -> list[dict]:
@@ -612,9 +674,15 @@ def select_refine(works: list[Path], base_work: list[tuple[list[Path], list[str]
         for r in collect(other, campaigns)[1]:
             coarse[r["id"], r["state"]] = r["peak_vsg_v"]
     by_id = {u["id"]: u for u in wanted}
-    moved = {r["id"] for r in rows
-             if abs(r["peak_vsg_v"] - coarse[by_id[r["id"]]["of"], r["state"]]) > CONV_TOL}
-    return [u for u in wanted if u["id"] in moved]
+    moved = set()
+    prior_peaks = {uid: {} for uid in by_id}
+    for r in rows:
+        u, state = by_id[r["id"]], r["state"]
+        first = coarse[u["of"], state]
+        prior_peaks[u["id"]][state] = max(first, r["peak_vsg_v"])
+        if phase_candidate(u, state) or abs(r["peak_vsg_v"] - first) > CONV_TOL:
+            moved.add(u["id"])
+    return [dict(u, prior_peaks_v=prior_peaks[u["id"]]) for u in wanted if u["id"] in moved]
 
 
 def parse_works(args: list[str]) -> list[tuple[list[Path], list[str]]]:
@@ -629,6 +697,7 @@ def main() -> None:
                                        "select-refine", "refine-record"))
     ap.add_argument("work", type=Path)
     ap.add_argument("args", nargs="*")
+    ap.add_argument("--bound-work", type=Path, help="refine-record: fresh directory for phase and finer-step runs")
     ap.add_argument("--local", action="store_true", help="submit: run on this host")
     ap.add_argument("--done", default="", help="stage: skip units with a valid result in these directories")
     ap.add_argument("--vin", default="", help="stage: only these supplies, comma separated")
@@ -666,7 +735,8 @@ def main() -> None:
         # conv-record <conv-work> <record-id> <work>:<campaign,...> ...
         # refine-record <refine-work> <record-id> <conv-work>:conv
         sys.exit(conv_record(works, opts.args[0], parse_works(opts.args[1:]),
-                             "conv" if opts.command == "conv-record" else "refine"))
+                             "conv" if opts.command == "conv-record" else "refine",
+                             opts.bound_work, opts.workers))
 
 
 if __name__ == "__main__":

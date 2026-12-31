@@ -9,6 +9,19 @@
   "esr": 0.5,
   "kind": "en",
   "dt": 5e-07,
+  "cc": 1.0,
+  "id": "en-en-ss-bcs--40c-363-i0-c4700-e500"
+ },
+ {
+  "mos": "ss",
+  "res": "bcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.0,
+  "cout": 4.7e-06,
+  "esr": 0.5,
+  "kind": "en",
+  "dt": 5e-07,
   "cc": 0.8,
   "id": "cc-cc80-en-ss-bcs--40c-363-i0-c4700-e500"
  },
@@ -22,8 +35,8 @@
   "esr": 0.5,
   "kind": "en",
   "dt": 5e-07,
-  "cc": 1.0,
-  "id": "en-en-ss-bcs--40c-363-i0-c4700-e500"
+  "cc": 1.2,
+  "id": "cc-cc120-en-ss-bcs--40c-363-i0-c4700-e500"
  },
  {
   "mos": "ss",
@@ -87,8 +100,8 @@
   "esr": 0.0,
   "kind": "step",
   "dt": 5e-07,
-  "cc": 1.0,
-  "id": "step-step-ss-wcs--40c-363-i1-c330-e0"
+  "cc": 1.2,
+  "id": "cc-cc120-step-ss-wcs--40c-363-i1-c330-e0"
  },
  {
   "mos": "ss",
@@ -105,7 +118,7 @@
  },
  {
   "mos": "ss",
-  "res": "typ",
+  "res": "wcs",
   "temp": -40,
   "vin": 3.63,
   "load": 0.05,
@@ -114,7 +127,7 @@
   "kind": "en",
   "dt": 5e-07,
   "cc": 1.0,
-  "id": "en-en-ss-typ--40c-363-i50-c330-e0"
+  "id": "en-en-ss-wcs--40c-363-i50-c330-e0"
  },
  {
   "mos": "fs",
@@ -126,24 +139,24 @@
   "esr": 0.0,
   "kind": "en",
   "dt": 5e-07,
-  "cc": 1.0,
-  "id": "en-en-fs-wcs--40c-363-i50-c330-e0"
+  "cc": 0.8,
+  "id": "cc-cc80-en-fs-wcs--40c-363-i50-c330-e0"
  },
  {
   "mos": "fs",
   "res": "wcs",
   "temp": -40,
-  "vin": 3.63,
+  "vin": 3.3,
   "load": 0.001,
   "cout": 3.3e-07,
   "esr": 0.0,
   "kind": "step",
   "dt": 5e-07,
   "cc": 1.0,
-  "id": "step-step-fs-wcs--40c-363-i1-c330-e0"
+  "id": "step-step-fs-wcs--40c-330-i1-c330-e0"
  },
  {
-  "mos": "fs",
+  "mos": "ss",
   "res": "typ",
   "temp": -40,
   "vin": 3.63,
@@ -152,8 +165,8 @@
   "esr": 0.0,
   "kind": "step",
   "dt": 5e-07,
-  "cc": 1.2,
-  "id": "cc-cc120-step-fs-typ--40c-363-i1-c330-e0"
+  "cc": 1.0,
+  "id": "step-step-ss-typ--40c-363-i1-c330-e0"
  },
  {
   "mos": "ss",
@@ -174,12 +187,12 @@
   "temp": -40,
   "vin": 2.97,
   "load": 0.001,
-  "cout": 3.3e-07,
-  "esr": 0.0,
+  "cout": 4.7e-06,
+  "esr": 0.5,
   "kind": "step",
   "dt": 5e-07,
   "cc": 1.0,
-  "id": "step-step-ss-bcs--40c-297-i1-c330-e0"
+  "id": "step-step-ss-bcs--40c-297-i1-c4700-e500"
  },
  {
   "mos": "ss",
@@ -187,25 +200,38 @@
   "temp": 125,
   "vin": 3.3,
   "load": 0.05,
-  "cout": 1e-06,
+  "cout": 4.7e-06,
   "esr": 0.0,
   "kind": "en",
   "dt": 5e-07,
   "cc": 1.0,
-  "id": "en-en-ss-bcs-125c-330-i50-c1000-e0"
+  "id": "en-en-ss-bcs-125c-330-i50-c4700-e0"
  },
  {
-  "mos": "ss",
-  "res": "bcs",
+  "mos": "fs",
+  "res": "wcs",
   "temp": 125,
-  "vin": 3.3,
+  "vin": 2.97,
   "load": 0.05,
   "cout": 1e-06,
   "esr": 0.5,
   "kind": "en",
   "dt": 5e-07,
   "cc": 1.0,
-  "id": "en-en-ss-bcs-125c-330-i50-c1000-e500"
+  "id": "en-en-fs-wcs-125c-297-i50-c1000-e500"
+ },
+ {
+  "mos": "ss",
+  "res": "wcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.001,
+  "cout": 3.3e-07,
+  "esr": 0.0,
+  "kind": "step",
+  "dt": 5e-07,
+  "cc": 1.0,
+  "id": "step-step-ss-wcs--40c-363-i1-c330-e0"
  },
  {
   "mos": "ff",

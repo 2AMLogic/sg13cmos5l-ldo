@@ -283,7 +283,7 @@ v {xschem version=3.4.7 file_version=1.3
 *    LVS reference) only gain one pin on Xamp.
 *
 * CHANGED IN 2AMLogic/sg13cmos5l-ldo (issue #31): XMn3's drain reaches
-* OUT through Rclamp (rhigh w=1u l=12u, about 18 kOhm). It bounds the current
+* OUT through Rclamp (rhigh w=1u l=7u, about 10.5 kOhm). It bounds the current
 * XMn3 can pull from OUT when the loop saturates, so the core's VIN-referred
 * clamp (Mcl1..3 in ldo_core_cmos5l) can hold the pass gate within 3.3 V of
 * VIN. "drain OUT" for Mn3 elsewhere in this header means through Rclamp.
@@ -370,7 +370,7 @@ N 1380 1000 1340 1000 {}
 C {lab_pin.sym} 1340 1000 0 0 {name=l31 lab=G1}
 N 1420 1000 1470 1000 {}
 C {lab_pin.sym} 1470 1000 0 0 {name=l32 lab=VSS}
-C {sg13cmos5l_pr/rhigh.sym} 1550 850 0 0 {name=Rclamp model=rhigh body=VSS w=1e-6 l=12e-6 b=0 m=1}
+C {sg13cmos5l_pr/rhigh.sym} 1550 850 0 0 {name=Rclamp model=rhigh body=VSS w=1e-6 l=7e-6 b=0 m=1}
 N 1550 820 1550 760 {}
 C {lab_pin.sym} 1550 760 0 0 {name=l49 lab=OUT}
 N 1550 880 1550 940 {}

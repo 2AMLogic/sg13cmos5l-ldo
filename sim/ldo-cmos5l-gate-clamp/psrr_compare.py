@@ -1,72 +1,126 @@
 #!/usr/bin/env python3
-"""Regulator-only PSRR of the core before and after the gate clamp (issue #31).
+"""Compare the regulator-only PSRR on both sides of the gate-clamp change.
 
-    psrr_compare.py stage <work>      # 540 decks of the PVT sweep's PSRR bench
-    (cd <work> && klt sim request.json --backend batch --wait-for-capacity 600 \\
-        -o <work>/out --format json > report.json)
-    psrr_compare.py compare <work>    # worst 1 kHz and 100 kHz rejection per load
+    psrr_compare.py stage <work>
+    (cd <work> && klt sim request.json --backend local -o out --format json > report.json)
+    psrr_compare.py compare <work>
 
 45 MOS/resistor/temperature corners x 3 VIN x 2 ESR x 3 loads x 3 capacitors.
 """
+import argparse
 import json
+import math
 import shutil
 import sys
+from itertools import product
 from pathlib import Path
 
-REPO=Path(__file__).resolve().parents[2]
-SIM=REPO/'sim'
-sys.path.insert(0,str(SIM)); sys.path.insert(0,str(SIM/'ldo-cmos5l-pvt-sweep'))
+SIM = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SIM / "ldo-cmos5l-pvt-sweep"))
 import run  # noqa: E402
-from harness import pdk as P  # noqa: E402
+from harness import pdk as pdk_mod  # noqa: E402
+
+CORES = {"old": Path(__file__).with_name("pre_clamp_core.spice"), "new": run.NETLIST}
+FREQUENCIES = (1000, 100000)
 
 
-def stage():
-    work=Path(sys.argv[2]).resolve(); work.mkdir(parents=True,exist_ok=True); pdk=P.find_pdk(SIM)
-    for sub,files in (('models',pdk.model_closure()),('osdi',pdk.osdi)):
-        (work/sub).mkdir(exist_ok=True)
-        for f in files: shutil.copyfile(f,work/sub/f.name)
-    nets={'new':run.NETLIST,'old':SIM/'ldo-cmos5l-gate-clamp/pre_clamp_core.spice'}
-    for k,p in nets.items(): shutil.copyfile(p,work/f'{k}.spice')
-    inputs=[{'path':f'osdi/{p.name}','name':f'osdi/{p.name}'} for p in pdk.osdi]
-    decks=[]
-    for core in nets:
-        for m in run.MOS:
-            for r in run.RES:
-                for t in run.TEMPS:
-                    for v in run.VINS:
-                        for e in run.ESRS:
-                            uid=f'{core}-{m}-{r}-{t}c-{int(round(v*100))}-e{int(e*1000)}'
-                            text,out=run.render('psrr',f'{core}.spice',work/f'{core}.spice',pdk,mos=m,res=r,temp=t,vin=v,vref=1.2,esr=e)
-                            (work/f'{uid}.spice').write_text(text)
-                            decks.append({'id':uid,'deck':f'{uid}.spice','inputs':inputs,'outputs':out,'timeout_s':600})
-    (work/'request.json').write_text(json.dumps({'engine':'ngspice','models':{'pdk':'ihp-sg13g2'},'batch':{'job_timeout_s':2400},'options':{'max_workers':8},'decks':decks}))
+def corners():
+    for mos, res, temp, vin, esr in product(run.MOS, run.RES, run.TEMPS, run.VINS, run.ESRS):
+        suffix = f"{mos}-{res}-{temp}c-{round(vin * 100)}-e{round(esr * 1000)}"
+        yield suffix, dict(mos=mos, res=res, temp=temp, vin=vin, esr=esr)
 
 
-def compare():
-    W=Path(sys.argv[2]).resolve(); d=json.load(open(W/'report.json'))
-    def read(uid,f):
-        rows=[l.split() for l in (W/'out'/uid/f).read_text().splitlines()]
-        out=[]
-        for r in rows:
-            try: out.append((float(r[0]),float(r[1])))
-            except (ValueError,IndexError): pass
-        return out
-    def at(t,f): return min(t,key=lambda x:abs(x[0]-f))[1]
-    res={}
-    ok=[u['id'] for u in d['units'] if u.get('exit_code')==0]
-    print(len(ok),len(d['units']))
-    for uid in ok:
-        core=uid.split('-')[0]
-        for n,load in enumerate(['0mA','1mA','50mA']):
-            for m,c in enumerate(['0.33u','1u','4.7u']):
-                t=read(uid,f'psrr_l{n}_c{m}.dat')
-                res[(core,uid[4:],load,c)]=(at(t,1e3),at(t,1e5))
-    for load in ['0mA','1mA','50mA']:
-        for i,(f,lim) in enumerate([('1kHz',50),('100kHz',20)]):
-            keys=[k[1:] for k in res if k[0]=='new' and k[2]==load]
-            new=[res[('new',)+k][i] for k in keys]; old=[res[('old',)+k][i] for k in keys]
-            dd=[a-b for a,b in zip(new,old)]
-            print(f"| {load} | {f} | {min(old):.2f} | {min(new):.2f} | {sum(x<=lim for x in old)} | {sum(x<=lim for x in new)} | {min(dd):+.2f} .. {max(dd):+.2f} | {len(keys)}")
+def stage(work):
+    work.mkdir(parents=True, exist_ok=True)
+    if any(work.iterdir()):
+        raise ValueError(f"{work} is not empty")
+    pdk = pdk_mod.find_pdk(SIM)
+    for sub, files in (("models", pdk.model_closure()), ("osdi", pdk.osdi)):
+        (work / sub).mkdir()
+        for path in files:
+            shutil.copyfile(path, work / sub / path.name)
+    inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
+    decks = []
+    for core, netlist in CORES.items():
+        name = f"{core}.spice"
+        shutil.copyfile(netlist, work / name)
+        for suffix, point in corners():
+            uid = f"{core}-{suffix}"
+            text, outputs = run.render("psrr", name, netlist, pdk, vref=1.2, **point)
+            deck = f"{uid}.spice"
+            (work / deck).write_text(text)
+            decks.append(dict(id=uid, deck=deck, inputs=inputs, outputs=outputs, timeout_s=600))
+    (work / "request.json").write_text(json.dumps({
+        "engine": "ngspice", "models": {"pdk": "ihp-sg13g2"}, "batch": {"job_timeout_s": 2400},
+        "options": {"max_workers": 8}, "decks": decks,
+    }))
 
 
-{'stage':stage,'compare':compare}[sys.argv[1]]()
+def readings(path):
+    """The AC decade grid samples both specified frequencies directly."""
+    values = {}
+    for line in path.read_text().splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        try:
+            hz, db = map(float, fields)
+        except ValueError as exc:
+            raise ValueError(f"{path}: malformed AC sample") from exc
+        if not math.isfinite(hz) or not math.isfinite(db):
+            raise ValueError(f"{path}: non-finite AC sample")
+        for target in FREQUENCIES:
+            if math.isclose(hz, target, rel_tol=1e-8):
+                if target in values:
+                    raise ValueError(f"{path}: duplicate sample at {target} Hz")
+                values[target] = db
+    for target in FREQUENCIES:
+        if target not in values:
+            raise ValueError(f"{path}: missing sample at {target} Hz")
+    return tuple(values[target] for target in FREQUENCIES)
+
+
+def check_units(units, expected):
+    seen = set()
+    for unit in units:
+        uid = unit["id"]
+        if uid not in expected or uid in seen:
+            raise ValueError(f"unexpected or duplicate deck {uid}")
+        if (unit.get("exit_code") != 0 or unit.get("timed_out") or unit.get("missing_outputs")
+                or unit.get("status", "pass") != "pass"):
+            raise ValueError(f"{uid}: deck failed or has missing outputs")
+        seen.add(uid)
+    if seen != expected:
+        raise ValueError("missing decks: " + ", ".join(sorted(expected - seen)))
+
+
+def compare(work):
+    expected = {f"{core}-{suffix}" for suffix, _ in corners() for core in CORES}
+    check_units(json.loads((work / "report.json").read_text())["units"], expected)
+    samples = {}
+    for suffix, _ in corners():
+        for n, m in product(range(len(run.LOADS)), range(len(run.COUTS))):
+            filename = f"psrr_l{n}_c{m}.dat"
+            samples[suffix, n, m] = [readings(work / "out" / f"{core}-{suffix}" / filename)
+                                     for core in ("old", "new")]
+    print("| Load | Frequency | Old min (dB) | New min (dB) | Old misses | New misses | Delta (dB) | Pairs |")
+    print("|---|---|---|---|---|---|---|---|")
+    for n, load in enumerate(run.LOADS):
+        group = [pair for (_, index, _), pair in samples.items() if index == n]
+        for i, (hz, limit) in enumerate(zip(FREQUENCIES, (50, 20))):
+            old, new = zip(*((a[i], b[i]) for a, b in group))
+            delta = [b - a for a, b in zip(old, new)]
+            print(f"| {load * 1e3:g} mA | {hz // 1000} kHz | {min(old):.2f} | {min(new):.2f} | "
+                  f"{sum(x <= limit for x in old)} | {sum(x <= limit for x in new)} | "
+                  f"{min(delta):+.2f} .. {max(delta):+.2f} | {len(group)} |")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("stage", "compare"))
+    parser.add_argument("work", type=Path)
+    args = parser.parse_args()
+    try:
+        (stage if args.command == "stage" else compare)(args.work.resolve())
+    except (KeyError, ValueError, OSError) as error:
+        sys.exit(f"PSRR {args.command} incomplete: {error}")

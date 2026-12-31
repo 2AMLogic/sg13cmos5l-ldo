@@ -12,7 +12,40 @@
   "cc": 0.8,
   "id": "conv-cc-cc80-en-ss-bcs--40c-363-i50-c4700-e500",
   "of": "cc-cc80-en-ss-bcs--40c-363-i50-c4700-e500",
-  "wave": true
+  "wave": true,
+  "prior_peaks_v": {
+   "startup": 3.1111244701030834,
+   "en_fall": 1.4432784434268622,
+   "disabled": 6.4675248401258045e-06,
+   "en_rise": 3.1114870323031347,
+   "quick_reenable": 2.796767908072573,
+   "short_apply": 3.1124826388004365,
+   "short_held": 3.1124221812271036
+  }
+ },
+ {
+  "mos": "ss",
+  "res": "bcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.05,
+  "cout": 4.7e-06,
+  "esr": 0.0,
+  "kind": "en",
+  "dt": 1.25e-07,
+  "cc": 1.0,
+  "id": "conv-en-en-ss-bcs--40c-363-i50-c4700-e0",
+  "of": "en-en-ss-bcs--40c-363-i50-c4700-e0",
+  "wave": true,
+  "prior_peaks_v": {
+   "startup": 3.110811755954499,
+   "en_fall": 1.4432795241919005,
+   "disabled": 5.799190449184977e-06,
+   "en_rise": 3.1111084870483556,
+   "quick_reenable": 3.0419025844458365,
+   "short_apply": 3.112225254219269,
+   "short_held": 3.1122222582163803
+  }
  },
  {
   "mos": "ss",
@@ -27,7 +60,16 @@
   "cc": 1.2,
   "id": "conv-cc-cc120-en-ss-bcs--40c-363-i50-c330-e0",
   "of": "cc-cc120-en-ss-bcs--40c-363-i50-c330-e0",
-  "wave": true
+  "wave": true,
+  "prior_peaks_v": {
+   "startup": 3.094726513399605,
+   "en_fall": 2.1578759975888087,
+   "disabled": 2.8324978211813345e-06,
+   "en_rise": 3.095599884770645,
+   "quick_reenable": 3.095149729577162,
+   "short_apply": 3.1120177970680123,
+   "short_held": 3.1120595732202885
+  }
  },
  {
   "mos": "ss",
@@ -39,10 +81,15 @@
   "esr": 0.0,
   "kind": "step",
   "dt": 1.25e-07,
-  "cc": 1.0,
-  "id": "conv-step-step-ss-wcs--40c-363-i1-c330-e0",
-  "of": "step-step-ss-wcs--40c-363-i1-c330-e0",
-  "wave": true
+  "cc": 1.2,
+  "id": "conv-cc-cc120-step-ss-wcs--40c-363-i1-c330-e0",
+  "of": "cc-cc120-step-ss-wcs--40c-363-i1-c330-e0",
+  "wave": true,
+  "prior_peaks_v": {
+   "regulating": 0.8039155599535635,
+   "step_up": 2.7083952048546722,
+   "step_down": 2.6037997759005482
+  }
  },
  {
   "mos": "ss",
@@ -57,11 +104,16 @@
   "cc": 0.8,
   "id": "conv-cc-cc80-step-ss-wcs--40c-363-i1-c330-e0",
   "of": "cc-cc80-step-ss-wcs--40c-363-i1-c330-e0",
-  "wave": true
+  "wave": true,
+  "prior_peaks_v": {
+   "regulating": 0.8039155597881602,
+   "step_up": 2.708473818981012,
+   "step_down": 2.6169078621388024
+  }
  },
  {
   "mos": "ss",
-  "res": "typ",
+  "res": "wcs",
   "temp": -40,
   "vin": 3.63,
   "load": 0.05,
@@ -70,9 +122,18 @@
   "kind": "en",
   "dt": 1.25e-07,
   "cc": 1.0,
-  "id": "conv-en-en-ss-typ--40c-363-i50-c330-e0",
-  "of": "en-en-ss-typ--40c-363-i50-c330-e0",
-  "wave": true
+  "id": "conv-en-en-ss-wcs--40c-363-i50-c330-e0",
+  "of": "en-en-ss-wcs--40c-363-i50-c330-e0",
+  "wave": true,
+  "prior_peaks_v": {
+   "startup": 2.9881546690451257,
+   "en_fall": 2.684635383289429,
+   "disabled": 1.5706971416840076e-06,
+   "en_rise": 2.988633796928714,
+   "quick_reenable": 2.9886188289407647,
+   "short_apply": 3.004452021362853,
+   "short_held": 3.004566163182556
+  }
  },
  {
   "mos": "fs",
@@ -84,13 +145,62 @@
   "esr": 0.0,
   "kind": "en",
   "dt": 1.25e-07,
-  "cc": 1.0,
-  "id": "conv-en-en-fs-wcs--40c-363-i50-c330-e0",
-  "of": "en-en-fs-wcs--40c-363-i50-c330-e0",
-  "wave": true
+  "cc": 0.8,
+  "id": "conv-cc-cc80-en-fs-wcs--40c-363-i50-c330-e0",
+  "of": "cc-cc80-en-fs-wcs--40c-363-i50-c330-e0",
+  "wave": true,
+  "prior_peaks_v": {
+   "startup": 2.9374078731019257,
+   "en_fall": 2.5936473777024944,
+   "disabled": 2.423415549568375e-06,
+   "en_rise": 2.9374308235870004,
+   "quick_reenable": 2.9367939830715986,
+   "short_apply": 2.9522327925777434,
+   "short_held": 2.952264854437311
+  }
  },
  {
   "mos": "fs",
+  "res": "wcs",
+  "temp": -40,
+  "vin": 3.3,
+  "load": 0.001,
+  "cout": 3.3e-07,
+  "esr": 0.0,
+  "kind": "step",
+  "dt": 1.25e-07,
+  "cc": 1.0,
+  "id": "conv-step-step-fs-wcs--40c-330-i1-c330-e0",
+  "of": "step-step-fs-wcs--40c-330-i1-c330-e0",
+  "wave": true,
+  "prior_peaks_v": {
+   "regulating": 0.773995022459316,
+   "step_up": 2.56063013321269,
+   "step_down": 2.534707291214577
+  }
+ },
+ {
+  "mos": "ss",
+  "res": "typ",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.001,
+  "cout": 3.3e-07,
+  "esr": 0.0,
+  "kind": "step",
+  "dt": 1.25e-07,
+  "cc": 1.0,
+  "id": "conv-step-step-ss-typ--40c-363-i1-c330-e0",
+  "of": "step-step-ss-typ--40c-363-i1-c330-e0",
+  "wave": true,
+  "prior_peaks_v": {
+   "regulating": 0.80395820390435,
+   "step_up": 2.58730909149497,
+   "step_down": 2.4873686104917105
+  }
+ },
+ {
+  "mos": "ss",
   "res": "wcs",
   "temp": -40,
   "vin": 3.63,
@@ -100,38 +210,13 @@
   "kind": "step",
   "dt": 1.25e-07,
   "cc": 1.0,
-  "id": "conv-step-step-fs-wcs--40c-363-i1-c330-e0",
-  "of": "step-step-fs-wcs--40c-363-i1-c330-e0",
-  "wave": true
- },
- {
-  "mos": "fs",
-  "res": "typ",
-  "temp": -40,
-  "vin": 3.63,
-  "load": 0.001,
-  "cout": 3.3e-07,
-  "esr": 0.0,
-  "kind": "step",
-  "dt": 1.25e-07,
-  "cc": 1.2,
-  "id": "conv-cc-cc120-step-fs-typ--40c-363-i1-c330-e0",
-  "of": "cc-cc120-step-fs-typ--40c-363-i1-c330-e0",
-  "wave": true
- },
- {
-  "mos": "ss",
-  "res": "bcs",
-  "temp": -40,
-  "vin": 2.97,
-  "load": 0.001,
-  "cout": 3.3e-07,
-  "esr": 0.0,
-  "kind": "step",
-  "dt": 1.25e-07,
-  "cc": 1.0,
-  "id": "conv-step-step-ss-bcs--40c-297-i1-c330-e0",
-  "of": "step-step-ss-bcs--40c-297-i1-c330-e0",
-  "wave": true
+  "id": "conv-step-step-ss-wcs--40c-363-i1-c330-e0",
+  "of": "step-step-ss-wcs--40c-363-i1-c330-e0",
+  "wave": true,
+  "prior_peaks_v": {
+   "regulating": 0.803915559962705,
+   "step_up": 2.700660295298476,
+   "step_down": 2.412665004514893
+  }
  }
 ]

@@ -1,5 +1,7 @@
 """The committed core keeps the pass-gate clamp and row 1's device rules (#31)."""
+import contextlib
 import importlib.util
+import io
 import json
 import re
 import shutil
@@ -112,6 +114,24 @@ print tend
                     got["vomax_before_enable"] = 0.09155
                     with self.assertRaisesRegex(ValueError, "VOUT before enable"):
                         c.rows_for(unit, got)
+
+    def test_refine_record_fails_for_unresolved_subrating_peaks(self):
+        c = self.campaign
+        unit = dict(id="refined", of="fine", cout=0.33e-6)
+        fine = dict(id="refined", state="step_down", stimulus="step", peak_vsg_v=0.819150)
+        coarse = dict(fine, id="fine", peak_vsg_v=2.518902)
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "wave.dat").write_text("time vin en vout gate\n")
+            fine_result = ([unit], [fine], {}, [], {"refined": (work / "stdout.log", [], [])})
+            coarse_result = ([], [coarse], {}, [], {})
+            with mock.patch.object(c, "RECORDS", work), mock.patch.object(
+                c, "collect", side_effect=[fine_result, coarse_result]
+            ), mock.patch.object(c, "provenance", return_value={"netlist_sha256": "n", "pdk_version": "p"}):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code = c.conv_record([work], "test", [([work], ["conv"])], "refine")
+            self.assertNotEqual(code, 0)
+            self.assertIn("Unresolved timestep or phase bounds: 1", (work / "test.refine.summary.md").read_text())
 
     def test_one_supply_shard_is_incomplete_and_bad_digest_rejects_its_unit(self):
         c = self.campaign

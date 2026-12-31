@@ -9,10 +9,11 @@ regulating DC cases also verify the output window and the row 10 current limit.
 | Part | Where | What it does |
 |---|---|---|
 | `Mcl1`–`Mcl3` | `ldo_core_cmos5l` | Three diode-connected HV PMOS (12 µm / 0.5 µm) in series from VIN to EAOUT |
-| `Rclamp` | `ldo_erramp_cmos5l` | `rhigh`, w 1 µm, l 12 µm (about 18 kΩ), between `Mn3`'s drain and EAOUT |
+| `Rclamp` | `ldo_erramp_cmos5l` | `rhigh`, w 1 µm, l 7 µm (about 10.5 kΩ), between `Mn3`'s drain and EAOUT |
 
-The narrower PMOS stack reduces quiescent current at hot fast corners. A
-longer `Rclamp` reduces the saturated pull-down current the stack must supply.
+The 12 µm stack limits leakage at hot fast corners. Shortening `Rclamp` from
+12 to 7 µm gives the amplifier more pull-down current near dropout. It also
+raises the short-circuit gate stress, which the full transient sweep measures.
 
 ## What is run
 
@@ -23,8 +24,8 @@ longer `Rclamp` reduces the saturated pull-down current the stack must supply.
 | `step` | 135 PVT × 6 networks | 1 → 50 → 1 mA, 1 µs edges |
 | `cc` | 45 PVT at 3.63 V × (C_eff/ESR 0.33 µF/0 Ω and 4.7 µF/0.5 Ω), Miller capacitor ×0.8 and ×1.2 | `en` at 0 and 50 mA, and `step` |
 | `base` | 2 cases × 2 cores | The two baseline cases of issue #31 with the soft-start bench's own EN profile; `control` is the core before the repair |
-| `conv` | worst 2 units per transient state, the worst two 0.33 µF units for EN-fall and both load-step edges, and the repaired baselines | Same stimuli with a maximum step of 0.125 µs and saved waveforms |
-| `refine` | the `conv` units with a state that moved more than 5 mV | Maximum step cut again, to 0.031 µs |
+| `conv` | worst 2 units per transient state, the worst two 0.33 µF units for EN-fall and both load-step edges, the reviewed SS/WCS load release, and the repaired baselines | Same stimuli with a maximum step of 0.125 µs and saved waveforms |
+| `refine` | the `conv` units with a state that moved more than 5 mV, plus the selected 0.33 µF falling edges | Maximum step cut to 31.25 ns. Finer steps and phase sweeps check unresolved edges. |
 
 PVT is MOS tt/ff/ss/fs/sf, resistors typ/bcs/wcs, −40/27/125 °C and VIN
 2.97/3.30/3.63 V. Networks are C_eff 0.33, 1, 4.7 µF × ESR 0, 0.5 Ω. Loads in
@@ -47,35 +48,44 @@ for. The clamp holds no capacitor.
 Set up ngspice and the PDK as in [`../README.md`](../README.md) (PDK commit in
 `../pdk.json`, simulator floor in `../toolchain.json`; fleet workers report
 their ngspice version in every record). The commands below run from the repo
-root. Use `sim/build/` for scratch on a host with a small `/tmp`.
+root. The commands use a fresh directory under `sim/build/` for scratch and write the
+records under `sim/ldo-cmos5l-gate-clamp/records/`. Choose a new record ID for each run.
 
 ```bash
 source sim/env.sh
+mkdir -p sim/build
+scratch=$(mktemp -d "$PWD/sim/build/gate-clamp.XXXXXX")
+record_id=local-gate-clamp
 C=sim/ldo-cmos5l-gate-clamp/campaign.py
-python3 $C stage  /tmp/gc dc en step cc base    # new, empty directory
-python3 $C submit /tmp/gc dc en step cc base --local --workers 16
-python3 $C reduce /tmp/gc <record-id> dc en step cc base
+python3 "$C" stage "$scratch/full" dc en step cc base
+python3 "$C" submit "$scratch/full" dc en step cc base --local --workers 16
+python3 "$C" reduce "$scratch/full" "$record_id" dc en step cc base
 
-python3 $C select /tmp/gc en step cc base       # writes conv_select.json
-python3 $C stage  /tmp/gcv conv
-python3 $C submit /tmp/gcv conv --local --workers 16
-python3 $C conv-record /tmp/gcv <record-id> /tmp/gc:en,step,cc,base
+python3 "$C" select "$scratch/full" en step cc base
+python3 "$C" stage "$scratch/conv" conv
+python3 "$C" submit "$scratch/conv" conv --local --workers 16
+python3 "$C" conv-record "$scratch/conv" "$record_id" "$scratch/full:en,step,cc,base"
 
-python3 $C select-refine /tmp/gcv /tmp/gc:en,step,cc,base   # writes refine_select.json
-python3 $C stage  /tmp/gcr refine
-python3 $C submit /tmp/gcr refine --local --workers 16
-python3 $C refine-record /tmp/gcr <record-id> /tmp/gcv:conv
+python3 "$C" select-refine "$scratch/conv" "$scratch/full:en,step,cc,base"
+python3 "$C" stage "$scratch/refine" refine
+python3 "$C" submit "$scratch/refine" refine --local --workers 16
+python3 "$C" refine-record "$scratch/refine" "$record_id" "$scratch/conv:conv" \
+  --bound-work "$scratch/bounds" --workers 16
 
-python3 sim/ldo-cmos5l-gate-clamp/psrr_compare.py stage /tmp/gcp   # see its header
+P=sim/ldo-cmos5l-gate-clamp/psrr_compare.py
+python3 "$P" stage "$scratch/psrr"
+(cd "$scratch/psrr" && klt sim request.json --backend local --max-workers 4 -o out --format json > report.json)
+python3 "$P" compare "$scratch/psrr"
+python3 sim/ldo-cmos5l-gate-clamp/dropout.py "$scratch/psrr" "$scratch/dropout.csv"
 ```
 
 If the fleet leaves units without a result, stage only those into a new
 directory and give every command both, comma separated:
 
 ```bash
-python3 $C stage /tmp/gc2 dc en step cc base --done /tmp/gc --chunk 700
-python3 $C submit /tmp/gc2 dc en step cc base
-python3 $C reduce /tmp/gc,/tmp/gc2 <record-id> dc en step cc base
+python3 "$C" stage "$scratch/retry" dc en step cc base --done "$scratch/full" --chunk 700
+python3 "$C" submit "$scratch/retry" dc en step cc base
+python3 "$C" reduce "$scratch/full,$scratch/retry" "$record_id" dc en step cc base
 ```
 
 `submit` defaults to the batch fleet. `submit --local` uses the ngspice on
@@ -84,7 +94,7 @@ entire campaign grid, including all three supply shards when staging with
 `--vin`. An incomplete or failing record exits nonzero. Solver settings for
 individual retries are recorded in `TRTOL` in `campaign.py`.
 
-Run a single staged unit with `python3 $C probe /tmp/gc <unit-id>`. To reproduce
+Run a single staged unit with `python3 "$C" probe "$scratch/full" dc-tt-typ-27c-330`. To reproduce
 the resized, unclamped reference DC sweep on the same PDK, use the exact PR
 base netlist:
 
@@ -92,7 +102,7 @@ base netlist:
 git show cd33fee851b8735f01dc5d58da27819b23a05c5b:design/sg13cmos5l/netlist/ldo_core_cmos5l.spice > /tmp/resized-base.spice
 python3 $C stage /tmp/gc-base dc --netlist /tmp/resized-base.spice
 python3 $C submit /tmp/gc-base dc --local --workers 8
-python3 $C reduce /tmp/gc-base <base-record-id> dc
+python3 "$C" reduce /tmp/gc-base local-resized-base dc
 ```
 
 The bare base exceeds the gate-stress limit during 3.63 V shorts. Its DC
@@ -107,47 +117,62 @@ record supplies the quiescent-current comparison.
   its first row.
 - `<id>.conv.summary.md` and `<id>.conv-traces/`: the timestep check and the
   worst-case waveforms per state (time, VIN, EN, VOUT, EAOUT).
-- `<id>.refine.summary.md` and `<id>.refine-traces/`: the second step cut.
+- `<id>.refine.summary.md` and `<id>.refine-traces/` contain the second step cut.
+  `<id>.bounds.csv` records the original event maximum and the wider envelope
+  for each phase and timestep used by the final check.
 
 ## Results
 
-### Revised clamp on the resized core
+### 7 µm pull-down resistor on the resized core
 
-The [full ngspice 47 campaign](records/20261231-161700-doctor36.dc-en-step-cc-base.summary.md)
-completed all 3,919 requested units. All 23,177 graded rows passed. The worst
-|V_SG| was **2.957534 V** during short application at SS / BCS / −40 °C,
-3.63 V, no load, 4.7 µF / 0.5 Ω and `XCc` ×0.8. Across the DC loads and
-corners, VOUT was 1.799907–1.800427 V. The largest residual VOUT before
-first enable was 0.0027 µV over 2,792 revised-core starts.
+The [full gate-stress campaign](records/20261231-1711.dc-en-step-cc-base.summary.md)
+completed all 3,919 units. All 23,177 graded rows passed. Peak |V_SG| was
+3.112798 V during short application at SS / BCS / −40 °C, 3.63 V, no load and
+4.7 µF / 0.5 Ω. VOUT across the regulating DC cases was 1.799919–1.800440 V.
+The maximum full-load quiescent current was 28.8969 µA at FF / BCS / 125 °C,
+2.97 V. The corresponding [resized base](records/20261231-160200-resized-base.dc.summary.md)
+measured 27.3481 µA there. At no load the new worst case was 27.2199 µA.
 
-The [repaired baseline traces](records/20261231-161700-doctor36.conv.summary.md)
-at 0.125 µs give 2.638647 V during FF cold start and 2.746543 V during TT
-quick re-enable. Over their complete coarse waveforms, the two repaired
-cases reached 2.638394 V and 2.748072 V. The corresponding frozen controls
-reached 3.626514 V and 3.632227 V under the same discharge stimulus.
+The [50 mA dropout scan](records/20261231-1711.dropout.csv) covers all 45
+corners on both the resized unclamped base and the revised core. The worst
+upper bounds were 257.877 and 282.959 mV respectively. At SS / WCS / 125 °C
+the 12 µm resistor previously gave 307.970 mV. The scan uses the first crossing
+on the DR-0002 downward 5 mV grid and each corner's own 99% threshold.
+The [PSRR comparison](records/20261231-1711.psrr.summary.md) pairs every
+load/capacitor trace on the two cores. Both circuits meet the draft limits at
+1 and 100 kHz at all 2,430 operating points.
 
-The [18-case convergence check](records/20261231-161700-doctor36.conv.summary.md)
-used 0.125 µs maximum steps, then the [nine-case refinement](records/20261231-161700-doctor36.refine.summary.md)
-used 0.03125 µs. The worst short-application peak changed by 0.686 mV at the
-first step cut. EN-fall and load-step peaks on some 0.33 µF networks shifted
-with timestep, including a 1.640 V change on a load-step down. Before that
-edge, the 0.125 µs waveform shows sustained VOUT ripple of about 160 mV peak
-to peak. Across the tested timesteps, the largest EN-fall, load-step up and
-load-step down peaks were at most 2.527 V, 2.604 V and 2.549 V, respectively.
-One lower quick re-enable peak shifted by 10.417 mV and stayed below 2.624 V
-across the three steps. The peak that sets the overall quick re-enable result
-changed by 0.772 mV at the first cut.
+The [first timestep reduction](records/20261231-1711.conv.summary.md) includes
+both baseline replays. The 0.125 µs whole-wave peaks were 2.842807 V at FF
+and 2.941251 V at TT. The TT quick re-enable itself reached 2.937891 V.
+The [final refinement](records/20261231-1711.refine.summary.md)
+checks the oscillatory edges across a ripple cycle. It measures the ripple
+period from the last five rising-crossing intervals before the nominal edge.
+Cycle lengths must be within 10% of their median and the cycle extrema must
+agree within 5% of the ripple span. If VOUT is flat, the same check uses the
+gate-stress waveform. A swing below 0.1 mV in both signals is treated as stationary.
+Each run delays the edge by a fraction of that period and measures both the
+post-edge maximum and a conservative envelope that also includes the last
+pre-edge cycle. For a load step starting from a DC operating point, the edge
+time is fixed. The final check quarters the maximum timestep and doubles the
+phase density. The upper estimate includes the largest peak observed for the
+unit and state at any timestep or phase, plus a 5 mV allowance. A missing run,
+unresolved ripple period, envelope over the
+rating including its 5 mV allowance, or unresolved change after the final
+refinement returns a nonzero exit status. These are sampled simulation bounds.
 
-### Quiescent-current comparison after #33
-
-The 135-corner [resized-base DC record](records/20261231-160200-resized-base.dc.summary.md)
-measures 27.2201 µA worst at no load and 27.3631 µA worst at 50 mA. The revised
-clamp measures 27.2198 µA and 28.8969 µA on the same grid. At FF / BCS / 125 °C /
-2.97 V and 50 mA, the current is 27.3481 µA on the resized base, 31.1664 µA with
-the wider reviewed clamp, and 28.8969 µA with the revised clamp. All 270
-no-load and full-load values of the revised clamp are below 30 µA.
+At the reviewed SS / WCS / −40 °C, 3.63 V, 0.33 µF / 0 Ω load release,
+the ripple period was 1.5894 µs. Across 16 edge phases at a 1.953125 ns step,
+the event peaks ranged from 0.822240 to 2.699411 V. The maximum envelope
+changed by 0.612 mV from the 7.8125 ns step. Its upper estimate including
+the allowance was **2.704411 V**.
 
 ### Earlier records
+
+The [12 µm resistor campaign](records/20261231-161700-doctor36.dc-en-step-cc-base.summary.md)
+fixed the wider clamp's quiescent-current regression. Its
+[second timestep cut](records/20261231-161700-doctor36.refine.summary.md)
+still showed up to 1.640 V variation at a fixed load-release time.
 
 The [first full campaign](records/20261231-150500.dc-en-step-cc-base.summary.md),
 [convergence checks](records/20261231-150500.conv.summary.md),
