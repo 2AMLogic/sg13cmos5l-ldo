@@ -463,6 +463,12 @@ class Candidate7(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrapped load"):
             reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.049\n")
 
+    def test_production_divider_bypass_is_inside_the_row9_break(self):
+        body = run.divider_probe("c", run.sweep.NETLIST)["CORE_BODY"]
+        self.assertIn("XRtop DIVIN FB ", body)
+        self.assertIn("XCdiv DIVIN FB ", body)
+        self.assertIn("XMpass VOUT EAOUT ", body)
+
     def test_return_break_routes_kick_sensor_but_keeps_output_bleeder_attached(self):
         with tempfile.TemporaryDirectory() as root:
             work = Path(root)

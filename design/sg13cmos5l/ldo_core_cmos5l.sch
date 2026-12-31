@@ -1,4 +1,6 @@
 v {xschem version=3.4.7 file_version=1.3
+* Issue #27: Cdiv shunts Rtop and supplies phase lead to the feedback divider.
+*
 * CHANGED IN 2AMLogic/sg13cmos5l-ldo (issue #3, spec/decision-records/DR-0001):
 * the feedback divider uses three identical rhigh units, Rtop over
 * Rbot1 + Rbot2 in series, so FB = VOUT * 2/3 and a 1.2 V reference
@@ -352,3 +354,8 @@ N 1180 700 1120 700 {}
 C {lab_pin.sym} 1120 700 0 0 {name=l36 lab=EAOUT}
 N 1220 700 1290 700 {}
 C {lab_pin.sym} 1290 700 0 0 {name=l37 lab=CL2}
+C {sg13cmos5l_pr/cap_cmomi.sym} 1800 1050 0 0 {name=Cdiv model=cap_cmomi w=34e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
+N 1800 1020 1800 960 {}
+C {lab_pin.sym} 1800 960 0 0 {name=l_Cdiv_0 lab=VOUT}
+N 1800 1080 1800 1140 {}
+C {lab_pin.sym} 1800 1140 0 0 {name=l_Cdiv_1 lab=FB}

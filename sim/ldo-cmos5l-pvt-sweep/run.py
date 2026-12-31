@@ -210,7 +210,7 @@ def units(campaign: str) -> list[dict]:
 
 
 def scale_cc_width(text: str, factor: float) -> str:
-    """Sweep only the compensation capacitor's width, keeping its PDK model."""
+    """Scale the compensation network's capacitor widths, keeping their PDK models."""
     if factor == 1.0:
         return text
     caps = ["XCc", *re.findall(r"(?m)^(XCf|XCdiv|XChp[234]?) ", text)]

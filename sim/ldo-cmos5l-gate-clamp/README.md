@@ -22,7 +22,7 @@ raises the short-circuit gate stress, which the full transient sweep measures.
 | `dc` | 135 PVT | Operating points: regulating at 0, 1, 50 mA; disabled; enabled with VOUT held at 0 V |
 | `en` | 135 PVT × 3 loads × 6 networks | EN = 0, enable from VOUT = 0, disable, re-enable after 300 µs, 5 µs quick re-enable, then a 10 mΩ short to ground (1 µs) held for 300 µs |
 | `step` | 135 PVT × 6 networks | 1 → 50 → 1 mA, 1 µs edges |
-| `cc` | 45 PVT at 3.63 V × (C_eff/ESR 0.33 µF/0 Ω and 4.7 µF/0.5 Ω), Miller capacitor ×0.8 and ×1.2 | `en` at 0 and 50 mA, and `step` |
+| `cc` | 45 PVT at 3.63 V × (C_eff/ESR 0.33 µF/0 Ω and 4.7 µF/0.5 Ω), compensation capacitor widths ×0.8 and ×1.2 | `en` at 0 and 50 mA, and `step` |
 | `base` | 2 cases × 2 cores | The two baseline cases of issue #31 with the soft-start bench's own EN profile; `control` is the core before the repair |
 | `conv` | worst 2 units per transient state, the worst two 0.33 µF units for EN-fall and both load-step edges, the reviewed SS/WCS load release, and the repaired baselines | Same stimuli with a maximum step of 0.125 µs and saved waveforms |
 | `refine` | the `conv` units with a state that moved more than 5 mV, plus the selected 0.33 µF falling edges | Maximum step cut to 31.25 ns. Finer steps and phase sweeps check unresolved edges. |
@@ -40,8 +40,9 @@ and `base` stress windows cover every sample through the end of the run.
 ngspice computes extrema from its transient vectors and prints with
 `numdgt=17` to preserve double precision for the inclusive 3.3 V comparison.
 
-`XCc` is the only capacitor in the core, so it is the value sweep the spec asks
-for. The clamp holds no capacitor.
+The original #31 core had one capacitor, `XCc`. On the #27 core the same
+sweep scales the widths of all six compensation capacitors together. The
+clamp itself has no capacitor.
 
 ## From a clean checkout
 

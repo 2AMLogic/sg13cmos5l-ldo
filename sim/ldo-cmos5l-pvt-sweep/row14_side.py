@@ -6,7 +6,8 @@
     row14_side.py reduce <dir> <record-id>    # records/<record-id>.row14-side/
 
 By default, both cores run at the same 135 PVT/supply corners. ``pre`` is the
-frozen inherited core, and ``new`` is the live core. Use ``--replacement-amp``
+frozen inherited core, and ``new`` is the live core. ``--clamped-baseline``
+uses the gate-clamped main circuit from 51cf252 as ``pre``. Use ``--replacement-amp``
 to compare the inherited core against the replacement reviewed in PR #38.
 
   psrr  1 kHz and 100 kHz at 0/1/50 mA x 0.33/1/4.7 uF x ESR 0/0.5 ohm (row 9)
@@ -40,6 +41,7 @@ import run  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import toolchain  # noqa: E402
 
+CLAMPED_BASELINE = HERE / "fixtures/pre-row14-clamped/ldo_core_cmos5l.spice"
 CORES = {"pre": run.PRE_ROW14, "new": run.NETLIST}
 CAPS = [(c, e) for c in run.COUTS for e in run.ESRS]
 MEASUREMENT_VERSION = 3
@@ -128,7 +130,7 @@ def render(core: str, netlist: Path, corner: tuple, pdk, esr: float) -> str:
 
 
 def stage(work: Path, replacement: bool = False, vin: float | None = None, *,
-          core: Path | None = None) -> Path:
+          core: Path | None = None, baseline: Path = run.PRE_ROW14) -> Path:
     pdk = pdk_mod.find_pdk(row14.SIM)
     pins = toolchain.load_pins(row14.SIM)
     if pdk.version != pins["pdk_version"]:
@@ -145,7 +147,7 @@ def stage(work: Path, replacement: bool = False, vin: float | None = None, *,
     if core is None:
         core = run.REPLACEMENT_AMP if replacement else run.NETLIST
     hashes = {}
-    for design, path in (("pre", CORES["pre"]), ("new", core)):
+    for design, path in (("pre", baseline), ("new", core)):
         source = path.read_bytes()
         staged = work / f"{design}.spice"
         staged.write_bytes(source)
@@ -210,6 +212,11 @@ def measurements(log: str, esr: float, probes: list[str]) -> list[list[str]]:
     return rows
 
 
+def psrr_violation(db_1k: float, db_100k: float) -> bool:
+    """Row 9 requires both strict lower bounds at the same operating point."""
+    return db_1k <= 50 or db_100k <= 20
+
+
 def step_violations(v0: float, lo: float, hi: float, *recovery: float) -> tuple[bool, bool]:
     """Return the peak and recovery failures for a completed row 8 trace."""
     peak = round(max(v0 - lo, hi - v0), 12) > 0.150
@@ -260,6 +267,8 @@ def reduce(work: Path, record: str, *, check_reviewed_rows: bool = False) -> int
     for core in CORES:
         rows = [r for r in out if r[0] == core]
         psrr = [r for r in rows if r[3] == "psrr"]
+        if core == "new":
+            new_misses[9] = sum(psrr_violation(float(r[6]), float(r[7])) for r in psrr)
         step = [r for r in rows if r[3] == "step"]
         en = [r for r in rows if r[3] == "en"]
         for i, load in enumerate(run.LOADS):
@@ -344,6 +353,9 @@ def main() -> None:
     ap.add_argument("--wait", type=int, default=600)
     ap.add_argument("--vin", type=float, choices=run.VINS,
                     help="stage a single supply voltage for a diagnostic replay")
+    ap.add_argument("--clamped-baseline", dest="baseline", action="store_const",
+                    const=CLAMPED_BASELINE, default=run.PRE_ROW14,
+                    help="compare with the gate-clamped main circuit from 51cf252")
     design = ap.add_mutually_exclusive_group()
     design.add_argument("--replacement-amp", dest="core", action="store_const", const=run.REPLACEMENT_AMP,
                         help="compare against the experimental amplifier reviewed at adc9118")
@@ -357,7 +369,7 @@ def main() -> None:
                         help="compare against the trial with reduced AC feedback")
     ap.set_defaults(core=run.NETLIST)
     ap.add_argument("--check-reviewed-rows", action="store_true",
-                    help="on reduction, fail if the new circuit misses a row 7, 8, 10 or 11 limit")
+                    help="on reduction, fail if the new circuit misses a row 7–11 limit")
     opts = ap.parse_args()
     work = opts.dir.resolve()
     if opts.command == "reduce":
@@ -366,7 +378,7 @@ def main() -> None:
         sys.exit(1 if reduce(work, opts.record, check_reviewed_rows=opts.check_reviewed_rows) else 0)
     if opts.check_reviewed_rows:
         ap.error("--check-reviewed-rows is for reduce")
-    request = stage(work, vin=opts.vin, core=opts.core)
+    request = stage(work, vin=opts.vin, core=opts.core, baseline=opts.baseline)
     if opts.command == "run":
         sys.exit(row14.submit(work, request, opts.wait))
     if opts.command == "local":

@@ -260,6 +260,8 @@ def divider_probe(core: str, netlist: Path) -> dict[str, str]:
     body = sweep.subckt_body(netlist, "ldo_core_cmos5l")
     original, = [line for line in body if line.startswith("XRtop VOUT FB ")]
     body[body.index(original)] = original.replace("XRtop VOUT ", "XRtop DIVIN ")
+    # The compensated core bypasses Rtop at AC. Both branches must see DIVIN.
+    body = [line.replace("XCdiv VOUT FB ", "XCdiv DIVIN FB ") for line in body]
     if core in ("s6", "s7"):
         # Both additional output-sensing paths belong behind the break.
         kick_input = "XMt KDRV ENI VOUT " if core == "s6" else "XMcaplim KCL VREF VOUT "

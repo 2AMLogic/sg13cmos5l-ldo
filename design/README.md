@@ -4,8 +4,8 @@ Schematics (xschem), SG13CMOS5L, 3.3 V devices only.
 
 | Path | What |
 |---|---|
-| `sg13cmos5l/ldo_core_cmos5l.sch` | Pass device, divider, enable devices, pass-gate clamp. 1.2 V reference, 1.8 V out |
-| `sg13cmos5l/ldo_erramp_cmos5l.sch` | Error amplifier from `sg13g2-ldo`, with the row 9 compensation capacitor, plus `Rclamp` in the output pull-down |
+| `sg13cmos5l/ldo_core_cmos5l.sch` | Pass device, divider with AC bypass, enable devices, pass-gate clamp. 1.2 V reference, 1.8 V out |
+| `sg13cmos5l/ldo_erramp_cmos5l.sch` | Two-stage error amplifier with AC damping of its first-stage mirror and `Rclamp` in the output pull-down |
 | `sg13cmos5l/netlist/` | Netlists used by the benches |
 | `reuse/sg13cmos5l-bandgap/` | Byte copy of the pinned bandgap netlist and its license; never edited here (`reuse.lock.json`) |
 
@@ -13,6 +13,17 @@ Imported from `2AMLogic/sg13g2-ldo`
 ([DR-0001](../spec/decision-records/DR-0001-migrate-sg13cmos5l-ldo-core.md)).
 The long schematic headers are the source's and describe the 0.90 V circuit
 where they mention the divider.
+
+## Loop compensation
+
+`Mac` shares the reference-side NMOS mirror leg. `Rhp1` ties its gate to the
+diode-connected device at DC. `Chp` and `Chp2` couple pass-gate motion into
+that leg during transients. The opposite mirror leg uses the same resistor,
+capacitor divider and device dimensions, with `Chp3` coupled to VIN for
+supply rejection. The Miller network still connects the second-stage output
+to its input, and `Cdiv` adds phase lead across the upper feedback resistor.
+The load-step, PSRR and stability measurements use the generated core
+netlist. [Row 14 simulation report](../sim/ldo-cmos5l-pvt-sweep/ROW14.md)
 
 ## Pass-gate clamp
 

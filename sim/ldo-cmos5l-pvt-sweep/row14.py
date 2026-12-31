@@ -54,6 +54,7 @@ VREF = 1.2
 PER_DECADE, F_LO, F_HI = 50, 0.01, 1e8
 AC = f"ac dec {PER_DECADE} {F_LO} 100meg"
 N_FREQ = PER_DECADE * round(math.log10(F_HI / F_LO)) + 1
+AC_DAMPED_F_HI = 1e9
 SENSE_GATE = "XMsns S OUT VDD VDD "
 MILLER_GATE = re.compile(r"(?m)^XMn3 (OUT|N3D) G1 VSS VSS (?=sg13_hv_nmos\b)")
 REPLICA_LOCAL_OP = ("resistive-miller", "clamped-miller")
@@ -168,14 +169,17 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
                         f"echo OP {n} $&v(vout) $&v(fbamp) $&v(eaout) $&i(vload) $&iq"]
             # Cross-multiply the two-injection expression. At zero frequency
             # a MOS gate draws no AC current and Ti alone would divide by zero.
-            analyses = (f"ac lin 11 0 {F_LO}", AC) if method == "resistive-miller" else (AC,)
+            # The AC-damped stage can have a gain minimum in 10–100 MHz.
+            # Measure the following decade as well, retaining every crossing.
+            local_ac = f"ac dec {PER_DECADE} {F_LO} {AC_DAMPED_F_HI:g}" if method == "ac-damped-miller" else AC
+            analyses = (f"ac lin 11 0 {F_LO}", AC) if method == "resistive-miller" else (local_ac,)
             for analysis in analyses:
                 control += ["alter @v.xamp.vbr[acmag] = 1", "alter @iinj[acmag] = 0", analysis,
                             "let a = v(xamp.g1)", "let b = v(xamp.g1g)",
                             "alter @v.xamp.vbr[acmag] = 0", "alter @iinj[acmag] = 1", analysis,
                             "let x = i(v.xamp.vbr)", "let y = i(v.xamp.vsn)",
                             "let lg = (ac1.a*x-ac1.b*y)/(2*ac1.b*y-ac1.a*y-ac1.b*x)"]
-                if analysis != AC:
+                if analysis != local_ac:
                     control += ["let lg_db = db(lg)", "let lg_deg = ph(lg)*180/3.14159265358979",
                                 f"wrdata {name} lg_db lg_deg", "destroy all", "set appendwrite"]
         elif method == "miller":
@@ -242,7 +246,9 @@ def stage(work: Path, cc: float, core: Path = run.NETLIST) -> Path:
                               "outputs": outputs, "timeout_s": 600})
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "cc_scale": cc, "netlist_sha256": hashlib.sha256(source).hexdigest(),
-         "exact_esr": True, "inner_method": method, "file_sha256": pdk.file_hashes()}, indent=1) + "\n")
+         "exact_esr": True, "inner_method": method,
+         "inner_ceiling_hz": AC_DAMPED_F_HI if method == "ac-damped-miller" else F_HI,
+         "file_sha256": pdk.file_hashes()}, indent=1) + "\n")
     request = work / "request.json"
     request.write_text(json.dumps(
         {"engine": "ngspice", "models": {"pdk": "ihp-sg13g2"},
@@ -276,11 +282,11 @@ def run_local(work: Path, request: Path) -> None:
 # Reduction
 # --------------------------------------------------------------------------- #
 
-def read_trace(path: Path, *, dc_prefix: bool = False) -> tuple[list[float], list[float], list[float]]:
+def read_trace(path: Path, *, dc_prefix: bool = False, ceiling: float = F_HI) -> tuple[list[float], list[float], list[float]]:
     """A complete sweep, rounded as it is committed (the verdict reads what is
     archived). Raises on a short, partial or non-finite file."""
     rows = [[float(x) for x in line.split()] for line in path.read_text().splitlines()]
-    axis = frequencies()
+    axis = frequencies(ceiling)
     if dc_prefix:
         axis = [F_LO * k / 10 for k in range(11)] + axis
     if len(rows) != len(axis) or any(len(r) != 4 or not all(map(math.isfinite, r)) for r in rows):
@@ -291,8 +297,9 @@ def read_trace(path: Path, *, dc_prefix: bool = False) -> tuple[list[float], lis
     return axis, [r[1] for r in rows], [r[3] for r in rows]
 
 
-def frequencies() -> list[float]:
-    return [F_LO * 10 ** (k / PER_DECADE) for k in range(N_FREQ)]
+def frequencies(ceiling: float = F_HI) -> list[float]:
+    count = PER_DECADE * round(math.log10(ceiling / F_LO)) + 1
+    return [F_LO * 10 ** (k / PER_DECADE) for k in range(count)]
 
 
 def op_ok(op: dict, vin: float, load: float) -> bool:
@@ -333,7 +340,7 @@ def unit_log(unit: Path) -> str:
 
 
 def score(corner: tuple, n: int, outer: Path | None, inner: Path | None, ops: dict,
-          method: str, inner_ops: dict | None = None) -> tuple[dict, tuple | None]:
+          method: str, inner_ops: dict | None = None, inner_ceiling: float = F_HI) -> tuple[dict, tuple | None]:
     mos, res, temp, vin = corner
     load, cout, esr = corner_points(corner)[n]
     row = {"id": f"{corner_id(*corner)}-{n:02d}", "mos": mos, "res": res, "temp_c": temp,
@@ -350,7 +357,8 @@ def score(corner: tuple, n: int, outer: Path | None, inner: Path | None, ops: di
             row["inner_vout"], row["inner_fb"], row["inner_eaout"] = (
                 local_op[key] for key in ("vout", "fb", "eaout"))
         trace = read_trace(outer / f"outer_{n:02d}.dat")
-        local = read_trace(inner / f"inner_{n:02d}.dat", dc_prefix=method == "resistive-miller")
+        local = read_trace(inner / f"inner_{n:02d}.dat", dc_prefix=method == "resistive-miller",
+                           ceiling=inner_ceiling)
     except (KeyError, OSError, TypeError, ValueError) as exc:
         row.update(verdict="invalid", reasons=f"{type(exc).__name__}: {exc}"[:200])
         return row, None
@@ -503,6 +511,10 @@ def reduce(work: Path, record: str, traces: bool = True) -> int:
     prov = json.loads((work / "provenance.json").read_text())
     if prov.get("exact_esr") is not True:
         raise SystemExit("this run predates exact ESR staging; replay it with its original revision")
+    # Earlier records used the same 100 MHz ceiling for both loops.
+    inner_ceiling = prov.get("inner_ceiling_hz", F_HI)
+    if inner_ceiling not in (F_HI, AC_DAMPED_F_HI):
+        raise ValueError(f"unsupported local-loop ceiling {inner_ceiling}")
     units = index_units(work / "out")
     rows, lines = [], []
     for corner in corners():
@@ -513,7 +525,7 @@ def reduce(work: Path, record: str, traces: bool = True) -> int:
             traces_by_esr[esr] = (outer, inner, read_ops(unit_log(outer)) if outer else {},
                                   prov["inner_method"], read_ops(unit_log(inner)) if inner else {})
         for n, (_, _, esr) in enumerate(corner_points(corner)):
-            row, pair = score(corner, n, *traces_by_esr[esr])
+            row, pair = score(corner, n, *traces_by_esr[esr], inner_ceiling=inner_ceiling)
             rows.append(row)
             if traces and pair:
                 for bench, (_, db, deg) in zip(("outer", "inner"), pair):
@@ -536,7 +548,8 @@ def reduce(work: Path, record: str, traces: bool = True) -> int:
                 f"{prov['cc_scale']}. PDK {prov['pdk_version']}, netlist sha256 "
                 f"`{prov['netlist_sha256']}`. PM >= 45 deg and GM >= 10 dB over every crossing, "
                 f"{F_LO:g} Hz to {F_HI:g} Hz, {PER_DECADE} points per decade. "
-                f"Direct connection for zero ESR; local loop: {prov['inner_method']}.\n\n")
+                f"Zero ESR is a direct connection. Local loop {prov['inner_method']} measured through "
+                f"{inner_ceiling:g} Hz.\n\n")
         Path(f"{base}.md").write_text(note + summarize(rows))
         Path(f"{base}.provenance.json").write_text(json.dumps(prov, indent=1) + "\n")
     print(summarize(rows))

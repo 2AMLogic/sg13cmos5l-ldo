@@ -92,16 +92,26 @@ class Row14(unittest.TestCase):
             self.assertEqual(scored(ops)["inner_ok"], 0)
 
     def test_inner_loop_preserves_the_clamp_resistor_and_drain(self):
-        source = row14.run.NETLIST.read_text()
-        self.assertEqual(row14.inner_method(source), "clamped-miller")
-        transformed = row14.inner_netlist(source, "clamped-miller")
-        self.assertIn("XMn3 N3D G1G VSS VSS sg13_hv_nmos", transformed)
-        self.assertEqual(transformed.replace(
-            "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 N3D G1G ", "XMn3 N3D G1 "), source)
-        deck, _ = row14.render("inner", ("tt", "typ", 27, 3.3), row14.run.NETLIST,
-                               SimpleNamespace(osdi=[]), 0.0, "clamped-miller")
-        self.assertIn("Ehold FBAMP 0 xdc.fb 0 1", deck)
-        self.assertIn("let iq = -i(vin) - i(vload)", deck)
+        for netlist, method in ((row14_side.CLAMPED_BASELINE, "clamped-miller"),
+                                (row14.run.NETLIST, "ac-damped-miller")):
+            with self.subTest(method=method):
+                source = netlist.read_text()
+                self.assertEqual(row14.inner_method(source), method)
+                transformed = row14.inner_netlist(source, method)
+                self.assertIn("XMn3 N3D G1G VSS VSS sg13_hv_nmos", transformed)
+                self.assertEqual(transformed.replace(
+                    "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 N3D G1G ", "XMn3 N3D G1 "), source)
+                deck, _ = row14.render("inner", ("tt", "typ", 27, 3.3), netlist,
+                                       SimpleNamespace(osdi=[]), 0.0, method)
+                hold = ("Ehold FBAMP 0 xdc.fb 0 1" if method == "clamped-miller"
+                        else "Lopen FB FBAMP 1e9\nCopen FBAMP 0 1")
+                self.assertIn(hold, deck)
+                self.assertIn("let iq = -i(vin) - i(vload)", deck)
+
+    def test_side_screen_requires_both_psrr_targets_at_each_point(self):
+        for low, high in ((50, 21), (51, 20), (51, 18.7)):
+            self.assertTrue(row14_side.psrr_violation(low, high))
+        self.assertFalse(row14_side.psrr_violation(50.01, 20.01))
 
     def test_stage_refuses_a_used_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -302,6 +312,18 @@ class Row14(unittest.TestCase):
         self.assertEqual(len(caps), 2)
         self.assertTrue(all("w=0.000136 " in s for s in caps))
 
+    def test_production_width_sweep_includes_every_compensation_capacitor(self):
+        source = row14.run.NETLIST.read_text()
+        def widths(text):
+            return {line.split()[0]: float(line.split(" w=")[1].split()[0])
+                    for line in text.splitlines() if " cap_cmomi " in line}
+        nominal = widths(source)
+        self.assertEqual(set(nominal), {"XCdiv", "XCc", "XChp", "XChp2", "XChp3", "XChp4"})
+        for scale in (0.8, 1.2):
+            scaled = widths(row14.run.scale_cc_width(source, scale))
+            for name, w in nominal.items():
+                self.assertAlmostEqual(scaled[name], w * scale, places=12)
+
     def test_ac_damped_width_sweep_preserves_capacitor_ratios(self):
         core = row14.AC_DAMPED_AMP.read_text()
         scaled = row14.run.scale_cc_width(core, 0.8).splitlines()
@@ -323,6 +345,27 @@ class Row14(unittest.TestCase):
                "OP 2 1.8 1.2 2.6 0 2e-5\n"
                "OP 2 1.9 1.2 2.5 0 3e-5\n")
         self.assertEqual(list(row14.read_ops(log)), [0])
+
+    def test_ac_damping_extends_only_the_local_sweep_and_requires_the_new_decade(self):
+        net = row14.run.NETLIST
+        corner = ("ff", "wcs", 125, 2.97)
+        pdk = SimpleNamespace(osdi=[])
+        method = row14.inner_method(net.read_text())
+        inner, _ = row14.render("inner", corner, net, pdk, 0, method)
+        outer, _ = row14.render("outer", corner, net, pdk, 0, method)
+        self.assertIn("ac dec 50 0.01 1e+09", inner)
+        self.assertIn(row14.AC, outer)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inner_00.dat"
+            write_trace(path, lambda f: -20, lambda f: 0)
+            with self.assertRaisesRegex(ValueError, "551"):
+                row14.read_trace(path, ceiling=row14.AC_DAMPED_F_HI)
+            axis = row14.frequencies(row14.AC_DAMPED_F_HI)
+            self.assertEqual(axis[:row14.N_FREQ], row14.frequencies())
+            with path.open("a") as out:
+                for f in axis[row14.N_FREQ:]:
+                    out.write(f"{f} -20 {f} 0\n")
+            self.assertEqual(row14.read_trace(path, ceiling=row14.AC_DAMPED_F_HI)[0], axis)
 
     def test_trace_checks_interior_axes(self):
         with tempfile.TemporaryDirectory() as tmp:
