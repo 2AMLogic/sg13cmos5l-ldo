@@ -59,6 +59,20 @@ The [closed-loop transient regression](row14_kick.py) raises the load from
 to the simulator's printed precision at both timesteps. The regression
 checks regulation and a late peak-to-peak excursion below 1 mV.
 
+### Transient completion check
+
+ngspice can end a transient early, exit 0 and still return finite minima and
+maxima. Measurement version 3 records the last time of each load-step run
+(500 µs) and enable run (4.1 ms), and the side reducer rejects a shortened one.
+It also refuses version 1 and 2 stages, which carry no end time. Earlier side
+records therefore hold no evidence that their transients finished; reduce
+those stages with their original revision.
+
+The [version 3 screen at 3.63 V](records/20261231-doctor38-endtime-363.row14-side/20261231-doctor38-endtime-363.row14-side.md)
+reran the inherited and production circuits on the fleet with every transient
+reaching its stop time. Production load-step, shutdown-current and
+enabled-current misses remain. The 2.97 and 3.30 V supplies were not rerun.
+
 ### AC-damped amplifier experiment
 
 The review at `c5e611b` found that the resistive feedback and mirror-bias

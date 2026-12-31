@@ -186,17 +186,20 @@ class Row14(unittest.TestCase):
             rows = []
             for j, (_, cap_esr) in enumerate(row14_side.CAPS):
                 if esr == cap_esr:
-                    rows.append(f"ROW step {j} 1 2 3 4 5 6 7 8 9")
+                    rows.append(f"ROW step {j} 1 2 3 4 5 6 7 8 9 0.0005")
                     rows.extend(f"ROW psrr {i} {j} 10 20" for i in range(3))
             if esr == 0:
-                rows += ["ROW off 0", "ROW en 1 2", "GATE off x.gs 0", "GATE edges x.gs 3.63"]
+                rows += ["ROW off 0", "ROW en 1 2 0.0041", "GATE off x.gs 0", "GATE edges x.gs 3.63"]
                 rows += [f"ROW dc {i} 1.8 {load} 2e-5" for i, load in enumerate(row14.run.LOADS)]
             log = "\n".join(rows)
             self.assertEqual(len(row14_side.measurements(log, esr, ["x.gs"])), len(rows))
-            legacy_rows = [r if not r.startswith("ROW step ") else " ".join(r.split()[:8])
-                           for r in rows if not r.startswith("ROW dc ")]
-            self.assertEqual(len(row14_side.measurements("\n".join(legacy_rows), esr, ["x.gs"], 1)),
-                             len(legacy_rows))
+            # An interrupted transient still reports finite minima and maxima.
+            short = [log.replace("9 0.0005", "9 0.00033501", 1)]
+            if esr == 0:
+                short.append(log.replace("ROW en 1 2 0.0041", "ROW en 1 2 0.00401"))
+            for bad in short:
+                with self.assertRaisesRegex(ValueError, "transient ended before"):
+                    row14_side.measurements(bad, esr, ["x.gs"])
             for bad in (log.replace(rows[1], rows[2]), log.replace(rows[0], ""),
                         log.replace(rows[0], rows[0] + " 6"),
                         log.replace(rows[0], "ROW unknown 0"),
@@ -208,7 +211,7 @@ class Row14(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected DC load current"):
                     row14_side.measurements(log.replace("ROW dc 2 1.8 0.05", "ROW dc 2 1.8 0.02"), esr, ["x.gs"])
                 for original in ("GATE off x.gs 0", "GATE edges x.gs 3.63",
-                                 "ROW off 0", "ROW en 1 2"):
+                                 "ROW off 0", "ROW en 1 2 0.0041"):
                     for invalid in ("nan", "-inf", "1e999"):
                         bad = log.replace(original, original.rsplit(" ", 1)[0] + " " + invalid)
                         with self.assertRaises(ValueError):
@@ -246,6 +249,8 @@ class Row14(unittest.TestCase):
         self.assertIn("meas tran l1 min v(vout) from=121u to=300u", deck)
         self.assertIn("meas tran e2 find v(vout) at=321u", deck)
         self.assertIn("meas tran h2 max v(vout) from=321u to=500u", deck)
+        self.assertIn("$&h2 $&tend", deck)
+        self.assertIn("echo ROW en $&pk $&end $&tend", deck)
 
     def test_inner_break_edits_only_the_sense_gate(self):
         for netlist, method, hook in (

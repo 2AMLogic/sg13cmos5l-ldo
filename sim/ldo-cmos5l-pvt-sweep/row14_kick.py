@@ -30,14 +30,14 @@ def check(stage: Path) -> bool:
             deck.write_text(circuit + ".control\n" + setup + f"tran {step} 100u 0 {step}\n"
                             "meas tran lo min v(vout) from=80u to=100u\n"
                             "meas tran hi max v(vout) from=80u to=100u\n"
-                            "echo HOLD $&lo $&hi\n.endc\n.end\n")
+                            "let tend = vecmax(time)\necho HOLD $&lo $&hi $&tend\n.endc\n.end\n")
             result = subprocess.run(["ngspice", "-b", deck.name], cwd=work, capture_output=True,
                                     text=True, timeout=120, check=True)
             values, = [line.split()[1:] for line in result.stdout.splitlines()
                        if line.startswith("HOLD ")]
-            low, high = map(float, values)
+            low, high, end = map(float, values)
             print(f"max step {step} s, 80-100 us: {low:.6f}..{high:.6f} V")
-            ok &= (math.isfinite(low) and math.isfinite(high)
+            ok &= (end >= 100e-6 * (1 - 1e-9) and math.isfinite(low) and math.isfinite(high)
                    and 1.8 * 0.98 <= low <= high <= 1.8 * 1.02 and high - low < 0.001)
     return ok
 

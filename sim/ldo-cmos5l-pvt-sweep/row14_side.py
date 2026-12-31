@@ -42,7 +42,10 @@ from harness import toolchain  # noqa: E402
 
 CORES = {"pre": run.PRE_ROW14, "new": run.NETLIST}
 CAPS = [(c, e) for c in run.COUTS for e in run.ESRS]
-MEASUREMENT_VERSION = 2
+MEASUREMENT_VERSION = 3
+# Transient stop times. ngspice can end a run early, exit 0 and still return
+# finite measurements over the samples it has, so each row records its last time.
+STEP_STOP_S, EN_STOP_S = 500e-6, 4.1e-3
 AMP_PORTS = {"INP": "FBAMP", "INN": "VREF", "OUT": "EAOUT", "VDD": "VIN",
              "VSS": "VSS", "IBIAS": "IBIAS", "EN": "EN"}
 
@@ -88,6 +91,7 @@ def render(core: str, netlist: Path, corner: tuple, pdk, esr: float) -> str:
             continue
         control += [f"alter cout = {cout!r}",
                     "tran 0.1u 500u 0 0.1u",
+                    "let tend = vecmax(time)",
                     "meas tran v0 find v(vout) at=99u", "meas tran lo min v(vout) from=100u to=300u",
                     "meas tran hi max v(vout) from=300u to=500u",
                     "meas tran e1 find v(vout) at=121u", "meas tran e2 find v(vout) at=321u",
@@ -95,7 +99,7 @@ def render(core: str, netlist: Path, corner: tuple, pdk, esr: float) -> str:
                     "meas tran h1 max v(vout) from=121u to=300u",
                     "meas tran l2 min v(vout) from=321u to=500u",
                     "meas tran h2 max v(vout) from=321u to=500u",
-                    f"echo ROW step {j} $&v0 $&lo $&hi $&e1 $&e2 $&l1 $&h1 $&l2 $&h2",
+                    f"echo ROW step {j} $&v0 $&lo $&hi $&e1 $&e2 $&l1 $&h1 $&l2 $&h2 $&tend",
                     "destroy all"]
     if esr == 0.0:
         probes = gate_probes(netlist)
@@ -106,8 +110,8 @@ def render(core: str, netlist: Path, corner: tuple, pdk, esr: float) -> str:
             control += [f"let s = {expr}", f"echo GATE off {name} $&s"]
         control += ["destroy all",
                     f"alter @ven[pwl] = [ 0 {-vin} 20u {-vin} 21u 0 4m 0 4.001m {-vin} 4.1m {-vin} ]",
-                    "tran 0.2u 4.1m 0 0.2u", "meas tran pk max v(vout) from=0 to=4m",
-                    "meas tran end find v(vout) at=4m", "echo ROW en $&pk $&end"]
+                    "tran 0.2u 4.1m 0 0.2u", "let tend = vecmax(time)", "meas tran pk max v(vout) from=0 to=4m",
+                    "meas tran end find v(vout) at=4m", "echo ROW en $&pk $&end $&tend"]
         for name, expr in probes:
             control += [f"let s = vecmax({expr})", f"echo GATE edges {name} $&s"]
     bottom = run.esr_fields(esr)
@@ -163,20 +167,18 @@ def stage(work: Path, replacement: bool = False, vin: float | None = None, *,
     return request
 
 
-def measurements(log: str, esr: float, probes: list[str],
-                 version: int = MEASUREMENT_VERSION) -> list[list[str]]:
+def measurements(log: str, esr: float, probes: list[str]) -> list[list[str]]:
     """Validate the identities and field counts emitted by one corner/ESR deck."""
     expected = {}
     for j, (_, cap_esr) in enumerate(CAPS):
         if cap_esr == esr:
-            expected[("step", str(j))] = 9 if version == 2 else 5
+            expected[("step", str(j))] = 10
             for i in range(len(run.LOADS)):
                 expected[("psrr", str(i), str(j))] = 2
     if esr == 0:
-        expected.update({("off",): 1, ("en",): 2})
+        expected.update({("off",): 1, ("en",): 3})
         expected.update({("gate", state, name): 1 for name in probes for state in ("off", "edges")})
-        if version == 2:
-            expected.update({("dc", str(i)): 3 for i, _ in enumerate(run.LOADS)})
+        expected.update({("dc", str(i)): 3 for i, _ in enumerate(run.LOADS)})
 
     rows = []
     for line in log.splitlines():
@@ -199,6 +201,9 @@ def measurements(log: str, esr: float, probes: list[str],
             raise ValueError(f"incomplete or non-finite measurement: {line}")
         if key[0] == "dc" and abs(float(values[1]) - run.LOADS[int(key[1])]) > row14.LOAD_TOL_A:
             raise ValueError(f"unexpected DC load current: {line}")
+        stop = {"step": STEP_STOP_S, "en": EN_STOP_S}.get(key[0])
+        if stop is not None and float(values[-1]) < stop * (1 - 1e-9):
+            raise ValueError(f"transient ended before {stop:g} s: {line}")
         rows.append(fields)
     if expected:
         raise ValueError(f"missing measurement: {next(iter(expected))}")
@@ -210,8 +215,9 @@ def reduce(work: Path, record: str) -> int:
     if prov.get("exact_esr") is not True:
         raise SystemExit("this run predates exact ESR staging; replay it with its original revision")
     version = prov.get("measurement_version", 1)
-    if version not in (1, MEASUREMENT_VERSION):
-        raise ValueError(f"unknown measurement version: {version}")
+    if version != MEASUREMENT_VERSION:
+        raise SystemExit(f"measurement version {version} does not record transient end times; "
+                         "rerun it, or reduce it with its original revision")
     units = row14.index_units(work / "out")
     supplies = prov["vin_v"]
     if not supplies or len(set(supplies)) != len(supplies) or not set(supplies) <= set(run.VINS):
@@ -225,7 +231,7 @@ def reduce(work: Path, record: str) -> int:
                 uid = row14.deck_id(core, corner, esr)
                 unit = units.get(uid)
                 try:
-                    rows = measurements(row14.unit_log(unit) if unit else "", esr, probe_names, version)
+                    rows = measurements(row14.unit_log(unit) if unit else "", esr, probe_names)
                 except ValueError as exc:
                     print(f"{uid}: {exc}", file=sys.stderr)
                     missing += 1
@@ -256,33 +262,31 @@ def reduce(work: Path, record: str) -> int:
                                  []).append(f"{min(vals):.1f} ({sum(v <= bar for v in vals)}"
                                             f"/{len(vals)})")
         for j, (cout, esr) in enumerate(CAPS):
-            sel = [[float(v) for v in r[5:]] for r in step if r[4] == str(j)]
+            sel = [[float(v) for v in r[5:-1]] for r in step if r[4] == str(j)]
             droop = [v0 - lo for v0, lo, *_ in sel]
             over = [hi - v0 for v0, _, hi, *_ in sel]
             late = sum(any(not 1.782 <= v <= 1.818 for v in row[3:]) for row in sel)
-            recovery = ("from 20 us after each edge until the next edge or end"
-                        if version == 2 else "at 120/321 us")
             table.setdefault(f"step {cout * 1e6:g} uF {esr:g} ohm: worst droop / overshoot mV; "
-                             f"runs outside 1.8 V +-1 % {recovery}", []).append(
+                             "runs outside 1.8 V +-1 % from 20 us after each edge until the next edge or end",
+                             []).append(
                 f"{max(droop) * 1e3:.0f} / {max(over) * 1e3:.0f}; {late}/{len(sel)}")
-        if version == 2:
-            dc = {(r[1], run.LOADS[int(r[4])]): (float(r[5]), float(r[7])) for r in rows if r[3] == "dc"}
-            endpoints = [(dc[(c, 0.0)][0], dc[(c, 0.05)][0]) for c in {r[1] for r in rows}]
-            delta = [round(abs(v0 - v50) * 1e3, 6) for v0, v50 in endpoints]
-            misses = sum(d >= 18 or not (1.764 <= v0 <= 1.836 and 1.764 <= v50 <= 1.836)
-                         for d, (v0, v50) in zip(delta, endpoints))
-            table.setdefault("0 to 50 mA voltage shift, worst mV (row 7 misses)", []).append(
-                f"{max(delta):.2f} ({misses}/{len(endpoints)})")
-            baseline = [vout for (corner, load), (vout, _) in dc.items()
-                        if corner.endswith("-330") and load == 0.05]
-            if baseline:
-                table.setdefault("3.30 V dropout baselines outside 1.8 V +-1 %", []).append(
-                    f"{sum(not 1.782 <= v <= 1.818 for v in baseline)}/{len(baseline)}")
-            for load in (0.0, 0.05):
-                currents = [iq * 1e6 for (_, point_load), (_, iq) in dc.items() if point_load == load]
-                table.setdefault(f"enabled input current less load at {load * 1e3:g} mA, max uA "
-                                 "(points >= 30 uA)", []).append(
-                    f"{max(currents):.3f} ({sum(i >= 30 for i in currents)}/{len(currents)})")
+        dc = {(r[1], run.LOADS[int(r[4])]): (float(r[5]), float(r[7])) for r in rows if r[3] == "dc"}
+        endpoints = [(dc[(c, 0.0)][0], dc[(c, 0.05)][0]) for c in {r[1] for r in rows}]
+        delta = [round(abs(v0 - v50) * 1e3, 6) for v0, v50 in endpoints]
+        misses = sum(d >= 18 or not (1.764 <= v0 <= 1.836 and 1.764 <= v50 <= 1.836)
+                     for d, (v0, v50) in zip(delta, endpoints))
+        table.setdefault("0 to 50 mA voltage shift, worst mV (row 7 misses)", []).append(
+            f"{max(delta):.2f} ({misses}/{len(endpoints)})")
+        baseline = [vout for (corner, load), (vout, _) in dc.items()
+                    if corner.endswith("-330") and load == 0.05]
+        if baseline:
+            table.setdefault("3.30 V dropout baselines outside 1.8 V +-1 %", []).append(
+                f"{sum(not 1.782 <= v <= 1.818 for v in baseline)}/{len(baseline)}")
+        for load in (0.0, 0.05):
+            currents = [iq * 1e6 for (_, point_load), (_, iq) in dc.items() if point_load == load]
+            table.setdefault(f"enabled input current less load at {load * 1e3:g} mA, max uA "
+                             "(points >= 30 uA)", []).append(
+                f"{max(currents):.3f} ({sum(i >= 30 for i in currents)}/{len(currents)})")
         off = [float(r[4]) for r in rows if r[3] == "off"]
         table.setdefault("V_IN current at EN = 0, max uA", []).append(f"{max(off) * 1e6:.2f}")
         table.setdefault("enable edge: V_OUT peak V (min to max)", []).append(
