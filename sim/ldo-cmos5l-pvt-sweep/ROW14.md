@@ -29,6 +29,13 @@ reached 8.81 µA, up from 2.26 µA. Enabled supply current less load reached
 startup failures remain. No layout, parasitic or mismatch qualification
 was performed.
 
+The width sensitivity sweep scales both MoM arrays together. Each run uses the full grid.
+
+| Width | Pass | Miss | Unresolved | Invalid | Worst PM |
+|---|---:|---:|---:|---:|---:|
+| [0.8×](records/20261231-doctor38-local-feedback-cc080.row14/20261231-doctor38-local-feedback-cc080.row14.md) | 2,430 | 0 | 0 | 0 | 46.30° |
+| [1.2×](records/20261231-doctor38-local-feedback-cc120.row14/20261231-doctor38-local-feedback-cc120.row14.md) | 2,430 | 0 | 0 | 0 | 46.55° |
+
 ### Local-loop and transient checks
 
 Rlocal gives the local loop negative feedback at DC. The inner bench breaks
