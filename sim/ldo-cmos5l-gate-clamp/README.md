@@ -79,6 +79,13 @@ python3 "$C" stage "$scratch/winners" winners --selection "$scratch/winners.json
 python3 "$C" submit "$scratch/winners" winners --local --workers 8
 python3 "$C" winners-record "$scratch/winners" "$record_id"
 
+# Phase-swept bounds for the edge-state peaks that winners-record could not reproduce.
+python3 "$C" select-bounds "sim/ldo-cmos5l-gate-clamp/records/$record_id.winners.summary.md" \
+  --selection "$scratch/bounds.json"
+python3 "$C" stage "$scratch/phases" bounds --selection "$scratch/bounds.json" --chunk 14
+python3 "$C" submit "$scratch/phases" bounds
+python3 "$C" bounds-record "$scratch/phases" "$record_id" --bound-work "$scratch/phase-runs"
+
 P=sim/ldo-cmos5l-gate-clamp/psrr_compare.py
 python3 "$P" stage "$scratch/psrr"
 (cd "$scratch/psrr" && klt sim request.json --backend local --max-workers 4 -o out --format json > report.json)
@@ -86,7 +93,13 @@ python3 "$P" compare "$scratch/psrr"
 python3 sim/ldo-cmos5l-gate-clamp/dropout.py "$scratch/psrr" "$scratch/dropout.csv"
 ```
 
-`select`, `select-refine` and `select-winners` write the file named by
+A peak sampled at one edge time on a ripple moves with the compiled-model build.
+`bounds-record` replaces such a sample with an upper bound over one ripple cycle
+(4, 8 and 16 phases at 31.25, 7.8125 and 1.953125 ns). `step_up` starts from a DC
+operating point, so it keeps one phase. Every record lists the `.osdi` hashes;
+pass `stage --openvaf VERSION --target-cpu CPU` to record how they were built.
+
+`select`, `select-refine`, `select-winners` and `select-bounds` write the file named by
 `--selection` and refuse to replace one. `stage` takes `conv`, `refine` and
 `winners` units only from the file it is given, so another run in the same
 checkout cannot change them. It copies the selection, with the peaks it was

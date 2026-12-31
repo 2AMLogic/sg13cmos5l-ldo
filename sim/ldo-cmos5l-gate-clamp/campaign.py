@@ -10,8 +10,10 @@
     campaign.py conv-record <conv-work> <record-id> <work>:<campaign,...> ...
     campaign.py select-winners <summary.md> --selection F    # state winners -> F
     campaign.py winners-record <work> <record-id>
+    campaign.py select-bounds <winners.summary.md> --selection F   # edge peaks -> F
+    campaign.py bounds-record <work> <record-id> --bound-work <dir>
 
-``conv``, ``refine`` and ``winners`` take their units from the selection file
+``conv``, ``refine``, ``winners`` and ``bounds`` take their units from the selection file
 named by ``stage --selection``. A selector writes a new file and never replaces
 one, so runs in the same checkout cannot take each other's units. The staged
 directory keeps the selection, and reduction reads only the staged copy.
@@ -93,9 +95,11 @@ TRTOL = {
     # sources get through, so convergence here depends on the build and host.
     "en-en-fs-wcs--40c-363-i50-c330-e0": 3,
 }
-CAMPAIGNS = ("dc", "en", "step", "cc", "base", "conv", "refine", "winners")
+CAMPAIGNS = ("dc", "en", "step", "cc", "base", "conv", "refine", "winners", "bounds")
 #: Campaigns whose units come from an earlier reduction.
-SELECTIONS = ("conv", "refine", "winners")
+SELECTIONS = ("conv", "refine", "winners", "bounds")
+#: (maximum step, phases) of the successive levels of a phase-swept bound.
+BOUND_LEVELS = ((DT_FINE / 4, 4), (DT_FINE / 16, 8), (DT_FINE / 64, 16))
 #: The staged copy, covered by the run manifest.
 SELECTION = "selection.json"
 
@@ -150,6 +154,10 @@ def units(campaign: str, select: list[dict] | None = None) -> list[dict]:
                          dt=0.5e-6 if profile == "off2ms" else 1e-6)
                 u["id"] = f"base-{core}-{profile}-{ss.point_id(p)}"
                 out.append(u)
+    elif campaign == "bounds":
+        if select is None:
+            raise SystemExit(f"{campaign}: no selection")
+        out = [dict(u) for u in select]  # already one unit per step and phase
     elif campaign in SELECTIONS:
         if select is None:
             raise SystemExit(f"{campaign}: no selection")
@@ -308,9 +316,16 @@ def read_selections(paths: list[Path], campaigns: list[str]) -> dict[str, list[d
     return out
 
 
+def scaled_netlist(text: str, scale: float) -> str:
+    scaled, n = re.subn(r"(?m)^(XCc .*? w=)170e-6 ", rf"\g<1>{170e-6 * scale:.4g} ", text)
+    if n != 1:
+        raise SystemExit("XCc w=170e-6 not found")
+    return scaled
+
+
 def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = ss.CHUNK,
           vins: tuple[float, ...] = VINS, netlist: Path = NETLIST,
-          selection_files: list[Path] = ()) -> None:
+          selection_files: list[Path] = (), model_build: dict | None = None) -> None:
     """``done``: earlier staged directories; units with a result there are left out."""
     skip = set()
     if done:
@@ -337,17 +352,14 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
     (work / "core.spice").write_text(text)
     shutil.copyfile(CONTROL, work / "control.spice")
     for scale in CC_SCALES:
-        scaled, n = re.subn(r"(?m)^(XCc .*? w=)170e-6 ", rf"\g<1>{170e-6 * scale:.4g} ", text)
-        if n != 1:
-            raise SystemExit("XCc w=170e-6 not found")
-        (work / f"core_cc{int(round(scale * 100))}.spice").write_text(scaled)
+        (work / f"core_cc{int(round(scale * 100))}.spice").write_text(scaled_netlist(text, scale))
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
     name, decks, staged_units = "-".join(campaigns), [], []
     for campaign in campaigns:
         for u in (u for u in units(campaign, selections.get(campaign)) if u["id"] not in skip and u["vin"] in vins):
             deck_text, outputs = render(u, pdk)
             (work / f"{u['id']}.spice").write_text(deck_text)
-            timeout = 1800 if u.get("wave") or u["kind"] == "base" else 120
+            timeout = 1800 if u.get("wave") or u["kind"] == "base" or "bound_state" in u else 120
             deck = {"id": u["id"], "deck": f"{u['id']}.spice", "inputs": inputs, "timeout_s": timeout}
             if outputs:
                 deck["outputs"] = outputs
@@ -363,7 +375,8 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
     (work / "units.json").write_text(json.dumps(staged_units) + "\n")
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "file_sha256": pdk.file_hashes(),
-         "netlist_sha256": ss.sha256(netlist), "control_sha256": ss.sha256(CONTROL)},
+         "netlist_sha256": ss.sha256(netlist), "control_sha256": ss.sha256(CONTROL),
+         "model_build": model_build or {}},
         indent=1) + "\n")
     ss.write_manifest(work)
     print(name, len(decks), "decks")
@@ -501,6 +514,15 @@ def provenance(works: list[Path]) -> dict:
     return sources[0]
 
 
+def model_lines(source: dict) -> list[str]:
+    """The compiled-model build behind a run, from its staged provenance."""
+    build = source.get("model_build", {})
+    return [*(f"- `{Path(k).name}` sha256: `{v}`" for k, v in sorted(source.get("file_sha256", {}).items())
+              if k.endswith(".osdi")),
+            f"- OpenVAF-Reloaded: {build.get('openvaf') or 'not recorded'}; "
+            f"`--target-cpu`: {build.get('target_cpu') or 'not recorded'}"]
+
+
 def collect(works: list[Path], campaigns: list[str]):
     """Grade the requested grid, using either local or fleet receipts for a shard."""
     selections = staged_selections(works, campaigns)
@@ -559,7 +581,7 @@ def reduce(works: list[Path], record: str, campaigns: list[str]) -> int:
           f"- graded rows: {len(graded)}. Failed: {sum(r['verdict'] == 'fail' for r in graded)}.",
           f"- gate stress over {LIMIT} V: {sum(r['peak_vsg_v'] > LIMIT for r in graded)} rows",
           f"- netlist sha256: `{source['netlist_sha256']}`",
-          f"- PDK: `{source['pdk_version']}`",
+          f"- PDK: `{source['pdk_version']}`", *model_lines(source),
           *(f"- job: {job}" for job in jobs), "",
           "| State | Rows | Fail | Worst peak (V) | Peak time (us) | Worst case |",
           "|---|---|---|---|---|---|"]
@@ -653,7 +675,7 @@ def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path]
           f"rerun with a maximum step of {new_dt * 1e6:g} µs. Converged peaks differ by",
           f"at most {CONV_TOL * 1e3:g} mV and remain within {LIMIT} V.", "",
           f"- netlist sha256: `{source['netlist_sha256']}`", f"- PDK: `{source['pdk_version']}`",
-          *(f"- job: {job}" for job in jobs),
+          *model_lines(source), *(f"- job: {job}" for job in jobs),
           f"- units requested: {len(wanted)}. Without a valid result: {len(bad)}.", "",
           "| State | Unit | Peak, coarse (V) | Peak, fine (V) | Change (mV) | Verdict |",
           "|---|---|---|---|---|---|"]
@@ -794,7 +816,7 @@ def winners_record(works: list[Path], record: str) -> int:
           "The units behind the worst peak of each transient state, rerun at the original",
           f"maximum step. A peak must reproduce within {CONV_TOL * 1e3:g} mV.", "",
           f"- netlist sha256: `{source['netlist_sha256']}`", f"- PDK: `{source['pdk_version']}`",
-          *(f"- job: {job}" for job in jobs), "",
+          *model_lines(source), *(f"- job: {job}" for job in jobs), "",
           "| State | Unit | Record | Reported peak (V) | Rerun peak (V) | Peak time (us) | Trace |",
           "|---|---|---|---|---|---|---|"]
     traces = RECORDS / f"{record}.winners-traces"
@@ -823,6 +845,127 @@ def winners_record(works: list[Path], record: str) -> int:
         f.write("\n".join(md) + "\n")
     print("\n".join(md))
     return int(bool(bad) or failed > 0)
+
+
+def trace_run(u: dict, inputs: Path, directory: Path) -> list[dict]:
+    """One local ngspice run with a waveform; ``inputs`` holds models and netlists."""
+    directory.mkdir(parents=True)
+    for name in ("models", "osdi", netlist_name(u)):
+        (directory / name).symlink_to(inputs / name)
+    (directory / "trace.spice").write_text(render(u, pdk_mod.find_pdk(SIM))[0])
+    with (directory / "stdout.log").open("w") as log:
+        subprocess.run(["ngspice", "-n", "-b", "trace.spice"], cwd=directory, check=True,
+                       stdout=log, stderr=subprocess.STDOUT, timeout=600)
+    return rows_for(u, parse((directory / "stdout.log").read_text()))
+
+
+def select_bounds(summary: Path, pre: Path) -> list[dict]:
+    """Phase and step sweeps for the edge-state peaks of a winners record.
+
+    A peak sampled at one edge time moves with the model build. The sweep moves
+    the edge across one ripple cycle instead. The cycle is measured on a
+    bound-step run of each unit with this host's models, kept in ``pre``.
+    """
+    text = summary.read_text()
+    match = re.search(r"netlist sha256: `([0-9a-f]{64})`", text)
+    by_id = {u["id"]: u for c in ("en", "step", "cc") for u in units(c)}
+    pdk = pdk_mod.find_pdk(SIM)
+    inputs = pre / "inputs"
+    for sub, files in (("models", pdk.model_closure()), ("osdi", pdk.osdi)):
+        (inputs / sub).mkdir(parents=True)
+        for source in files:
+            shutil.copyfile(source, inputs / sub / source.name)
+    netlist = NETLIST.read_text()
+    if match[1] != ss.sha256(NETLIST):
+        raise SystemExit(f"{summary}: a different netlist")
+    (inputs / "core.spice").write_text(netlist)
+    for scale in CC_SCALES:
+        (inputs / f"core_cc{int(round(scale * 100))}.spice").write_text(scaled_netlist(netlist, scale))
+    out = []
+    row = re.compile(r"(?m)^\| (\w+) \| `([^`]+)` \| `[^`]+` \| ([\d.]+) \| ([\d.]+) \|.*\[trace\]\(([^)]+)\)")
+    for state, parent, reported, rerun, trace in row.findall(text):
+        if state not in ("en_fall", "step_up", "step_down") or abs(float(reported) - float(rerun)) <= CONV_TOL:
+            continue
+        trace_run(dict(by_id[parent], dt=BOUND_LEVELS[0][0], wave=True), inputs, pre / state)
+        wave = pre / state / "wave.dat"
+        edge = phase_bounds.EDGES.get(state)
+        period = phase_bounds.ripple_period(wave, edge) if edge else 0.0
+        for level, (dt, phases) in enumerate(BOUND_LEVELS):
+            for index in range(phases if period else 1):
+                out.append(dict(by_id[parent], id=f"bounds-{state}-{level}-{index}-{parent}",
+                                of=parent, dt=dt, bound_state=state, period=period,
+                                edge_delay=period * index / phases, recorded_v=float(reported),
+                                netlist_sha256=match[1], pre_trace=str(wave.resolve())))
+    if not out:
+        raise SystemExit(f"{summary}: no unreproduced edge peak")
+    return out
+
+
+def bounds_record(works: list[Path], record: str, bound_work: Path) -> int:
+    """Phase-swept upper bounds that supersede fixed-time edge peaks."""
+    wanted, rows, bad, jobs, _ = collect(works, ["bounds"])
+    source = provenance(works)
+    peaks = {(r["id"], r["state"]): r for r in rows}
+    runs, parents = {}, {}
+    for u in wanted:
+        if u["netlist_sha256"] != source["netlist_sha256"]:
+            raise SystemExit("selected from a different netlist")
+        parents[u["of"], u["bound_state"]] = u
+        if u["id"] not in bad:
+            event, envelope = peaks[u["id"], "event"], peaks[u["id"], "envelope"]
+            runs[u["of"], u["bound_state"], u["dt"], u["edge_delay"]] = (
+                event["peak_vsg_v"], event["t_peak_s"], envelope["peak_vsg_v"], envelope["t_peak_s"])
+    bound_work = bound_work.resolve()
+    bound_work.mkdir(parents=True)
+    pending = []
+    for (parent, state), u in parents.items():
+        wave = Path(u["pre_trace"])
+        pending.append((dict(u, id=parent, dt=BOUND_LEVELS[0][0], prior_peak_v=u["recorded_v"]), state, wave))
+
+    def lookup(unit, state, period, delay, dt, work, directory):
+        return runs[unit["id"], state, dt, delay]  # KeyError marks the bound incomplete
+
+    details, unresolved = phase_bounds.run(pending, works[0], bound_work / "bounds", 1, lookup,
+                                           LIMIT, CONV_TOL, RECORDS / f"{record}.bounds.csv")
+    md = [f"# Gate-clamp record {record}: phase-swept edge bounds", "",
+          "These bounds supersede the fixed-time `en_fall`, `step_up` and `step_down` peaks of",
+          "the states listed here: a peak sampled at one edge time moves with the",
+          "compiled-model build and was not reproduced.", "",
+          f"- netlist sha256: `{source['netlist_sha256']}`", f"- PDK: `{source['pdk_version']}`",
+          *model_lines(source), *(f"- job: {job}" for job in jobs),
+          f"- units requested: {len(wanted)}. Without a valid result: {len(bad)}.",
+          *(f"- `{k}`: {v}" for k, v in sorted(bad.items())), *details, "",
+          "| State | Unit | Superseded sample (V) | Largest swept peak, this build (V) | Sample covered | Trace |",
+          "|---|---|---|---|---|---|"]
+    traces = RECORDS / f"{record}.bounds-traces"
+    traces.mkdir()
+    uncovered = 0
+    for unit, state, _ in pending:
+        parent = unit["id"]
+        swept = {k: v for k, v in runs.items() if k[:2] == (parent, state)}
+        if not swept:
+            uncovered += 1
+            continue
+        top = max(v[2] for v in swept.values())
+        covered = unit["prior_peak_v"] <= top + CONV_TOL
+        uncovered += not covered
+        # One local run at the coarsest level keeps the trace small.
+        first = {k: v for k, v in swept.items() if k[2] == BOUND_LEVELS[0][0]}
+        delay = max(first, key=lambda k: first[k][2])[3]
+        directory = bound_work / f"trace-{state}"
+        u = dict(unit, id=f"trace-{state}", wave=True, dt=BOUND_LEVELS[0][0], edge_delay=delay)
+        got = trace_run(u, works[0], directory)[-1]
+        name = f"{state}.{parent}.wave.dat.gz"
+        with (directory / "wave.dat").open("rb") as src, gzip.GzipFile(traces / name, "xb", mtime=0) as out:
+            shutil.copyfileobj(src, out)
+        md.append(f"| {state} | `{parent}` | {unit['prior_peak_v']:.6f} | {top:.6f} | "
+                  f"{'yes' if covered else 'no'} | [{got['peak_vsg_v']:.6f} V at {got['t_peak_s'] * 1e6:.3f} us, "
+                  f"delay {delay * 1e6:.4f} us, local ngspice {local_ngspice_major()}]({record}.bounds-traces/{name}) |")
+    md += ["", f"Unresolved bounds: {unresolved}. Samples not covered by the sweep: {uncovered}."]
+    with open(RECORDS / f"{record}.bounds.summary.md", "x") as f:
+        f.write("\n".join(md) + "\n")
+    print("\n".join(md))
+    return int(bool(bad) or unresolved > 0 or uncovered > 0)
 
 
 def replace_rows(work: Path, record: str, table: Path, uid: str) -> int:
@@ -884,13 +1027,16 @@ def main() -> None:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=("stage", "probe", "submit", "reduce", "select", "conv-record",
                                        "select-refine", "refine-record", "select-winners",
-                                       "winners-record", "replace-rows"))
+                                       "winners-record", "replace-rows",
+                                       "select-bounds", "bounds-record"))
     ap.add_argument("work", type=Path)
     ap.add_argument("args", nargs="*")
     ap.add_argument("--bound-work", type=Path, help="refine-record: fresh directory for phase and finer-step runs")
     ap.add_argument("--local", action="store_true", help="submit: run on this host")
     ap.add_argument("--selection", type=Path, action="append", default=[],
-                    help="select*: new file to write; stage: file to take conv/refine/winners units from")
+                    help="select*: new file to write; stage: file to take conv/refine/winners/bounds units from")
+    ap.add_argument("--openvaf", default="", help="stage: OpenVAF-Reloaded version that built the .osdi files")
+    ap.add_argument("--target-cpu", default="", help="stage: its --target-cpu")
     ap.add_argument("--done", default="", help="stage: skip units with a valid result in these directories")
     ap.add_argument("--vin", default="", help="stage: only these supplies, comma separated")
     ap.add_argument("--netlist", type=Path, default=NETLIST, help="stage: override the core for comparison")
@@ -898,14 +1044,14 @@ def main() -> None:
     ap.add_argument("--chunk", type=int, default=ss.CHUNK, help="stage: units per fleet job")
     ap.add_argument("--wait", type=int, default=600, help="seconds to wait for fleet capacity")
     opts = ap.parse_args()
-    if opts.command in ("select", "select-refine", "select-winners") and len(opts.selection) != 1:
+    if opts.command in ("select", "select-refine", "select-winners", "select-bounds") and len(opts.selection) != 1:
         ap.error(f"{opts.command} needs one --selection file to write")
     works = [Path(p).resolve() for p in str(opts.work).split(",")]
     work = works[0]
     if opts.command == "stage":
         stage(work, opts.args, [Path(p).resolve() for p in opts.done.split(",") if p], opts.chunk,
               tuple(float(v) for v in opts.vin.split(",") if v) or VINS, opts.netlist,
-              opts.selection)
+              opts.selection, {"openvaf": opts.openvaf, "target_cpu": opts.target_cpu})
     elif opts.command == "probe":
         sys.exit(ss.probe(work, opts.args[0]))
     elif opts.command == "submit":
@@ -926,6 +1072,14 @@ def main() -> None:
         chosen = select_winners(work)
         write_selection(opts.selection[0], "winners", chosen)
         print(len(chosen), "units selected")
+    elif opts.command == "select-bounds":
+        chosen = select_bounds(work, opts.selection[0].resolve().with_suffix(".pre"))
+        write_selection(opts.selection[0], "bounds", chosen)
+        print(len(chosen), "units selected")
+    elif opts.command == "bounds-record":
+        if opts.bound_work is None:
+            ap.error("bounds-record needs --bound-work")
+        sys.exit(bounds_record(works, opts.args[0], opts.bound_work))
     elif opts.command == "replace-rows":
         # replace-rows <work> <record-id> <table.csv.gz> <unit-id>, after probe
         sys.exit(replace_rows(work, opts.args[0], Path(opts.args[1]).resolve(), opts.args[2]))

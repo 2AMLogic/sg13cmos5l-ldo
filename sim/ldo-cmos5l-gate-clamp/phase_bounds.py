@@ -7,6 +7,11 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 
 
+#: Nominal time of each stimulus edge that is swept over a ripple cycle. A load
+#: step from a DC operating point (step_up) keeps its fixed edge time.
+EDGES = {"en_fall": 600e-6, "step_down": 400e-6}
+
+
 def ripple_period(wave, edge):
     """Find the settled VOUT ripple period before an EN fall or load release."""
     points = []
@@ -89,7 +94,7 @@ def run(pending, inputs, scratch, workers, simulate, limit, tolerance, csv_path)
         for unit, state, wave in pending:
             uid = unit["id"]
             try:
-                edge = {"en_fall": 600e-6, "step_down": 400e-6}.get(state)
+                edge = EDGES.get(state)
                 period = ripple_period(wave, edge) if edge else 0.0
                 phases = 4 if period else 1
                 dt = unit["dt"]

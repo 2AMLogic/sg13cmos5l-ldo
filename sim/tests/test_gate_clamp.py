@@ -188,6 +188,39 @@ print tend
             with self.assertRaisesRegex(SystemExit, "does not take"):
                 c.stage(root / "wrong", ["conv"], selection_files=[root / "full.json"])
 
+    def test_records_name_the_model_build(self):
+        lines = self.campaign.model_lines({"file_sha256": {"osdi/a.osdi": "abc", "x.lib": "def"}})
+        self.assertEqual(lines, ["- `a.osdi` sha256: `abc`",
+                                 "- OpenVAF-Reloaded: not recorded; `--target-cpu`: not recorded"])
+
+    def test_phase_bound_fails_on_a_missing_run_and_an_uncovered_sample(self):
+        c = self.campaign
+        parent = c.units("step")[0]
+        chosen = [dict(parent, id=f"bounds-{level}", of=parent["id"], dt=dt, bound_state="step_up",
+                       period=0.0, edge_delay=0.0, recorded_v=2.0, netlist_sha256="n",
+                       pre_trace="pre.dat") for level, (dt, _) in enumerate(c.BOUND_LEVELS)]
+        cases = (("covered", chosen, {}, 2.0, 0), ("uncovered", chosen, {}, 1.9, 1),
+                 ("missing", chosen, {"bounds-1": "no completed result"}, 2.0, 1))
+        for name, wanted, bad, peak, expected in cases:
+            rows = [dict(id=u["id"], state=state, peak_vsg_v=peak, t_peak_s=1e-4)
+                    for u in wanted if u["id"] not in bad for state in ("event", "envelope")]
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+
+                def trace_run(u, inputs, directory):
+                    directory.mkdir()
+                    (directory / "wave.dat").write_text("header\n")
+                    return rows[-1:] or [dict(peak_vsg_v=peak, t_peak_s=1e-4)]
+
+                with mock.patch.object(c, "RECORDS", work), mock.patch.object(
+                    c, "collect", return_value=(wanted, rows, bad, [], {})
+                ), mock.patch.object(c, "provenance", return_value={"netlist_sha256": "n", "pdk_version": "p"}
+                ), mock.patch.object(c, "trace_run", trace_run), mock.patch.object(
+                    c, "local_ngspice_major", return_value=47
+                ), mock.patch.object(c.phase_bounds, "ripple_period", return_value=0.0
+                ), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(c.bounds_record([work], name, work / "scratch"), expected)
+
     def test_state_winners_come_from_the_record_and_keep_the_original_step(self):
         c = self.campaign
         summary = next(c.RECORDS.glob("20261231-1711.dc-*.summary.md"))
