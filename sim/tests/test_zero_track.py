@@ -65,9 +65,11 @@ class Evidence(unittest.TestCase):
     def test_partial_or_shifted_sweeps_are_rejected(self):
         full = [10 ** (k / 20) for k in range(201)]
         path = self.dir / "v.dat"
-        sweep(path, full, 4)
-        self.assertEqual(len(z.read_complex(path, 2)[0]), 201)
-        for freqs in (full[:3], full[:-1], [f * 2 for f in full], []):
+        for freqs in (full, [f * (1 + 0.9e-6) for f in full]):
+            sweep(path, freqs, 4)
+            self.assertEqual(z.read_complex(path, 2)[0], freqs)
+        for freqs in (full[:3], full[:-1], [f * 2 for f in full],
+                      [f * (1 + 1.1e-6) for f in full], []):
             sweep(path, freqs, 4)
             with self.assertRaises(ValueError):
                 z.read_complex(path, 2)
