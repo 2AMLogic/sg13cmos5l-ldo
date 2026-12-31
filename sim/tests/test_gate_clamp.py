@@ -133,6 +133,47 @@ print tend
             self.assertNotEqual(code, 0)
             self.assertIn("Unresolved timestep or phase bounds: 1", (work / "test.refine.summary.md").read_text())
 
+    def test_a_later_selection_cannot_replace_a_staged_one(self):
+        c = self.campaign
+        first = [dict(u, prior_peaks_v={"step_up": 2.0}) for u in c.units("step")[:2]]
+        second = [dict(c.units("step")[2], prior_peaks_v={"step_up": 1.0})]
+        with tempfile.TemporaryDirectory() as tmp:
+            here = Path(tmp)
+            chosen = here / "refine_select.json"
+            with mock.patch.object(c, "HERE", here):
+                work = here / "work"
+                work.mkdir()
+                (work / c.SELECTION).write_text(json.dumps({"refine": first}))
+                (work / "provenance.json").write_text(json.dumps({"netlist_sha256": "n"}))
+                c.ss.write_manifest(work)
+                # An interleaved run overwrites the checkout-wide file.
+                for later in (second, []):
+                    chosen.write_text(json.dumps(later))
+                    wanted, rows, bad, _, _ = c.collect([work], ["refine"])
+                    self.assertEqual([u["of"] for u in wanted], [u["id"] for u in first])
+                    self.assertEqual((rows, len(bad)), ([], 2))
+                    self.assertEqual(wanted[0]["prior_peaks_v"], {"step_up": 2.0})
+                other = here / "other"
+                other.mkdir()
+                (other / c.SELECTION).write_text(json.dumps({"refine": second}))
+                c.ss.write_manifest(other)
+                with self.assertRaisesRegex(SystemExit, "different refine selections"):
+                    c.collect([work, other], ["refine"])
+                (work / c.SELECTION).write_text(json.dumps({"refine": second}))
+                with self.assertRaisesRegex(SystemExit, "changed since stage"):
+                    c.collect([work], ["refine"])
+
+    def test_state_winners_come_from_the_record_and_keep_the_original_step(self):
+        c = self.campaign
+        summary = next(c.RECORDS.glob("20261231-1711.dc-*.summary.md"))
+        picked = c.select_winners(summary)
+        states = {s: (u["id"], v) for u in picked for s, v in u["prior_peaks_v"].items()}
+        self.assertEqual(states["short_apply"][0], "en-en-ss-bcs--40c-363-i0-c4700-e500")
+        self.assertAlmostEqual(states["short_apply"][1], 3.112798, places=6)
+        self.assertEqual(set(states), {*c.WINDOWS["en"], *c.WINDOWS["step"], "whole"})
+        for u, staged in zip(picked, c.units("winners", picked)):
+            self.assertEqual((staged["dt"], staged["cc"], staged["wave"]), (u["dt"], u["cc"], True))
+
     def test_one_supply_shard_is_incomplete_and_bad_digest_rejects_its_unit(self):
         c = self.campaign
         points = [u for u in c.units("dc") if u["vin"] == c.VINS[0]]

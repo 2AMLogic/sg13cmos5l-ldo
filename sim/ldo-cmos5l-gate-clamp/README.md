@@ -72,12 +72,25 @@ python3 "$C" submit "$scratch/refine" refine --local --workers 16
 python3 "$C" refine-record "$scratch/refine" "$record_id" "$scratch/conv:conv" \
   --bound-work "$scratch/bounds" --workers 16
 
+# Original-step waveforms of the worst peak in each state.
+python3 "$C" select-winners "sim/ldo-cmos5l-gate-clamp/records/$record_id.dc-en-step-cc-base.summary.md"
+python3 "$C" stage "$scratch/winners" winners
+python3 "$C" submit "$scratch/winners" winners --local --workers 8
+python3 "$C" winners-record "$scratch/winners" "$record_id"
+
 P=sim/ldo-cmos5l-gate-clamp/psrr_compare.py
 python3 "$P" stage "$scratch/psrr"
 (cd "$scratch/psrr" && klt sim request.json --backend local --max-workers 4 -o out --format json > report.json)
 python3 "$P" compare "$scratch/psrr"
 python3 sim/ldo-cmos5l-gate-clamp/dropout.py "$scratch/psrr" "$scratch/dropout.csv"
 ```
+
+`select`, `select-refine` and `select-winners` write `conv_select.json`,
+`refine_select.json` and `winners_select.json` here. `stage` copies the
+selection, with the peaks it was chosen from, into the staged directory and
+covers it with the run manifest. Reduction reads only that copy, so a later
+selection cannot change what an earlier run is checked against. A `--done`
+retry reuses the selection of the earlier directory.
 
 If the fleet leaves units without a result, stage only those into a new
 directory and give every command both, comma separated:
@@ -92,7 +105,9 @@ python3 "$C" reduce "$scratch/full,$scratch/retry" "$record_id" dc en step cc ba
 PATH and verifies local output hashes during reduction. Reduction expects the
 entire campaign grid, including all three supply shards when staging with
 `--vin`. An incomplete or failing record exits nonzero. Solver settings for
-individual retries are recorded in `TRTOL` in `campaign.py`.
+individual retries are recorded in `TRTOL` in `campaign.py` and apply to the
+first run and to every `--done` retry. Whether a marginal unit converges at the
+default factor depends on the compiled models and the host.
 
 Run a single staged unit with `python3 "$C" probe "$scratch/full" dc-tt-typ-27c-330`. To reproduce
 the resized, unclamped reference DC sweep on the same PDK, use the exact PR
@@ -117,6 +132,8 @@ record supplies the quiescent-current comparison.
   its first row.
 - `<id>.conv.summary.md` and `<id>.conv-traces/`: the timestep check and the
   worst-case waveforms per state (time, VIN, EN, VOUT, EAOUT).
+- `<id>.winners.summary.md` and `<id>.winners-traces/`: the original-step
+  waveform of the unit behind the worst peak of each transient state.
 - `<id>.refine.summary.md` and `<id>.refine-traces/` contain the second step cut.
   `<id>.bounds.csv` records the original event maximum and the wider envelope
   for each phase and timestep used by the final check.

@@ -7,6 +7,12 @@
     campaign.py reduce <work> <record-id> <campaign ...>
     campaign.py select <work> <campaign ...>   # worst units -> conv_select.json
     campaign.py conv-record <conv-work> <record-id> <work>:<campaign,...> ...
+    campaign.py select-winners <summary.md>    # state winners -> winners_select.json
+    campaign.py winners-record <work> <record-id>
+
+``conv``, ``refine`` and ``winners`` take their units from a selection file at
+stage time. The staged directory keeps that selection, and reduction reads only
+the staged copy.
 
 Staging, submission and receipts are the soft-start bench's (../ldo-cmos5l-softstart).
 """
@@ -52,6 +58,8 @@ IQ_LIMIT = 30e-6
 DISCHARGED_V = 1e-6
 TIME_TOL = 1e-12  # Allow floating-point drift at transient endpoints.
 VOUT_WINDOW = (1.764, 1.836)
+#: Rounding slack when a reread peak is compared with the one selected from it.
+PEAK_TOL = 1e-9
 #: Largest allowed change of a worst peak when the maximum step is quartered.
 CONV_TOL = 5e-3
 DT, DT_FINE = 0.5e-6, 0.125e-6
@@ -78,8 +86,17 @@ TRTOL = {
     "en-en-fs-bcs-125c-330-i0-c330-e0": 3,
     "en-en-sf-wcs-27c-330-i50-c330-e0": 3,
     "en-en-fs-typ--40c-363-i50-c330-e0": 3,
+    # One replay with OpenVAF-Reloaded v24.0.1mob models (the sim/README.md build)
+    # stopped at 488.516 us at the default factor. Other builds of the same
+    # sources get through, so convergence here depends on the build and host.
+    "en-en-fs-wcs--40c-363-i50-c330-e0": 3,
 }
-CAMPAIGNS = ("dc", "en", "step", "cc", "base", "conv", "refine")
+CAMPAIGNS = ("dc", "en", "step", "cc", "base", "conv", "refine", "winners")
+#: Campaigns whose units come from an earlier reduction, and where select puts them.
+SELECTIONS = {"conv": "conv_select.json", "refine": "refine_select.json",
+              "winners": "winners_select.json"}
+#: The staged copy, covered by the run manifest.
+SELECTION = "selection.json"
 
 
 def pvt():
@@ -132,16 +149,14 @@ def units(campaign: str, select: list[dict] | None = None) -> list[dict]:
                          dt=0.5e-6 if profile == "off2ms" else 1e-6)
                 u["id"] = f"base-{core}-{profile}-{ss.point_id(p)}"
                 out.append(u)
-    elif campaign == "refine":
-        # conv units that had not converged, at a quarter of that step again.
-        for u in json.loads((HERE / "refine_select.json").read_text()):
-            out.append(dict(u, id=f"refine-{u['id']}", of=u["id"], dt=DT_FINE / 4, wave=True))
-    elif campaign == "conv":
-        # The worst transient units of an earlier reduction, at a quarter step.
+    elif campaign in SELECTIONS:
         if select is None:
-            select = json.loads((HERE / "conv_select.json").read_text())
+            raise SystemExit(f"{campaign}: no selection")
         for u in select:
-            out.append(dict(u, id=f"conv-{u['id']}", of=u["id"], dt=DT_FINE, wave=True))
+            # conv: the worst transient units at a quarter step. refine: a quarter
+            # of that again. winners: the original step, to keep the waveform.
+            dt = {"conv": DT_FINE, "refine": DT_FINE / 4, "winners": u["dt"]}[campaign]
+            out.append(dict(u, id=f"{campaign}-{u['id']}", of=u["id"], dt=dt, wave=True))
     else:
         raise SystemExit(f"unknown campaign {campaign}")
     return out
@@ -247,15 +262,38 @@ def render(u: dict, pdk) -> tuple[str, list[str]]:
     return fill("tran.spice.tmpl", fields), ["wave.dat"] if wave else []
 
 
+def staged_selections(works: list[Path], campaigns: list[str]) -> dict[str, list[dict]]:
+    """The selections stored with the staged runs; all directories must agree."""
+    wanted = [c for c in campaigns if c in SELECTIONS]
+    if not wanted:
+        return {}
+    out = {}
+    for d in works:
+        _, staged = ss.verify(d)
+        if SELECTION not in staged:
+            raise SystemExit(f"{d}: the staged run holds no selection")
+        stored = json.loads((d / SELECTION).read_text())
+        for campaign in wanted:
+            if campaign not in stored:
+                raise SystemExit(f"{d}: the staged run holds no {campaign} selection")
+            if out.setdefault(campaign, stored[campaign]) != stored[campaign]:
+                raise SystemExit(f"staged directories hold different {campaign} selections")
+    return out
+
+
 def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = ss.CHUNK,
           vins: tuple[float, ...] = VINS, netlist: Path = NETLIST) -> None:
     """``done``: earlier staged directories; units with a result there are left out."""
     skip = set()
     if done:
+        selections = staged_selections(done, campaigns)
         if provenance(done)["netlist_sha256"] != ss.sha256(netlist):
             raise SystemExit("--done uses a different netlist")
         _, rows, _, _, _ = collect(done, campaigns)
         skip = {row["id"] for row in rows}
+    else:
+        selections = {c: json.loads((HERE / SELECTIONS[c]).read_text())
+                      for c in campaigns if c in SELECTIONS}
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"{work} is not empty: a staged run is never overwritten")
     work.mkdir(parents=True, exist_ok=True)
@@ -277,7 +315,7 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
     name, decks, staged_units = "-".join(campaigns), [], []
     for campaign in campaigns:
-        for u in (u for u in units(campaign) if u["id"] not in skip and u["vin"] in vins):
+        for u in (u for u in units(campaign, selections.get(campaign)) if u["id"] not in skip and u["vin"] in vins):
             deck_text, outputs = render(u, pdk)
             (work / f"{u['id']}.spice").write_text(deck_text)
             timeout = 1800 if u.get("wave") or u["kind"] == "base" else 120
@@ -291,6 +329,8 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
             {"engine": "ngspice", "models": {"pdk": "ihp-sg13g2"},
              "batch": {"job_timeout_s": 3600}, "options": {"max_workers": 8},
              "decks": decks[n:n + chunk]}, indent=1) + "\n")
+    if selections:
+        (work / SELECTION).write_text(json.dumps(selections, indent=1) + "\n")
     (work / "units.json").write_text(json.dumps(staged_units) + "\n")
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "file_sha256": pdk.file_hashes(),
@@ -434,7 +474,8 @@ def provenance(works: list[Path]) -> dict:
 
 def collect(works: list[Path], campaigns: list[str]):
     """Grade the requested grid, using either local or fleet receipts for a shard."""
-    wanted = {u["id"]: u for campaign in campaigns for u in units(campaign)}
+    selections = staged_selections(works, campaigns)
+    wanted = {u["id"]: u for campaign in campaigns for u in units(campaign, selections.get(campaign))}
     found, jobs = {}, []
     for d in works:
         manifest, staged = ss.verify(d)
@@ -564,7 +605,8 @@ def select_conv(work: list[Path], campaigns: list[str], top: int = 2) -> list[di
         picked[release] = by_id[release]
     # The repaired core's two baseline cases are checked as well.
     picked.update({u["id"]: u for u in wanted if u["kind"] == "base" and u["core"] == "repaired"})
-    return list(picked.values())
+    return [dict(u, prior_peaks_v={r["state"]: r["peak_vsg_v"] for r in rows if r["id"] == uid})
+            for uid, u in picked.items()]
 
 
 def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path], list[str]]],
@@ -597,6 +639,13 @@ def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path]
             bad[uid] = f"no coarse result for {key[0]}"
             continue
         a, b = coarse[key], r["peak_vsg_v"]
+        selected = by_id[uid].get("prior_peaks_v", {}).get(state)
+        # conv was selected from these coarse peaks. A refine selection holds the
+        # larger of coarse and fine, so its conv peak cannot exceed it.
+        if selected is not None and (a > selected + PEAK_TOL or
+                                     (campaign == "conv" and a < selected - PEAK_TOL)):
+            bad[uid] = f"{state}: earlier peak {a:.6f} V does not match the selection ({selected:.6f} V)"
+            continue
         if state not in worst or b > worst[state][0]:
             worst[state] = (b, uid)
         if max(a, b) > LIMIT:
@@ -685,6 +734,68 @@ def select_refine(works: list[Path], base_work: list[tuple[list[Path], list[str]
     return [dict(u, prior_peaks_v=prior_peaks[u["id"]]) for u in wanted if u["id"] in moved]
 
 
+def select_winners(summary: Path) -> list[dict]:
+    """The unit behind each transient state's worst peak in a full-grid record."""
+    match = re.search(r"netlist sha256: `([0-9a-f]{64})`", summary.read_text())
+    if not match:
+        raise SystemExit(f"{summary}: no netlist sha256")
+    table = summary.with_name(summary.name.replace(".summary.md", ".csv.gz"))
+    with gzip.open(table, "rt", newline="") as f:
+        rows = [r for r in csv.DictReader(f)
+                if r["stimulus"] != "dc" and not r["id"].startswith("base-control-")]
+    worst = {}
+    for r in rows:
+        if r["state"] not in worst or float(r["peak_vsg_v"]) > float(worst[r["state"]]["peak_vsg_v"]):
+            worst[r["state"]] = r
+    by_id = {u["id"]: u for c in ("en", "step", "cc", "base") for u in units(c)}
+    picked = {}
+    for state, r in worst.items():
+        u = picked.setdefault(r["id"], dict(by_id[r["id"]], prior_peaks_v={},
+                                            netlist_sha256=match[1], source=summary.name))
+        u["prior_peaks_v"][state] = float(r["peak_vsg_v"])
+    return list(picked.values())
+
+
+def winners_record(works: list[Path], record: str) -> int:
+    """Keep the original-step waveform of each reported state winner."""
+    wanted, rows, bad, jobs, found = collect(works, ["winners"])
+    source = provenance(works)
+    peaks = {(r["id"], r["state"]): r for r in rows}
+    md = [f"# Gate-clamp record {record}: worst-case waveforms", "",
+          "The units behind the worst peak of each transient state, rerun at the original",
+          f"maximum step. A peak must reproduce within {CONV_TOL * 1e3:g} mV.", "",
+          f"- netlist sha256: `{source['netlist_sha256']}`", f"- PDK: `{source['pdk_version']}`",
+          *(f"- job: {job}" for job in jobs), "",
+          "| State | Unit | Record | Reported peak (V) | Rerun peak (V) | Peak time (us) | Trace |",
+          "|---|---|---|---|---|---|---|"]
+    traces = RECORDS / f"{record}.winners-traces"
+    traces.mkdir(parents=True)
+    failed = 0
+    for u in wanted:
+        uid, parent = u["id"], u["of"]
+        if uid in bad:
+            continue
+        if u["netlist_sha256"] != source["netlist_sha256"]:
+            bad[uid] = "selected from a different netlist"
+            continue
+        with (found[uid][0].parent / "wave.dat").open("rb") as src, \
+                gzip.GzipFile(traces / f"{parent}.wave.dat.gz", "xb", mtime=0) as out:
+            shutil.copyfileobj(src, out)
+        for state, reported in u["prior_peaks_v"].items():
+            r = peaks[uid, state]
+            failed += abs(r["peak_vsg_v"] - reported) > CONV_TOL or r["peak_vsg_v"] > LIMIT
+            md.append(f"| {state} | `{parent}` | `{u['source']}` | {reported:.6f} | "
+                      f"{r['peak_vsg_v']:.6f} | {r['t_peak_s'] * 1e6:.3f} | "
+                      f"[trace]({record}.winners-traces/{parent}.wave.dat.gz) |")
+    md += ["", f"Peaks not reproduced or over {LIMIT} V: {failed}. "
+               f"Units without a valid result: {len(bad)}."]
+    md += [f"- `{k}`: {v}" for k, v in sorted(bad.items())]
+    with open(RECORDS / f"{record}.winners.summary.md", "x") as f:
+        f.write("\n".join(md) + "\n")
+    print("\n".join(md))
+    return int(bool(bad) or failed > 0)
+
+
 def parse_works(args: list[str]) -> list[tuple[list[Path], list[str]]]:
     return [([Path(p).resolve() for p in a.split(":")[0].split(",")], a.split(":")[1].split(","))
             for a in args]
@@ -694,7 +805,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=("stage", "probe", "submit", "reduce", "select", "conv-record",
-                                       "select-refine", "refine-record"))
+                                       "select-refine", "refine-record", "select-winners",
+                                       "winners-record"))
     ap.add_argument("work", type=Path)
     ap.add_argument("args", nargs="*")
     ap.add_argument("--bound-work", type=Path, help="refine-record: fresh directory for phase and finer-step runs")
@@ -726,6 +838,13 @@ def main() -> None:
         chosen = select_conv(works, opts.args)
         (HERE / "conv_select.json").write_text(json.dumps(chosen, indent=1) + "\n")
         print(len(chosen), "units selected")
+    elif opts.command == "select-winners":
+        # select-winners <summary.md>: write winners_select.json from a committed record.
+        chosen = select_winners(work)
+        (HERE / "winners_select.json").write_text(json.dumps(chosen, indent=1) + "\n")
+        print(len(chosen), "units selected")
+    elif opts.command == "winners-record":
+        sys.exit(winners_record(works, opts.args[0]))
     elif opts.command == "select-refine":
         # select-refine <conv-work> <work>:<campaign,...> ...: write refine_select.json.
         chosen = select_refine(works, parse_works(opts.args))
