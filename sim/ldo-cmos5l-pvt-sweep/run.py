@@ -208,14 +208,12 @@ def scale_cc_width(text: str, factor: float) -> str:
     """Sweep only the compensation capacitor's width, keeping its PDK model."""
     if factor == 1.0:
         return text
-    caps = ["XCc"]
-    if re.search(r"(?m)^XCf ", text):
-        caps.append("XCf")
+    caps = ["XCc", *re.findall(r"(?m)^(XCf|XChp[234]?) ", text)]
     for name in caps:
-        text, n = re.subn(rf"(?m)^({name} .*? w=)170e-6 ",
-                          rf"\g<1>{CC_NOMINAL * factor:.4g} ", text)
+        text, n = re.subn(rf"(?m)^({name} .*? w=)(\S+) ",
+                          lambda m: f"{m[1]}{float(m[2]) * factor:.4g} ", text)
         if n != 1:
-            raise ValueError(f"expected one {name} with w=170e-6")
+            raise ValueError(f"expected one {name} with a compensation width")
     return text
 
 

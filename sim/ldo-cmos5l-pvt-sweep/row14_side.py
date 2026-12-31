@@ -2,6 +2,7 @@
 """What the issue #27 amplifier does to other rows, before and after.
 
     row14_side.py run <dir> [--wait 600]      # stage, then klt sim on the batch fleet
+    row14_side.py local <dir>               # stage, then replay with local ngspice
     row14_side.py reduce <dir> <record-id>    # records/<record-id>.row14-side/
 
 By default, both cores run at the same 135 PVT/supply corners. ``pre`` is the
@@ -9,6 +10,7 @@ frozen inherited core, and ``new`` is the live core. Use ``--replacement-amp``
 to compare the inherited core against the replacement reviewed in PR #38.
 
   psrr  1 kHz and 100 kHz at 0/1/50 mA x 0.33/1/4.7 uF x ESR 0/0.5 ohm (row 9)
+  dc    output voltage and input current less load at 0/1/50 mA (rows 5, 7, 10)
   step  1 -> 50 -> 1 mA, 1 us edges, x the same C and ESR (row 8)
   off   settled V_IN current with EN = 0 (row 11)
   en    1 us EN edges with supply first, 0 mA, 1 uF and 0 ohm (row 13)
@@ -40,6 +42,7 @@ from harness import toolchain  # noqa: E402
 
 CORES = {"pre": run.PRE_ROW14, "new": run.NETLIST}
 CAPS = [(c, e) for c in run.COUTS for e in run.ESRS]
+MEASUREMENT_VERSION = 2
 AMP_PORTS = {"INP": "FBAMP", "INN": "VREF", "OUT": "EAOUT", "VDD": "VIN",
              "VSS": "VSS", "IBIAS": "IBIAS", "EN": "EN"}
 
@@ -67,6 +70,10 @@ def render(core: str, netlist: Path, corner: tuple, pdk, esr: float) -> str:
     mos, res, temp, vin = corner
     body = run.core_body(netlist).replace("Vbreak FB FBAMP 0 ac 1", "Vbreak FB FBAMP 0")
     control = ["set num_threads=1", "set numdgt=12", *[f"pre_osdi osdi/{p.name}" for p in pdk.osdi]]
+    if esr == 0.0:
+        for i, load in enumerate(run.LOADS):
+            control += [f"alter iload dc = {load!r}", "op", "let iq = -i(vin)-i(vload)",
+                        f"echo ROW dc {i} $&v(vout) $&i(vload) $&iq", "destroy all"]
     for i, load in enumerate(run.LOADS):
         for j, (cout, point_esr) in enumerate(CAPS):
             if point_esr != esr:
@@ -74,16 +81,22 @@ def render(core: str, netlist: Path, corner: tuple, pdk, esr: float) -> str:
             control += [f"alter iload dc = {load!r}", f"alter cout = {cout!r}", "ac dec 10 1k 100k",
                         "let p = -db(v(vout))", "let a = p[0]", "let b = p[length(p)-1]",
                         f"echo ROW psrr {i} {j} $&a $&b", "destroy all"]
-    control += ["alter @iload[pwl] = [ 0 1m 100u 1m 101u 50m 300u 50m 301u 1m 500u 1m ]"]
+    control += ["alter iload dc = 1m",
+                "alter @iload[pwl] = [ 0 1m 100u 1m 101u 50m 300u 50m 301u 1m 500u 1m ]"]
     for j, (cout, point_esr) in enumerate(CAPS):
         if point_esr != esr:
             continue
         control += [f"alter cout = {cout!r}",
-                    "tran 0.2u 500u 0 0.2u",
+                    "tran 0.1u 500u 0 0.1u",
                     "meas tran v0 find v(vout) at=99u", "meas tran lo min v(vout) from=100u to=300u",
                     "meas tran hi max v(vout) from=300u to=500u",
-                    "meas tran e1 find v(vout) at=120u", "meas tran e2 find v(vout) at=321u",
-                    f"echo ROW step {j} $&v0 $&lo $&hi $&e1 $&e2", "destroy all"]
+                    "meas tran e1 find v(vout) at=121u", "meas tran e2 find v(vout) at=321u",
+                    "meas tran l1 min v(vout) from=121u to=300u",
+                    "meas tran h1 max v(vout) from=121u to=300u",
+                    "meas tran l2 min v(vout) from=321u to=500u",
+                    "meas tran h2 max v(vout) from=321u to=500u",
+                    f"echo ROW step {j} $&v0 $&lo $&hi $&e1 $&e2 $&l1 $&h1 $&l2 $&h2",
+                    "destroy all"]
     if esr == 0.0:
         probes = gate_probes(netlist)
         control += ["alter iload dc = 0", "alter @iload[pwl] = [ 0 0 1 0 ]", "alter cout = 1u",
@@ -104,13 +117,14 @@ def render(core: str, netlist: Path, corner: tuple, pdk, esr: float) -> str:
         '.lib "models/cornerCAP.lib" cap_typ', f".options temp={temp} tnom=27",
         f'.include "{core}.spice"',
         f"Vin VIN 0 dc {vin:.2f} ac 1", "Vref VREF 0 dc 1.2", "Ibias IBIAS 0 dc 2u",
-        "Iload VOUT 0 dc 0 pwl(0 0 1 0)",
+        "Vload VOUT VLOAD 0", "Iload VLOAD 0 dc 0 pwl(0 0 1 0)",
         f"Cout VOUT {bottom['COUT_BOTTOM']} 1u", bottom["ESR_LINE"],
         "Vgnd VSS 0 dc 0", body, "Ven EN VIN dc 0 pwl(0 0 1 0)",
         ".control", *control, ".endc", ".end", ""])
 
 
-def stage(work: Path, replacement: bool = False, vin: float | None = None) -> Path:
+def stage(work: Path, replacement: bool = False, vin: float | None = None, *,
+          core: Path | None = None) -> Path:
     pdk = pdk_mod.find_pdk(row14.SIM)
     pins = toolchain.load_pins(row14.SIM)
     if pdk.version != pins["pdk_version"]:
@@ -124,24 +138,24 @@ def stage(work: Path, replacement: bool = False, vin: float | None = None) -> Pa
     decks = []
     supplies = [vin] if vin is not None else list(run.VINS)
     corners = [corner for corner in row14.corners() if corner[3] in supplies]
-    cores = CORES.copy()
-    if replacement:
-        cores["new"] = run.REPLACEMENT_AMP
+    if core is None:
+        core = run.REPLACEMENT_AMP if replacement else run.NETLIST
     hashes = {}
-    for core, path in cores.items():
+    for design, path in (("pre", CORES["pre"]), ("new", core)):
         source = path.read_bytes()
-        staged = work / f"{core}.spice"
+        staged = work / f"{design}.spice"
         staged.write_bytes(source)
-        hashes[core] = hashlib.sha256(source).hexdigest()
+        hashes[design] = hashlib.sha256(source).hexdigest()
         for corner in corners:
             for esr in run.ESRS:
-                uid = row14.deck_id(core, corner, esr)
-                (work / f"{uid}.spice").write_text(render(core, staged, corner, pdk, esr))
+                uid = row14.deck_id(design, corner, esr)
+                (work / f"{uid}.spice").write_text(render(design, staged, corner, pdk, esr))
                 decks.append({"id": uid, "deck": f"{uid}.spice", "inputs": inputs,
                               "outputs": [], "timeout_s": 900})
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "netlist_sha256": hashes,
-         "exact_esr": True, "vin_v": supplies, "file_sha256": pdk.file_hashes()}, indent=1) + "\n")
+         "exact_esr": True, "measurement_version": MEASUREMENT_VERSION,
+         "vin_v": supplies, "file_sha256": pdk.file_hashes()}, indent=1) + "\n")
     request = work / "request.json"
     request.write_text(json.dumps(
         {"engine": "ngspice", "models": {"pdk": "ihp-sg13g2"}, "options": {"max_workers": 16},
@@ -149,17 +163,20 @@ def stage(work: Path, replacement: bool = False, vin: float | None = None) -> Pa
     return request
 
 
-def measurements(log: str, esr: float, probes: list[str]) -> list[list[str]]:
+def measurements(log: str, esr: float, probes: list[str],
+                 version: int = MEASUREMENT_VERSION) -> list[list[str]]:
     """Validate the identities and field counts emitted by one corner/ESR deck."""
     expected = {}
     for j, (_, cap_esr) in enumerate(CAPS):
         if cap_esr == esr:
-            expected[("step", str(j))] = 5
+            expected[("step", str(j))] = 9 if version == 2 else 5
             for i in range(len(run.LOADS)):
                 expected[("psrr", str(i), str(j))] = 2
     if esr == 0:
         expected.update({("off",): 1, ("en",): 2})
         expected.update({("gate", state, name): 1 for name in probes for state in ("off", "edges")})
+        if version == 2:
+            expected.update({("dc", str(i)): 3 for i, _ in enumerate(run.LOADS)})
 
     rows = []
     for line in log.splitlines():
@@ -172,7 +189,7 @@ def measurements(log: str, esr: float, probes: list[str]) -> list[list[str]]:
                 raise ValueError(f"unexpected ROW gate: {line}")
         else:
             continue
-        nkey = {"psrr": 3, "step": 2, "gate": 3}.get(fields[0] if fields else "", 1)
+        nkey = {"psrr": 3, "step": 2, "gate": 3, "dc": 2}.get(fields[0] if fields else "", 1)
         key = tuple(fields[:nkey])
         count = expected.pop(key, None)
         if count is None:
@@ -180,6 +197,8 @@ def measurements(log: str, esr: float, probes: list[str]) -> list[list[str]]:
         values = fields[nkey:]
         if len(values) != count or not all(math.isfinite(float(v)) for v in values):
             raise ValueError(f"incomplete or non-finite measurement: {line}")
+        if key[0] == "dc" and abs(float(values[1]) - run.LOADS[int(key[1])]) > row14.LOAD_TOL_A:
+            raise ValueError(f"unexpected DC load current: {line}")
         rows.append(fields)
     if expected:
         raise ValueError(f"missing measurement: {next(iter(expected))}")
@@ -190,6 +209,9 @@ def reduce(work: Path, record: str) -> int:
     prov = json.loads((work / "provenance.json").read_text())
     if prov.get("exact_esr") is not True:
         raise SystemExit("this run predates exact ESR staging; replay it with its original revision")
+    version = prov.get("measurement_version", 1)
+    if version not in (1, MEASUREMENT_VERSION):
+        raise ValueError(f"unknown measurement version: {version}")
     units = row14.index_units(work / "out")
     supplies = prov["vin_v"]
     if not supplies or len(set(supplies)) != len(supplies) or not set(supplies) <= set(run.VINS):
@@ -203,7 +225,7 @@ def reduce(work: Path, record: str) -> int:
                 uid = row14.deck_id(core, corner, esr)
                 unit = units.get(uid)
                 try:
-                    rows = measurements(row14.unit_log(unit) if unit else "", esr, probe_names)
+                    rows = measurements(row14.unit_log(unit) if unit else "", esr, probe_names, version)
                 except ValueError as exc:
                     print(f"{uid}: {exc}", file=sys.stderr)
                     missing += 1
@@ -234,13 +256,33 @@ def reduce(work: Path, record: str) -> int:
                                  []).append(f"{min(vals):.1f} ({sum(v <= bar for v in vals)}"
                                             f"/{len(vals)})")
         for j, (cout, esr) in enumerate(CAPS):
-            sel = [[float(v) for v in r[5:10]] for r in step if r[4] == str(j)]
-            droop = [v0 - lo for v0, lo, hi, _, _ in sel]
-            over = [hi - v0 for v0, lo, hi, _, _ in sel]
-            late = sum(abs(a - 1.8) > 0.018 or abs(b - 1.8) > 0.018 for _, _, _, a, b in sel)
+            sel = [[float(v) for v in r[5:]] for r in step if r[4] == str(j)]
+            droop = [v0 - lo for v0, lo, *_ in sel]
+            over = [hi - v0 for v0, _, hi, *_ in sel]
+            late = sum(any(not 1.782 <= v <= 1.818 for v in row[3:]) for row in sel)
+            recovery = ("from 20 us after each edge until the next edge or end"
+                        if version == 2 else "at 120/321 us")
             table.setdefault(f"step {cout * 1e6:g} uF {esr:g} ohm: worst droop / overshoot mV; "
-                             "runs outside 1.8 V +-1 % at 120/321 us", []).append(
+                             f"runs outside 1.8 V +-1 % {recovery}", []).append(
                 f"{max(droop) * 1e3:.0f} / {max(over) * 1e3:.0f}; {late}/{len(sel)}")
+        if version == 2:
+            dc = {(r[1], run.LOADS[int(r[4])]): (float(r[5]), float(r[7])) for r in rows if r[3] == "dc"}
+            endpoints = [(dc[(c, 0.0)][0], dc[(c, 0.05)][0]) for c in {r[1] for r in rows}]
+            delta = [round(abs(v0 - v50) * 1e3, 6) for v0, v50 in endpoints]
+            misses = sum(d >= 18 or not (1.764 <= v0 <= 1.836 and 1.764 <= v50 <= 1.836)
+                         for d, (v0, v50) in zip(delta, endpoints))
+            table.setdefault("0 to 50 mA voltage shift, worst mV (row 7 misses)", []).append(
+                f"{max(delta):.2f} ({misses}/{len(endpoints)})")
+            baseline = [vout for (corner, load), (vout, _) in dc.items()
+                        if corner.endswith("-330") and load == 0.05]
+            if baseline:
+                table.setdefault("3.30 V dropout baselines outside 1.8 V +-1 %", []).append(
+                    f"{sum(not 1.782 <= v <= 1.818 for v in baseline)}/{len(baseline)}")
+            for load in (0.0, 0.05):
+                currents = [iq * 1e6 for (_, point_load), (_, iq) in dc.items() if point_load == load]
+                table.setdefault(f"enabled input current less load at {load * 1e3:g} mA, max uA "
+                                 "(points >= 30 uA)", []).append(
+                    f"{max(currents):.3f} ({sum(i >= 30 for i in currents)}/{len(currents)})")
         off = [float(r[4]) for r in rows if r[3] == "off"]
         table.setdefault("V_IN current at EN = 0, max uA", []).append(f"{max(off) * 1e6:.2f}")
         table.setdefault("enable edge: V_OUT peak V (min to max)", []).append(
@@ -269,23 +311,29 @@ def reduce(work: Path, record: str) -> int:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "stage", "reduce"))
+    ap.add_argument("command", choices=("run", "stage", "local", "reduce"))
     ap.add_argument("dir", type=Path)
     ap.add_argument("record", nargs="?")
     ap.add_argument("--wait", type=int, default=600)
     ap.add_argument("--vin", type=float, choices=run.VINS,
                     help="stage a single supply voltage for a diagnostic replay")
-    ap.add_argument("--replacement-amp", action="store_true",
-                    help="compare against the experimental amplifier reviewed at adc9118")
+    design = ap.add_mutually_exclusive_group()
+    design.add_argument("--replacement-amp", dest="core", action="store_const", const=run.REPLACEMENT_AMP,
+                        help="compare against the experimental amplifier reviewed at adc9118")
+    design.add_argument("--ac-damped-amp", dest="core", action="store_const", const=row14.AC_DAMPED_AMP,
+                        help="compare against the test-only AC-damped two-stage amplifier")
+    ap.set_defaults(core=run.NETLIST)
     opts = ap.parse_args()
     work = opts.dir.resolve()
     if opts.command == "reduce":
         if not opts.record:
             ap.error("reduce needs a record id")
         sys.exit(1 if reduce(work, opts.record) else 0)
-    request = stage(work, opts.replacement_amp, opts.vin)
+    request = stage(work, vin=opts.vin, core=opts.core)
     if opts.command == "run":
         sys.exit(row14.submit(work, request, opts.wait))
+    if opts.command == "local":
+        row14.run_local(work, request)
 
 
 if __name__ == "__main__":

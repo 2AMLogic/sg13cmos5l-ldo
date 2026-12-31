@@ -37,6 +37,19 @@ class Row14(unittest.TestCase):
         self.assertFalse(row14.op_ok(dict(GOOD_OP, vout=1.7), 3.3, 1e-3))
         self.assertFalse(row14.op_ok(dict(GOOD_OP, eaout=3.3), 3.3, 1e-3))
 
+    def test_stability_summary_exposes_the_dc_load_shift_and_dropout_baseline(self):
+        nominal = dict(set="nominal", mos="ss", res="bcs", temp_c=125, vin_v=3.30,
+                       cout_f=0.33e-6, esr_ohm=0, verdict="pass", pm_deg=60, gm_db=20,
+                       inner_max_db=-20, unity_crossings_hz_margindeg="1e3:60",
+                       critical_crossings_hz_gaindb="", ceiling_gain_db=-90,
+                       ceiling_non_increasing=1)
+        rows = [dict(nominal, id="no-load", load_a=0, vout=1.82309, iq=2.7e-5),
+                dict(nominal, id="full-load", load_a=0.05, vout=1.76580, iq=30e-6)]
+        report = row14.summarize(rows)
+        self.assertIn("worst 57.29 mV. 1/1 measured corners", report)
+        self.assertIn("dropout baselines outside 1.8 V +-1 %: 1/1", report)
+        self.assertIn("30.000 uA. 1/1 at or above 30 uA", report)
+
     def test_scoring(self):
         with tempfile.TemporaryDirectory() as tmp:
             unit = Path(tmp)
@@ -173,12 +186,17 @@ class Row14(unittest.TestCase):
             rows = []
             for j, (_, cap_esr) in enumerate(row14_side.CAPS):
                 if esr == cap_esr:
-                    rows.append(f"ROW step {j} 1 2 3 4 5")
+                    rows.append(f"ROW step {j} 1 2 3 4 5 6 7 8 9")
                     rows.extend(f"ROW psrr {i} {j} 10 20" for i in range(3))
             if esr == 0:
                 rows += ["ROW off 0", "ROW en 1 2", "GATE off x.gs 0", "GATE edges x.gs 3.63"]
+                rows += [f"ROW dc {i} 1.8 {load} 2e-5" for i, load in enumerate(row14.run.LOADS)]
             log = "\n".join(rows)
             self.assertEqual(len(row14_side.measurements(log, esr, ["x.gs"])), len(rows))
+            legacy_rows = [r if not r.startswith("ROW step ") else " ".join(r.split()[:8])
+                           for r in rows if not r.startswith("ROW dc ")]
+            self.assertEqual(len(row14_side.measurements("\n".join(legacy_rows), esr, ["x.gs"], 1)),
+                             len(legacy_rows))
             for bad in (log.replace(rows[1], rows[2]), log.replace(rows[0], ""),
                         log.replace(rows[0], rows[0] + " 6"),
                         log.replace(rows[0], "ROW unknown 0"),
@@ -187,6 +205,8 @@ class Row14(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     row14_side.measurements(bad, esr, ["x.gs"])
             if esr == 0:
+                with self.assertRaisesRegex(ValueError, "unexpected DC load current"):
+                    row14_side.measurements(log.replace("ROW dc 2 1.8 0.05", "ROW dc 2 1.8 0.02"), esr, ["x.gs"])
                 for original in ("GATE off x.gs 0", "GATE edges x.gs 3.63",
                                  "ROW off 0", "ROW en 1 2"):
                     for invalid in ("nan", "-inf", "1e999"):
@@ -219,11 +239,19 @@ class Row14(unittest.TestCase):
         self.assertIn("echo GATE off xmen.gs", deck)
         self.assertIn("echo GATE edges xmen.gd", deck)
         self.assertIn("echo GATE edges xmen.gb", deck)
+        self.assertIn("Vload VOUT VLOAD 0", deck)
+        self.assertIn("echo ROW dc 2 $&v(vout) $&i(vload) $&iq", deck)
+        self.assertIn("alter iload dc = 1m\nalter @iload[pwl]", deck)
+        self.assertIn("meas tran e1 find v(vout) at=121u", deck)
+        self.assertIn("meas tran l1 min v(vout) from=121u to=300u", deck)
+        self.assertIn("meas tran e2 find v(vout) at=321u", deck)
+        self.assertIn("meas tran h2 max v(vout) from=321u to=500u", deck)
 
     def test_inner_break_edits_only_the_sense_gate(self):
         for netlist, method, hook in (
             (row14.run.PRE_ROW14, "miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
             (row14.run.NETLIST, "resistive-miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
+            (row14.AC_DAMPED_AMP, "ac-damped-miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
             (row14.run.REPLACEMENT_AMP, "sense", "Vsg OUT SG 0 ac 1\nXMsns S SG VDD VDD "),
         ):
             with self.subTest(method=method):
@@ -246,6 +274,14 @@ class Row14(unittest.TestCase):
         caps = [s for s in scaled.splitlines() if s.startswith(("XCc ", "XCf "))]
         self.assertEqual(len(caps), 2)
         self.assertTrue(all("w=0.000136 " in s for s in caps))
+
+    def test_ac_damped_width_sweep_preserves_capacitor_ratios(self):
+        core = row14.AC_DAMPED_AMP.read_text()
+        scaled = row14.run.scale_cc_width(core, 0.8).splitlines()
+        caps = {line.split()[0]: float(line.split(" w=")[1].split()[0])
+                for line in scaled if line.startswith(("XCc ", "XChp"))}
+        self.assertEqual(caps, {"XCc": 136e-6, "XChp": 84e-6, "XChp2": 168e-6,
+                                "XChp3": 84e-6, "XChp4": 168e-6})
 
     def test_operating_point_log_rejects_malformed_and_duplicate_points(self):
         log = ("OP 0 1.8 1.2 2.6 0 2e-5\n"

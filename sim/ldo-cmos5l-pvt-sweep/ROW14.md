@@ -59,6 +59,53 @@ The [closed-loop transient regression](row14_kick.py) raises the load from
 to the simulator's printed precision at both timesteps. The regression
 checks regulation and a late peak-to-peak excursion below 1 mV.
 
+### AC-damped amplifier experiment
+
+The review at `c5e611b` found that the resistive feedback and mirror-bias
+branches load the amplifier at DC and continue drawing current in shutdown.
+The updated side bench reproduced the 57.29 mV load-induced shift at SS/Bcs,
+125 °C and 2.97 V, 8.808 µA shutdown current at FF/Bcs, 125 °C and 3.63 V,
+and 30.346 µA enabled current above load at FS/Bcs, 125 °C and 3.63 V.
+At SS/Bcs, 125 °C and 3.63 V, the output dropped by 208.37 mV and measured
+1.75385 V and 1.88762 V 20 µs after the rising and falling load edges.
+The side bench now checks the full recovery window after each edge, validates
+the DC load current and reports endpoint regulation and enabled current.
+
+The [test-only amplifier](fixtures/row14-ac-damped/ldo_core_cmos5l.spice)
+uses AC coupling into a split first-stage mirror. The pass gate drives the
+reference-side half-mirror through a capacitive divider. A matching divider
+from VIN drives the other leg to reduce supply feedthrough. High-value
+resistors return both control gates to the mirror's diode node at DC.
+The second stage retains Miller compensation and uses five bias mirror
+units. In the local test the outer feedback path stays closed at DC and
+opens for AC. The two injection points must reproduce the outer bench's
+operating point.
+
+- The [nominal grid](records/20261231-doctor38-ac-damped.row14/20261231-doctor38-ac-damped.row14.md)
+  passed 2,430/2,430, with worst PM 51.37° and GM 11.96 dB. Both intermediate
+  loads passed. The worst 0–50 mA output shift was 0.26 mV, all 45 dropout
+  baselines were valid, and enabled current above load was at most 25.358 µA.
+- The [3.63 V screen](records/20261231-doctor38-ac-damped-363.row14-side/20261231-doctor38-ac-damped-363.row14-side.md)
+  measured at most 2.259 µA in shutdown and 114 mV droop at 0.33 µF and
+  zero ESR. All 810 PSRR points passed both limits. All 270 load-step cases
+  still missed the 20 µs recovery requirement. The no-load enable transient
+  peaked at up to 2.640 V and remained above the regulation band at 4 ms.
+
+The production design still uses the resistive-feedback circuit. The fixture
+captures the stability and DC results while recovery and startup remain open.
+The experiment used nominal on-chip capacitor values. Capacitor sensitivity,
+layout area and parasitics have yet to be verified for this fixture.
+
+Replay both measurements from the simulation directory after sourcing
+`sim/env.sh` from the repository root.
+
+```bash
+python3 row14.py local /tmp/row14-ac-damped --ac-damped-amp
+python3 row14.py reduce /tmp/row14-ac-damped <record-id>
+python3 row14_side.py local /tmp/row14-ac-damped-363 --ac-damped-amp --vin 3.63
+python3 row14_side.py reduce /tmp/row14-ac-damped-363 <record-id>
+```
+
 The tables below record earlier designs. Their source revision is
 `1962a25` for the exact-ESR comparison and `adc9118` for the earlier
 replacement experiment.

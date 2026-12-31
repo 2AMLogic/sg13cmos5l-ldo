@@ -56,6 +56,8 @@ AC = f"ac dec {PER_DECADE} {F_LO} 100meg"
 N_FREQ = PER_DECADE * round(math.log10(F_HI / F_LO)) + 1
 SENSE_GATE = "XMsns S OUT VDD VDD "
 MILLER_GATE = "XMn3 OUT G1 VSS VSS "
+MATCHED_LOCAL_OP = ("resistive-miller", "ac-damped-miller")
+AC_DAMPED_AMP = HERE / "fixtures" / "row14-ac-damped" / "ldo_core_cmos5l.spice"
 #: Regulating DC point: rows 2a's +-2 % window, on VOUT and on FB.
 REGULATION = 0.02
 LOAD_TOL_A = 1e-9
@@ -85,6 +87,8 @@ def inner_method(text: str) -> str:
         raise SystemExit("expected one known local loop in the amplifier")
     if miller and "XRlocal OUT G1 VSS rhigh " in text:
         return "resistive-miller"
+    if miller and "XChp OUT HPG cap_cmomi " in text:
+        return "ac-damped-miller"
     return "sense" if sense else "miller"
 
 
@@ -153,12 +157,13 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
             control += ["let iq = -i(vin) - i(vload)",
                         f"echo OP {n} $&v(vout) $&v(fb) $&v(eaout) $&i(vload) $&iq"]
             control += double_injection("vbreak", "iinj", "fb", "fbamp", "vbreak", "vsense")
-        elif method == "resistive-miller":
+        elif method in MATCHED_LOCAL_OP:
             control += ["let iq = -i(vin) - i(vload)",
                         f"echo OP {n} $&v(vout) $&v(fbamp) $&v(eaout) $&i(vload) $&iq"]
             # Cross-multiply the two-injection expression. At zero frequency
             # a MOS gate draws no AC current and Ti alone would divide by zero.
-            for analysis in (f"ac lin 11 0 {F_LO}", AC):
+            analyses = (f"ac lin 11 0 {F_LO}", AC) if method == "resistive-miller" else (AC,)
+            for analysis in analyses:
                 control += ["alter @v.xamp.vbr[acmag] = 1", "alter @iinj[acmag] = 0", analysis,
                             "let a = v(xamp.g1)", "let b = v(xamp.g1g)",
                             "alter @v.xamp.vbr[acmag] = 0", "alter @iinj[acmag] = 1", analysis,
@@ -328,7 +333,7 @@ def score(corner: tuple, n: int, outer: Path | None, inner: Path | None, ops: di
            "set": "nominal" if n < len(points()) else "review"}
     try:
         op = ops[n]
-        if method == "resistive-miller":
+        if method in MATCHED_LOCAL_OP:
             local_op = (inner_ops or {})[n]
             if not op_ok(local_op, vin, load) or any(
                 abs(local_op[key] - op[key]) > 1e-4 for key in ("vout", "fb", "eaout")
@@ -422,9 +427,10 @@ def summarize(rows: list[dict]) -> str:
             continue
         unity = [float(c.split(":")[0]) for r in group
                  for c in r["unity_crossings_hz_margindeg"].split(";") if c]
+        unity_range = f"{min(unity):.3g} to {max(unity):.3g}" if unity else "none"
         out.append(f"| {load * 1e3:g} mA | {cout * 1e6:g} uF | {esr:g} ohm | {len(group)} | "
                    f"{sum(r['verdict'] == 'pass' for r in group)} | {show(worst(group, 'pm_deg'))} | "
-                   f"{show(worst(group, 'gm_db'))} | {min(unity):.3g} to {max(unity):.3g} | "
+                   f"{show(worst(group, 'gm_db'))} | {unity_range} | "
                    f"{show(worst(group, 'inner_max_db', max))} |")
     vout = [float(r["vout"]) for r in valid]
     out += ["", f"V_OUT {min(vout):.4f} to {max(vout):.4f} V.",
@@ -437,7 +443,21 @@ def summarize(rows: list[dict]) -> str:
         vals = [float(r["iq"]) for r in valid if r["load_a"] == load]
         if vals:
             out.append(f"V_IN current less load at {load * 1e3:g} mA: "
-                       f"{min(vals) * 1e6:.1f} to {max(vals) * 1e6:.1f} uA.")
+                       f"{min(vals) * 1e6:.3f} to {max(vals) * 1e6:.3f} uA."
+                       f" {sum(v >= 30e-6 for v in vals)}/{len(vals)} at or above 30 uA.")
+    endpoints = {}
+    for r in valid:
+        if r["cout_f"] == min(run.COUTS) and r["esr_ohm"] == 0 and r["load_a"] in (0, 0.05):
+            corner = (r["mos"], r["res"], r["temp_c"], r["vin_v"])
+            endpoints.setdefault(corner, {})[r["load_a"]] = float(r["vout"])
+    shifts = [round(abs(v[0] - v[0.05]) * 1e3, 6) for v in endpoints.values() if len(v) == 2]
+    if shifts:
+        out.append(f"0 to 50 mA output shift at 0.33 uF and zero ESR: worst {max(shifts):.2f} mV. "
+                   f"{sum(v >= 18 for v in shifts)}/{len(shifts)} measured corners at or above 18 mV.")
+    baselines = [v[0.05] for corner, v in endpoints.items() if corner[3] == 3.30 and 0.05 in v]
+    if baselines:
+        out.append(f"3.30 V dropout baselines outside 1.8 V +-1 %: "
+                   f"{sum(not 1.782 <= v <= 1.818 for v in baselines)}/{len(baselines)} measured corners.")
     out += ["", "Intermediate-load review regressions:"]
     for r in reviews:
         out.append(f"- {r['id']}, {r['load_a'] * 1e3:g} mA, {r['cout_f'] * 1e6:g} uF, "
@@ -523,8 +543,12 @@ def main() -> None:
     ap.add_argument("record", nargs="?")
     ap.add_argument("--cc", type=float, default=1.0, choices=(1.0, *run.CC_SCALES))
     ap.add_argument("--wait", type=int, default=600)
-    ap.add_argument("--replacement-amp", action="store_true",
-                    help="stage the experimental amplifier reviewed at adc9118")
+    design = ap.add_mutually_exclusive_group()
+    design.add_argument("--replacement-amp", dest="core", action="store_const", const=run.REPLACEMENT_AMP,
+                        help="stage the experimental amplifier reviewed at adc9118")
+    design.add_argument("--ac-damped-amp", dest="core", action="store_const", const=AC_DAMPED_AMP,
+                        help="stage the test-only AC-damped two-stage amplifier")
+    ap.set_defaults(core=run.NETLIST)
     ap.add_argument("--no-traces", action="store_true", help="do not archive the traces")
     opts = ap.parse_args()
     work = opts.dir.resolve()
@@ -532,7 +556,7 @@ def main() -> None:
         if not opts.record:
             ap.error("reduce needs a record id")
         sys.exit(1 if reduce(work, opts.record, not opts.no_traces) else 0)
-    request = stage(work, opts.cc, run.REPLACEMENT_AMP if opts.replacement_amp else run.NETLIST)
+    request = stage(work, opts.cc, opts.core)
     if opts.command == "run":
         sys.exit(submit(work, request, opts.wait))
     if opts.command == "local":
