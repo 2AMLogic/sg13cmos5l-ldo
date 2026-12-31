@@ -229,9 +229,9 @@ def netlist_name(unit: dict, *, row9_control: str = CORES["c"]) -> str:
     return f"{STEMS[unit['core']]}_css{int(round(unit['css'] * 100))}.spice"
 
 
-def renamed(unit: dict) -> str:
+def renamed(core: str) -> str:
     """The DC deck holds the control and one wrapper; the wrapper gets a second name."""
-    return f"{STEMS[unit['core']]}_renamed.spice"
+    return f"{STEMS[core]}_renamed.spice"
 
 
 def fill(template: str, fields: dict) -> str:
@@ -322,7 +322,7 @@ let iqc = -dc1.i(vinc)[dc1.last] - load_a
 let iqs = -dc1.i(vins)[dc1.last] - wrapped_load_a
 let ssr = dc1.v(xs.ssr)[dc1.last]
 print load_a wrapped_load_a fraction"""
-        fields["SSNL"] = renamed(unit)
+        fields["SSNL"] = renamed(unit["core"])
         # Initial guesses only. The ideal current sinks give Newton a
         # nonregulating solution at the cold heavy-load corner without them.
         fields["OP_SETUP"] = ""
@@ -449,7 +449,7 @@ def stage(work: Path, campaigns: list[str]) -> None:
             raise SystemExit(f"{CORES[core]} is stale: run gen_softstart.py")
         (work / CORES[core]).write_text(committed)
         # The DC deck holds both cores, so the wrapper needs another name there.
-        (work / renamed({"core": core})).write_text(committed.replace(
+        (work / renamed(core)).write_text(committed.replace(
             ".subckt ldo_core_cmos5l ", ".subckt ldo_core_cmos5l_ss "))
         (work / inner_netlist(core)).write_text(inner_break(committed))
     if generators:
