@@ -24,10 +24,16 @@ python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 
 ## First-start replay for issue #30
 
-The repaired core passes all 90 ideal-reference, supply-first, no-load cases.
-The peak is 1.8010 V and the longest settling time is 263.82 µs.
-At 3.63 V the soft-start devices stay within the 3.3 V gate rating.
-[First-start and gate-stress measurements](records/20261231-4f6aab8-first-start/README.md)
+The current circuit (soft-start geometries inside the model range) passes all
+90 ideal-reference, supply-first, no-load cases: peak 1.8070 V, longest
+settling 61.23 µs. A 200 ms disabled hold at 3.63 V stays within 3.3 V (90/90).
+The other gate-stress and comparison sweeps have not been rerun on it.
+[Geometry fix record](records/20261231-geometry-first-start/README.md)
+
+The figures in [the previous record](records/20261231-4f6aab8-first-start/README.md)
+(peak 1.8010 V, settling 263.82 µs) are for a 44 µm `Msscharge`, which
+is outside the PMOS model range. The replay steps below now stage the current
+circuit.
 
 From the repo root, install the pinned PDK and compiled models using the
 [simulation setup](../README.md#from-a-clean-checkout). The local deck runner

@@ -13,7 +13,7 @@ v {xschem version=3.4.7 file_version=1.3
 *
 * Gate rating (DR-0002, 3.3 V with VDD up to 3.63 V):
 *  - Mssclamp holds SSR about one |Vsg| above INN.
-*  - Rsstop/Rssbot give Mssreset a gate of about 0.8 x ENB, not ENB. They
+*  - Rsstop/Rssbot1+2 give Mssreset a gate of about 0.8 x ENB, not ENB. They
 *    draw about 0.23 uA while disabled and nothing while enabled.
 *  - Msscas (gate SSEN) and the long PMOS diode Mssd sit in series between
 *    Msscharge's drain SSX and SSR. Disabled, Msscas is off. Enabled, Mssd
@@ -426,7 +426,7 @@ C {iopin.sym} -400 500 0 0 {name=p5 lab=VSS}
 C {iopin.sym} -400 600 0 0 {name=p6 lab=IBIAS}
 C {ipin.sym} -400 700 0 0 {name=p7 lab=EN}
 T {First-start reference ramp} 2250 30 0 0 0.45 0.45 {}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 2400 200 0 0 {name=Msscharge model=sg13_hv_pmos w=0.5u l=44u ng=1 m=1}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 2400 200 0 0 {name=Msscharge model=sg13_hv_pmos w=0.5u l=10u ng=1 m=1}
 N 2420 110 2420 170 {}
 C {lab_pin.sym} 2420 110 0 0 {name=l49 lab=VDD}
 N 2340 200 2380 200 {}
@@ -449,7 +449,7 @@ N 2640 600 2680 600 {}
 C {lab_pin.sym} 2640 600 0 0 {name=l55 lab=SSEN}
 N 2720 600 2800 600 {}
 C {lab_pin.sym} 2800 600 0 0 {name=l56 lab=VSS}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3000 400 0 0 {name=Mssin model=sg13_hv_pmos w=20u l=1u ng=1 m=1}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3000 400 0 0 {name=Mssin model=sg13_hv_pmos w=20u l=1u ng=2 m=1}
 N 2720 400 2980 400 {}
 N 3020 310 3020 370 {}
 C {lab_pin.sym} 3020 310 0 0 {name=l57 lab=TAIL}
@@ -485,11 +485,16 @@ N 3600 310 3600 370 {}
 C {lab_pin.sym} 3600 310 0 0 {name=l71 lab=ENB}
 N 3600 430 3600 490 {}
 C {lab_pin.sym} 3600 490 0 0 {name=l72 lab=SSEN}
-C {sg13cmos5l_pr/rhigh.sym} 3600 800 0 0 {name=Rssbot model=rhigh body=VSS w=0.5e-6 l=28.81e-6 b=159 m=1}
+C {sg13cmos5l_pr/rhigh.sym} 3600 800 0 0 {name=Rssbot1 model=rhigh body=VSS w=0.5e-6 l=28.81e-6 b=79 m=1}
 N 3600 710 3600 770 {}
 C {lab_pin.sym} 3600 710 0 0 {name=l73 lab=SSEN}
 N 3600 830 3600 890 {}
-C {lab_pin.sym} 3600 890 0 0 {name=l74 lab=VSS}
+C {lab_pin.sym} 3600 890 0 0 {name=l74 lab=SSMID}
+C {sg13cmos5l_pr/rhigh.sym} 3600 1200 0 0 {name=Rssbot2 model=rhigh body=VSS w=0.5e-6 l=28.81e-6 b=79 m=1}
+N 3600 1110 3600 1170 {}
+C {lab_pin.sym} 3600 1110 0 0 {name=l83 lab=SSMID}
+N 3600 1230 3600 1290 {}
+C {lab_pin.sym} 3600 1290 0 0 {name=l84 lab=VSS}
 C {sg13cmos5l_pr/sg13_hv_nmos.sym} 3900 600 0 0 {name=Mssxhold model=sg13_hv_nmos w=0.5u l=10u ng=1 m=1}
 N 3920 510 3920 570 {}
 C {lab_pin.sym} 3920 510 0 0 {name=l75 lab=SSEN}
