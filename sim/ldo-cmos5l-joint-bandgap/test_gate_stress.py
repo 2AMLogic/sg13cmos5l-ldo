@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import gate_settled
 import gate_stress
@@ -81,6 +82,25 @@ class GateSettled(unittest.TestCase):
             self.read(good, "1")
         with self.assertRaisesRegex(ValueError, "nonfinite"):
             self.read(good, good[:-4] + "nan")
+
+    def test_constant_mismatch_draws_are_rejected(self):
+        unit = gate_settled.units()[0]
+        values = dict.fromkeys(gate_settled.NODES, 0.0)
+        # A naive mean of 500 identical charge stresses can round away from
+        # the measured value and produce a spurious nonzero variance.
+        values.update(vin=3.63, ibi=1.20217, ibj=1.20217)
+        samples = " ".join(str(values[node]) for node in gate_settled.NODES)
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            nominal = work / "results" / f"{unit['id']}-nom" / "nominal.txt"
+            mismatch = work / "results" / f"{unit['id']}-mm" / "draws.txt"
+            nominal.parent.mkdir(parents=True)
+            mismatch.parent.mkdir(parents=True)
+            nominal.write_text(f"0 {samples}\n")
+            mismatch.write_text(f"1 {samples}\n" * 500)
+            with patch.object(gate_settled, "units", return_value=[unit]):
+                with self.assertRaisesRegex(ValueError, "zero spread"):
+                    gate_settled.campaign(work, work / "record")
 
     def test_solver_options_survive_reset(self):
         text = gate_settled.deck(gate_settled.units()[0], PDK, mm=True)

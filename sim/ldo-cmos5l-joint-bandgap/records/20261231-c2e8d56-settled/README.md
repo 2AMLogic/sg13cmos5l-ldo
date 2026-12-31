@@ -1,4 +1,4 @@
-# Revised soft-start circuit (c2e8d56): settled mismatch, DC, PSRR, load step
+# Revised soft-start circuit (c2e8d56): settled mismatch and comparison sweeps
 
 **Simulated**, schematic level. This adds to
 [20261231-4f6aab8-first-start](../20261231-4f6aab8-first-start/README.md), which
@@ -47,19 +47,54 @@ Bandgap-fed: 16 of 810 no-load points at or below 50 dB at 1 kHz (worst 48.3 dB)
 | down, joint | 147.3 / 113.1 | 0 / 0 | 4 / 5 |
 | down, ideal | 166.6 / 106.8 | 1 / 0 | 2 / 2 |
 
-**Changes:** one more joint-reference case misses the recovery limit on each
-edge. The rising-edge worst peak grew by about 5 to 6 mV, 4.8 mV under the
-limit. The falling-edge worst peak fell. The recovery misses exist without the
-soft start too.
+At the archived 100 ns timestep, the additional joint-reference rising-edge
+miss is ff/wcs, 125 °C, 3.30 V, 0.33 µF, and 0 Ω ESR. The old core recovered
+in 2.25 µs and the new core failed to recover within the 200 µs hold. With
+both the printed and maximum timestep reduced to 50 ns and then 25 ns, both
+cores missed recovery. The apparent extra rising-edge miss depends on the
+timestep at this operating point.
+[Timestep replay](loadstep-sensitivity.csv)
 
-## Loop gain: full grid not run
+The replay used ngspice 47 and the pinned PDK with the same joint-bench
+`ls-ff-wcs-125c-c0.33u-e0` deck and load-step reducer. The timestep and core
+netlist are the only deck changes. An empty recovery field means the reducer
+found no recovery within the hold.
 
-The row 9 loop-gain grid was submitted to the fleet but got no capacity in the
-time available, and was stopped. **No loop-gain result is claimed for the grid.**
-One local operating point was run on each circuit: ss/wcs, 125 C, VIN 2.97 V,
-no load, 4.7 uF, ESR 0, Cc nominal. Both cross 0 dB at 1.564 kHz with 11.64 deg
-of phase margin (below the 45 deg target, unchanged).
-Traces: [old](loopgain-old.dat.xz), [new](loopgain-new.dat.xz).
+Falling-edge recovery crossings at the archived 100 ns timestep all occur at
+0.33 µF and 0 Ω ESR. The limit is 20 µs.
+
+| Reference | MOS / resistor | Temperature (°C) | Old (µs) | New (µs) |
+|---|---|---:|---:|---:|
+| Joint | tt / wcs | −40 | 34.90 | 9.43 |
+| Joint | ff / wcs | −40 | 31.88 | 5.87 |
+| Joint | ff / wcs | 27 | 5.07 | 20.43 |
+| Joint | sf / wcs | −40 | 17.05 | 27.74 |
+| Joint | fs / typ | −40 | 0.73 | 20.64 |
+| Ideal | tt / wcs | −40 | 7.70 | 25.63 |
+| Ideal | ff / wcs | −40 | 0.28 | 29.27 |
+| Ideal | sf / typ | −40 | 22.50 | 14.65 |
+| Ideal | sf / wcs | −40 | 41.05 | 0.54 |
+
+## Matched return ratio, 7,290 points
+
+Replayed the full row 9 grid with ngspice 47, the pinned PDK and the ideal
+reference. The repository's row 9 deck generator and `matched_return_row`
+reducer retain the 45° phase-margin target, 10 dB gain-margin target and
+the sweep-ceiling rules. All 7,290 revised points have a matching
+[pre-change row](../../../ldo-cmos5l-softstart/records/20261231-125951-41c344c.row9.csv)
+at the same compensation width, MOS and resistor corners, temperature,
+supply, load, output capacitance and ESR.
+[Revised per-point results](loopgain.csv) · [Raw logs, traces and provenance](loopgain.raw.tar.xz)
+
+| Compensation width | Points | Pass | Fail | Unresolved |
+|---|---:|---:|---:|---:|
+| 0.8× | 2,430 | 1,051 | 1,349 | 30 |
+| 1.0× | 2,430 | 1,052 | 1,340 | 38 |
+| 1.2× | 2,430 | 1,085 | 1,320 | 25 |
+
+All 3,173 previously passing points still pass, all 4,009 previous failures
+still fail, and 15 previously unresolved points now pass, five at each
+width. The remaining 93 points are unresolved.
 
 ## Cold holds
 

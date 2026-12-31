@@ -126,13 +126,13 @@ def campaign(work: Path, record: Path) -> bool:
                 worst = {dev: max(s[dev] for s in all_stress) for dev in gate_stress.DEVICES}
                 ssx = [d[NODES.index(f"x{core}.xamp.ssx")] for d in draws]
                 charge = [s["Msscharge"] for s in all_stress]
+                if suffix == "mm" and min(charge) == max(charge):
+                    raise ValueError(f"{path}: zero spread for {label} reference, mismatch is not active")
                 mean = sum(charge) / count
                 sigma = (sum((c - mean) ** 2 for c in charge) / max(1, count - 1)) ** 0.5
                 if suffix == "mm":
                     total += count
                     passed += sum(max(s.values()) <= gate_stress.LIMIT for s in all_stress)
-                    if sigma == 0:
-                        raise ValueError(f"{path}: zero spread, mismatch is not active")
                 rows.append({"case": unit["id"], "reference": label, "mismatch": suffix == "mm",
                              "draws": count, "ssx_min": min(ssx), "Msscharge_mean": mean,
                              "Msscharge_sigma": sigma, **worst,
