@@ -44,6 +44,19 @@ steps miss the 20 µs recovery limit. At 50 mA, 57 of 810 cases miss the
 100 kHz PSRR target. The trial stays in the fixtures. Row 14 and load
 transient recovery on the production circuit remain open.
 
+A [second trial](fixtures/row14-clamped-ac-tuned/ldo_core_cmos5l.spice) reduces
+the AC feedback by narrowing each auxiliary mirror leg from 2.5 to 0.68 µm
+and retuning its capacitor divider. The
+[nominal retuned grid](records/20261231-doctor38-clamped-ac-tuned.row14/20261231-doctor38-clamped-ac-tuned.row14.md)
+again passes all 2,430 points and both intermediate loads. The worst margins
+are 48.23° and 13.16 dB. Stage this version with `--clamped-ac-tuned`.
+
+The [retuned side screen](records/20261231-doctor38-clamped-ac-tuned.row14-side/20261231-doctor38-clamped-ac-tuned.row14-side.md)
+passes all 270 load-step cases at 0.33 µF and stays within the 150 mV peak
+limit across the grid. Recovery still misses in 94 of 810 cases at 1 or
+4.7 µF. The 100 kHz PSRR limit is missed in 45 of 810 full-load cases.
+Width sensitivity was measured for the first trial above.
+
 ## Historical resistive-feedback circuit
 
 The simulations use the pinned SG13CMOS5L PDK, ngspice 47, an ideal

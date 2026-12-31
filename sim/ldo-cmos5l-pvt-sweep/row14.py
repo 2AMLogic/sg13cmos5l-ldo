@@ -61,6 +61,7 @@ MATCHED_LOCAL_OP = (*REPLICA_LOCAL_OP, "ac-damped-miller")
 RESISTIVE_AMP = HERE / "fixtures" / "row14-resistive" / "ldo_core_cmos5l.spice"
 AC_DAMPED_AMP = HERE / "fixtures" / "row14-ac-damped" / "ldo_core_cmos5l.spice"
 CLAMPED_AC_TRIAL = HERE / "fixtures" / "row14-clamped-ac" / "ldo_core_cmos5l.spice"
+CLAMPED_AC_TUNED = HERE / "fixtures" / "row14-clamped-ac-tuned" / "ldo_core_cmos5l.spice"
 #: Regulating DC point: rows 2a's +-2 % window, on VOUT and on FB.
 REGULATION = 0.02
 LOAD_TOL_A = 1e-9
@@ -559,6 +560,8 @@ def main() -> None:
                         help="replay the historical resistive-feedback amplifier")
     design.add_argument("--clamped-ac-trial", dest="core", action="store_const", const=CLAMPED_AC_TRIAL,
                         help="replay the clamped AC-damped amplifier experiment")
+    design.add_argument("--clamped-ac-tuned", dest="core", action="store_const", const=CLAMPED_AC_TUNED,
+                        help="replay the trial with reduced AC feedback")
     ap.set_defaults(core=run.NETLIST)
     ap.add_argument("--no-traces", action="store_true", help="do not archive the traces")
     opts = ap.parse_args()

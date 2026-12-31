@@ -353,6 +353,8 @@ def main() -> None:
                         help="compare against the historical resistive-feedback amplifier")
     design.add_argument("--clamped-ac-trial", dest="core", action="store_const", const=row14.CLAMPED_AC_TRIAL,
                         help="compare against the clamped AC-damped amplifier experiment")
+    design.add_argument("--clamped-ac-tuned", dest="core", action="store_const", const=row14.CLAMPED_AC_TUNED,
+                        help="compare against the trial with reduced AC feedback")
     ap.set_defaults(core=run.NETLIST)
     ap.add_argument("--check-reviewed-rows", action="store_true",
                     help="on reduction, fail if the new circuit misses a row 7, 8, 10 or 11 limit")
