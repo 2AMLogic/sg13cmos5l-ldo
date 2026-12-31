@@ -21,7 +21,41 @@ python3 run.py submit /tmp/joint                 # all benches, batch fleet
 python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 ```
 
-## Result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
+## First-start replay for issue #30
+
+The repaired core passes all 90 ideal-reference, supply-first, no-load cases.
+The peak is 1.8014926 V and the longest settling time is 247.77 µs.
+The record includes the corner log, limiting waveforms and design revision.
+[First-start measurements](records/20261231-2f6fa25-first-start/README.md)
+
+From the repo root, install the pinned PDK and compiled models using the
+[simulation setup](../README.md#from-a-clean-checkout). The local deck runner
+is KLT at the commit in [layout/toolchain.json](../../layout/toolchain.json).
+Install KLT in a fresh Python environment with `uv`.
+
+```bash
+uv venv sim/build/klt-env
+uv pip install --python sim/build/klt-env/bin/python \
+  'git+https://github.com/2AMLogic/klayout-tools@a14b44f112950352b0c3ee8b27615917e21b952c'
+export PATH="$PWD/sim/build/klt-env/bin:$PATH"
+```
+
+Use a fresh work directory for each run. These commands stage the historical
+decks, simulate all 90 locally, and write the per-case CSV and compressed
+ngspice traces under `sim/build/first-start/record/`.
+
+```bash
+source sim/env.sh
+python3 sim/ldo-cmos5l-joint-bandgap/run.py stage sim/build/first-start first-start
+mkdir sim/build/first-start/results
+klt sim sim/build/first-start/startup0.request.json --backend local-parallel \
+  --max-workers 6 -o sim/build/first-start/results --format json \
+  > sim/build/first-start/results/report.json
+python3 sim/ldo-cmos5l-joint-bandgap/first_start.py sim/build/first-start \
+  sim/build/first-start/record
+```
+
+## Historical result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
 
 Against the draft limits in the repo README. Simulated.
 

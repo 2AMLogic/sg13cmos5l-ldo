@@ -14,7 +14,7 @@ Imported from `2AMLogic/sg13g2-ldo`
 The long schematic headers are the source's and describe the 0.90 V circuit
 where they mention the divider.
 
-Regenerate both netlists from the repo root:
+Run the following from the repo root to regenerate both netlists.
 
 ```bash
 export PDK_ROOT=... PDK=ihp-sg13cmos5l
