@@ -1,6 +1,6 @@
 """Reduce a campaign's raw outputs (``run.py grid``) to CSVs and a summary.
 
-Loop-gain and PSRR traces are read by the parsers migrated with the benches
+Loop-gain and PSRR traces are scored by the metrics migrated with the benches
 (``ac_metrics.py``). Every limit below is the DRAFT table in the repo README;
 nothing is ratified. A miss is reported as a miss.
 """
@@ -16,7 +16,8 @@ import tarfile
 from pathlib import Path
 
 import run
-from ac_metrics import classify_margins, loopgain_metrics, psrr_metrics
+from ac_metrics import classify_margins as classify_margins  # used by the soft-start reducer
+from ac_metrics import classify_margins_rows, loopgain_metrics, psrr_metrics
 from dc_metrics import read_wrdata
 
 VOUT, BAND = 1.8, 0.02
@@ -70,9 +71,11 @@ def lg_rows(unit, out: Path) -> list[dict]:
     for n in range(3):
         for m in range(3):
             path = out / f"loopgain_l{n}_c{m}.dat"
-            basic, full = loopgain_metrics(path), classify_margins(path)
-            if basic is None or len(read_wrdata(path, 4)) != 201:
+            trace = read_wrdata(path, 4)
+            if len(trace) != 201:
                 raise ValueError(f"{path}: incomplete trace")
+            basic = loopgain_metrics(trace)
+            full = classify_margins_rows(trace)
             pm, gm = full["pm"]["value_deg"], full["gm"]["value_db"]
             miss = (pm is not None and pm < PM_MIN) or (gm is not None and gm < GM_MIN) \
                 or pm is None
@@ -96,11 +99,12 @@ def psrr_rows(unit, out: Path) -> list[dict]:
     for n in range(3):
         for m in range(3):
             path = out / f"psrr_l{n}_c{m}.dat"
-            if len(read_wrdata(path, 2)) != 161:
+            trace = read_wrdata(path, 2)
+            if len(trace) != 161:
                 raise ValueError(f"{path}: incomplete trace")
             rows.append({
                 **{k: unit[k] for k in ("core", "mos", "res", "temp", "vin", "esr")},
-                "load": LOAD_NAME[n], "cout": COUT_NAME[m], **psrr_metrics(path)})
+                "load": LOAD_NAME[n], "cout": COUT_NAME[m], **psrr_metrics(trace)})
     return rows
 
 
