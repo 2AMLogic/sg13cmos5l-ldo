@@ -25,9 +25,9 @@ python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 ## First-start replay for issue #30
 
 The repaired core passes all 90 ideal-reference, supply-first, no-load cases.
-The peak is 1.8013657 V and the longest settling time is 253.48 µs.
+The peak is 1.8010827 V and the longest settling time is 253.06 µs.
 At 3.63 V the soft-start devices stay within the 3.3 V gate rating.
-[First-start and gate-stress measurements](records/20261231-74b11cc-first-start/README.md)
+[First-start and gate-stress measurements](records/20261231-82a721b-first-start/README.md)
 
 From the repo root, install the pinned PDK and compiled models using the
 [simulation setup](../README.md#from-a-clean-checkout). The local deck runner
@@ -60,7 +60,10 @@ python3 sim/ldo-cmos5l-joint-bandgap/first_start.py sim/build/first-start \
 
 The gate-stress sweep stages with `gate_stress.py stage <work> [--hold]` into
 an empty directory, runs the same `klt sim` command on the request there, and
-grades with `gate_stress.py reduce <work> <record> [--hold]`.
+grades with `gate_stress.py reduce <work> <record> [--hold]`. `--long` in place
+of `--hold` holds the cold and room-temperature corners for 100 s.
+`gate_settled.py stage <work>` and `gate_settled.py reduce <work> <record>` do
+the same for the DC settled state with mismatch draws.
 
 ## Historical result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
 
