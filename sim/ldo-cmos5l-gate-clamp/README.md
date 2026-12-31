@@ -61,20 +61,21 @@ python3 "$C" stage "$scratch/full" dc en step cc base
 python3 "$C" submit "$scratch/full" dc en step cc base --local --workers 16
 python3 "$C" reduce "$scratch/full" "$record_id" dc en step cc base
 
-python3 "$C" select "$scratch/full" en step cc base
-python3 "$C" stage "$scratch/conv" conv
+python3 "$C" select "$scratch/full" en step cc base --selection "$scratch/conv.json"
+python3 "$C" stage "$scratch/conv" conv --selection "$scratch/conv.json"
 python3 "$C" submit "$scratch/conv" conv --local --workers 16
 python3 "$C" conv-record "$scratch/conv" "$record_id" "$scratch/full:en,step,cc,base"
 
-python3 "$C" select-refine "$scratch/conv" "$scratch/full:en,step,cc,base"
-python3 "$C" stage "$scratch/refine" refine
+python3 "$C" select-refine "$scratch/conv" "$scratch/full:en,step,cc,base" --selection "$scratch/refine.json"
+python3 "$C" stage "$scratch/refine" refine --selection "$scratch/refine.json"
 python3 "$C" submit "$scratch/refine" refine --local --workers 16
 python3 "$C" refine-record "$scratch/refine" "$record_id" "$scratch/conv:conv" \
   --bound-work "$scratch/bounds" --workers 16
 
 # Original-step waveforms of the worst peak in each state.
-python3 "$C" select-winners "sim/ldo-cmos5l-gate-clamp/records/$record_id.dc-en-step-cc-base.summary.md"
-python3 "$C" stage "$scratch/winners" winners
+python3 "$C" select-winners "sim/ldo-cmos5l-gate-clamp/records/$record_id.dc-en-step-cc-base.summary.md" \
+  --selection "$scratch/winners.json"
+python3 "$C" stage "$scratch/winners" winners --selection "$scratch/winners.json"
 python3 "$C" submit "$scratch/winners" winners --local --workers 8
 python3 "$C" winners-record "$scratch/winners" "$record_id"
 
@@ -85,12 +86,14 @@ python3 "$P" compare "$scratch/psrr"
 python3 sim/ldo-cmos5l-gate-clamp/dropout.py "$scratch/psrr" "$scratch/dropout.csv"
 ```
 
-`select`, `select-refine` and `select-winners` write `conv_select.json`,
-`refine_select.json` and `winners_select.json` here. `stage` copies the
-selection, with the peaks it was chosen from, into the staged directory and
-covers it with the run manifest. Reduction reads only that copy, so a later
-selection cannot change what an earlier run is checked against. A `--done`
-retry reuses the selection of the earlier directory.
+`select`, `select-refine` and `select-winners` write the file named by
+`--selection` and refuse to replace one. `stage` takes `conv`, `refine` and
+`winners` units only from the file it is given, so another run in the same
+checkout cannot change them. It copies the selection, with the peaks it was
+chosen from, into the staged directory under the run manifest, and reduction
+reads only that copy. A `--done` retry reuses the earlier directory's selection.
+The selections behind the `20261231-1711` and `-1825` records are kept as
+`records/*-selection.json`.
 
 If the fleet leaves units without a result, stage only those into a new
 directory and give every command both, comma separated:

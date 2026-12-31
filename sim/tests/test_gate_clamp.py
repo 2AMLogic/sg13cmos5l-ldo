@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
@@ -162,6 +163,30 @@ print tend
                 (work / c.SELECTION).write_text(json.dumps({"refine": second}))
                 with self.assertRaisesRegex(SystemExit, "changed since stage"):
                     c.collect([work], ["refine"])
+
+    def test_interleaved_selections_before_staging_keep_their_own_units(self):
+        c = self.campaign
+        full = [dict(u, prior_peaks_v={}) for u in c.units("step")[:3]]
+        baseline = [dict(u, prior_peaks_v={}) for u in c.units("base")[:1]]
+        pdk = SimpleNamespace(version="pin", osdi=[], model_closure=lambda: [], file_hashes=lambda: {})
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            c.pdk_mod, "find_pdk", return_value=pdk
+        ), mock.patch.object(c.toolchain, "load_pins", return_value={"pdk_version": "pin"}):
+            root = Path(tmp)
+            c.write_selection(root / "full.json", "winners", full)
+            # A second run selects before the first one stages.
+            with self.assertRaisesRegex(SystemExit, "its own file"):
+                c.write_selection(root / "full.json", "winners", baseline)
+            c.write_selection(root / "baseline.json", "winners", baseline)
+            for name, chosen in (("full", full), ("baseline", baseline)):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    c.stage(root / name, ["winners"], selection_files=[root / f"{name}.json"])
+                wanted, _, _, _, _ = c.collect([root / name], ["winners"])
+                self.assertEqual([u["of"] for u in wanted], [u["id"] for u in chosen])
+            with self.assertRaisesRegex(SystemExit, "--selection"):
+                c.stage(root / "unnamed", ["winners"])
+            with self.assertRaisesRegex(SystemExit, "does not take"):
+                c.stage(root / "wrong", ["conv"], selection_files=[root / "full.json"])
 
     def test_state_winners_come_from_the_record_and_keep_the_original_step(self):
         c = self.campaign

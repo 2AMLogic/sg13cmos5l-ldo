@@ -5,14 +5,16 @@
     campaign.py probe  <work> <unit-id>        # one staged unit, local ngspice
     campaign.py submit <work> <campaign ...>   # staged requests to the batch fleet
     campaign.py reduce <work> <record-id> <campaign ...>
-    campaign.py select <work> <campaign ...>   # worst units -> conv_select.json
+    campaign.py select <work> <campaign ...> --selection F   # worst units -> F (conv)
+    campaign.py select-refine <conv-work> <work>:<campaign,...> ... --selection F
     campaign.py conv-record <conv-work> <record-id> <work>:<campaign,...> ...
-    campaign.py select-winners <summary.md>    # state winners -> winners_select.json
+    campaign.py select-winners <summary.md> --selection F    # state winners -> F
     campaign.py winners-record <work> <record-id>
 
-``conv``, ``refine`` and ``winners`` take their units from a selection file at
-stage time. The staged directory keeps that selection, and reduction reads only
-the staged copy.
+``conv``, ``refine`` and ``winners`` take their units from the selection file
+named by ``stage --selection``. A selector writes a new file and never replaces
+one, so runs in the same checkout cannot take each other's units. The staged
+directory keeps the selection, and reduction reads only the staged copy.
 
 Staging, submission and receipts are the soft-start bench's (../ldo-cmos5l-softstart).
 """
@@ -92,9 +94,8 @@ TRTOL = {
     "en-en-fs-wcs--40c-363-i50-c330-e0": 3,
 }
 CAMPAIGNS = ("dc", "en", "step", "cc", "base", "conv", "refine", "winners")
-#: Campaigns whose units come from an earlier reduction, and where select puts them.
-SELECTIONS = {"conv": "conv_select.json", "refine": "refine_select.json",
-              "winners": "winners_select.json"}
+#: Campaigns whose units come from an earlier reduction.
+SELECTIONS = ("conv", "refine", "winners")
 #: The staged copy, covered by the run manifest.
 SELECTION = "selection.json"
 
@@ -281,19 +282,47 @@ def staged_selections(works: list[Path], campaigns: list[str]) -> dict[str, list
     return out
 
 
+def write_selection(path: Path, campaign: str, chosen: list[dict]) -> None:
+    """Write a new selection file. An existing one is never replaced."""
+    try:
+        with open(path, "x") as f:
+            f.write(json.dumps({"campaign": campaign, "units": chosen}, indent=1) + "\n")
+    except FileExistsError:
+        raise SystemExit(f"{path} exists: give every selection its own file")
+
+
+def read_selections(paths: list[Path], campaigns: list[str]) -> dict[str, list[dict]]:
+    """Exactly one named file for each campaign that takes a selection."""
+    out = {}
+    for path in paths:
+        stored = json.loads(path.read_text())
+        campaign = stored["campaign"]
+        if campaign not in campaigns or campaign not in SELECTIONS:
+            raise SystemExit(f"{path}: a {campaign} selection, which this stage does not take")
+        if campaign in out:
+            raise SystemExit(f"two {campaign} selections given")
+        out[campaign] = stored["units"]
+    missing = [c for c in campaigns if c in SELECTIONS and c not in out]
+    if missing:
+        raise SystemExit(f"{', '.join(missing)}: name the selection with --selection")
+    return out
+
+
 def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = ss.CHUNK,
-          vins: tuple[float, ...] = VINS, netlist: Path = NETLIST) -> None:
+          vins: tuple[float, ...] = VINS, netlist: Path = NETLIST,
+          selection_files: list[Path] = ()) -> None:
     """``done``: earlier staged directories; units with a result there are left out."""
     skip = set()
     if done:
+        if selection_files:
+            raise SystemExit("--done reuses the earlier selection; drop --selection")
         selections = staged_selections(done, campaigns)
         if provenance(done)["netlist_sha256"] != ss.sha256(netlist):
             raise SystemExit("--done uses a different netlist")
         _, rows, _, _, _ = collect(done, campaigns)
         skip = {row["id"] for row in rows}
     else:
-        selections = {c: json.loads((HERE / SELECTIONS[c]).read_text())
-                      for c in campaigns if c in SELECTIONS}
+        selections = read_selections(selection_files, campaigns)
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"{work} is not empty: a staged run is never overwritten")
     work.mkdir(parents=True, exist_ok=True)
@@ -796,6 +825,55 @@ def winners_record(works: list[Path], record: str) -> int:
     return int(bool(bad) or failed > 0)
 
 
+def replace_rows(work: Path, record: str, table: Path, uid: str) -> int:
+    """Publish one probed unit's rows in place of its rows in a committed table."""
+    _, staged = ss.verify(work)
+    deck = f"{uid}.spice"
+    out = work / "out/local" / uid / "stdout.log"
+    campaign = uid.split("-")[0]
+    unit = next(u for u in units(campaign) if u["id"] == uid)
+    if deck not in staged:
+        raise SystemExit(f"{deck} is not in the staged run")
+    new = rows_for(unit, parse(out.read_text(errors="replace")))
+    with gzip.open(table, "rt", newline="") as f:
+        rows = list(csv.DictReader(f))
+    old = {r["state"]: r for r in rows if r["id"] == uid}
+    if set(old) != {r["state"] for r in new}:
+        raise SystemExit(f"{table}: {uid} does not have the same states")
+    summary = table.with_name(table.name.replace(".csv.gz", ".summary.md"))
+    source = provenance([work])
+    if f"`{source['netlist_sha256']}`" not in summary.read_text():
+        raise SystemExit(f"{summary}: a different netlist")
+    with open(RECORDS / f"{record}.replaced.csv", "x", newline="") as f:
+        writer = csv.DictWriter(f, COLUMNS, lineterminator="\n", restval="")
+        writer.writeheader()
+        writer.writerows(new)
+    merged = [r for r in rows if r["id"] != uid] + new
+    md = [f"# Gate-clamp record {record}: replacement rows", "",
+          f"`{uid}` rerun with its current deck (solver settings are in `TRTOL`,",
+          f"`campaign.py`). These rows supersede its rows in `{table.name}`.", "",
+          f"- netlist sha256: `{source['netlist_sha256']}`", f"- PDK: `{source['pdk_version']}`",
+          f"- deck sha256: `{ss.sha256(work / deck)}`",
+          f"- log sha256: `{ss.sha256(out)}`, local ngspice {local_ngspice_major()}",
+          *(f"- `{p.name}` sha256: `{ss.sha256(p)}`" for p in sorted((work / 'osdi').glob('*.osdi'))),
+          f"- rows: [`{record}.replaced.csv`]({record}.replaced.csv)", "",
+          "| State | Old peak (V) | New peak (V) | State worst, old table (V) | State worst, corrected (V) |",
+          "|---|---|---|---|---|"]
+    def worst(group, state):
+        return max(float(r["peak_vsg_v"]) for r in group
+                   if r["state"] == state and not r["id"].startswith("base-control-"))
+    for r in new:
+        state = r["state"]
+        md.append(f"| {state} | {float(old[state]['peak_vsg_v']):.6f} | {r['peak_vsg_v']:.6f} | "
+                  f"{worst(rows, state):.6f} | {worst(merged, state):.6f} |")
+    failed = sum(r["verdict"] == "fail" for r in new)
+    md += ["", f"Replacement rows failed: {failed} of {len(new)}."]
+    with open(RECORDS / f"{record}.replaced.summary.md", "x") as f:
+        f.write("\n".join(md) + "\n")
+    print("\n".join(md))
+    return int(failed > 0)
+
+
 def parse_works(args: list[str]) -> list[tuple[list[Path], list[str]]]:
     return [([Path(p).resolve() for p in a.split(":")[0].split(",")], a.split(":")[1].split(","))
             for a in args]
@@ -806,11 +884,13 @@ def main() -> None:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=("stage", "probe", "submit", "reduce", "select", "conv-record",
                                        "select-refine", "refine-record", "select-winners",
-                                       "winners-record"))
+                                       "winners-record", "replace-rows"))
     ap.add_argument("work", type=Path)
     ap.add_argument("args", nargs="*")
     ap.add_argument("--bound-work", type=Path, help="refine-record: fresh directory for phase and finer-step runs")
     ap.add_argument("--local", action="store_true", help="submit: run on this host")
+    ap.add_argument("--selection", type=Path, action="append", default=[],
+                    help="select*: new file to write; stage: file to take conv/refine/winners units from")
     ap.add_argument("--done", default="", help="stage: skip units with a valid result in these directories")
     ap.add_argument("--vin", default="", help="stage: only these supplies, comma separated")
     ap.add_argument("--netlist", type=Path, default=NETLIST, help="stage: override the core for comparison")
@@ -818,11 +898,14 @@ def main() -> None:
     ap.add_argument("--chunk", type=int, default=ss.CHUNK, help="stage: units per fleet job")
     ap.add_argument("--wait", type=int, default=600, help="seconds to wait for fleet capacity")
     opts = ap.parse_args()
+    if opts.command in ("select", "select-refine", "select-winners") and len(opts.selection) != 1:
+        ap.error(f"{opts.command} needs one --selection file to write")
     works = [Path(p).resolve() for p in str(opts.work).split(",")]
     work = works[0]
     if opts.command == "stage":
         stage(work, opts.args, [Path(p).resolve() for p in opts.done.split(",") if p], opts.chunk,
-              tuple(float(v) for v in opts.vin.split(",") if v) or VINS, opts.netlist)
+              tuple(float(v) for v in opts.vin.split(",") if v) or VINS, opts.netlist,
+              opts.selection)
     elif opts.command == "probe":
         sys.exit(ss.probe(work, opts.args[0]))
     elif opts.command == "submit":
@@ -834,21 +917,24 @@ def main() -> None:
     elif opts.command == "reduce":
         sys.exit(reduce(works, opts.args[0], opts.args[1:]))
     elif opts.command == "select":
-        # select <work> <campaign ...>: write conv_select.json from a reduction.
+        # select <work> <campaign ...>: conv units from a reduction.
         chosen = select_conv(works, opts.args)
-        (HERE / "conv_select.json").write_text(json.dumps(chosen, indent=1) + "\n")
+        write_selection(opts.selection[0], "conv", chosen)
         print(len(chosen), "units selected")
     elif opts.command == "select-winners":
-        # select-winners <summary.md>: write winners_select.json from a committed record.
+        # select-winners <summary.md>: units from a committed record.
         chosen = select_winners(work)
-        (HERE / "winners_select.json").write_text(json.dumps(chosen, indent=1) + "\n")
+        write_selection(opts.selection[0], "winners", chosen)
         print(len(chosen), "units selected")
+    elif opts.command == "replace-rows":
+        # replace-rows <work> <record-id> <table.csv.gz> <unit-id>, after probe
+        sys.exit(replace_rows(work, opts.args[0], Path(opts.args[1]).resolve(), opts.args[2]))
     elif opts.command == "winners-record":
         sys.exit(winners_record(works, opts.args[0]))
     elif opts.command == "select-refine":
-        # select-refine <conv-work> <work>:<campaign,...> ...: write refine_select.json.
+        # select-refine <conv-work> <work>:<campaign,...> ...
         chosen = select_refine(works, parse_works(opts.args))
-        (HERE / "refine_select.json").write_text(json.dumps(chosen, indent=1) + "\n")
+        write_selection(opts.selection[0], "refine", chosen)
         print(len(chosen), "units selected")
     else:
         # conv-record <conv-work> <record-id> <work>:<campaign,...> ...
