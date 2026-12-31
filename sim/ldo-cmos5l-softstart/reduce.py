@@ -94,7 +94,8 @@ def found_units(work: Path, manifest: str, staged: dict[str, str], local: bool =
     for directory, data, members, digest in member_reports(work, manifest, staged, local):
         env = data.get("environment")
         if local:
-            jobs.add(f"{directory.name} (KLT {env.get('klt_version')}, ngspice {env.get('engine_version')}, "
+            runner = f"KLT {env['klt_version']}" if "klt_version" in env else "local runner"
+            jobs.add(f"{directory.name} ({runner}, ngspice {env.get('engine_version')}, "
                      f"report sha256 {digest})")
         remote = env.get("remote") if isinstance(env, dict) else None
         fleet = remote.get("fleet") if isinstance(remote, dict) else None

@@ -50,6 +50,8 @@ LOW_FREQ_TOL = 0.01          # |T - Tv| / |Tv| at low frequency
 PSRR_BAR = 50.0              # PM / GM bars: ac_metrics (DR-0014)
 
 RZ_LINE = "XRz MZ G1 VSS rhigh w=1e-6 l=28.81e-6 m=1 b=39 mm_ok=1"
+#: The screen (DR-0003) ran on the core before the gate clamp of issue #31.
+NETLIST = Path(__file__).resolve().parents[1] / "ldo-cmos5l-softstart/fixtures/dr0011/ldo_core_cmos5l.spice"
 MN3_LINE = "XMn3 OUT G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1"
 
 # Load-current sense: a PMOS with the pass device's gate and source.
@@ -85,7 +87,7 @@ def candidates(screen: str) -> dict[str, dict]:
 
 
 def candidate_netlist(spec: dict, cc: float, inner: bool) -> str:
-    text = run.NETLIST.read_text()
+    text = NETLIST.read_text()
     if text.count(RZ_LINE) != 1 or text.count(MN3_LINE) != 1:
         raise SystemExit("core netlist changed: XRz / XMn3 line not found")
     rz, node = [], "MZ"
@@ -122,7 +124,7 @@ def complex_wrdata(name: str, vectors: dict[str, str]) -> list[str]:
 def render(spec: dict, point: str, cc: float, bench: str, netlist: str, pdk) -> tuple[str, list[str]]:
     mos, temp, res, load, cout, esr = POINTS[point]
     inner = bench == "inner"
-    body = run.core_body(run.NETLIST).splitlines()
+    body = run.core_body(NETLIST).splitlines()
     at = body.index("Vbreak FB FBAMP 0 ac 1")
     if inner:
         # Outer loop: closed at DC (inductor), amplifier input AC-grounded.
