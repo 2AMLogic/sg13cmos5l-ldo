@@ -9,10 +9,10 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(committed, gen_softstart.generate())
 
     def test_core_devices_are_unchanged(self):
-        """Every card of the committed core survives; only Xamp is rewired."""
-        design = gen_softstart.NETLIST.read_text()
+        """Every device card of the original core survives except Xamp."""
+        fixture = gen_softstart.NETLIST.read_text()
         wrapped = gen_softstart.generate()
-        for line in design.splitlines():
+        for line in fixture.splitlines():
             if line.startswith("X") and not line.startswith("Xamp"):
                 self.assertIn(line + "\n", wrapped)
         self.assertEqual(wrapped.count("XMinss N1 INSS TAIL TAIL "), 1)

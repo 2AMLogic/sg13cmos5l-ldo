@@ -1,8 +1,9 @@
 v {xschem version=3.4.7 file_version=1.3
 * CHANGED IN 2AMLogic/sg13cmos5l-ldo (issue #3, spec/decision-records/DR-0001):
-* the feedback divider is now three identical rhigh units, Rtop over
+* the feedback divider uses three identical rhigh units, Rtop over
 * Rbot1 + Rbot2 in series, so FB = VOUT * 2/3 and a 1.2 V reference
-* gives VOUT = 1.8 V. Everything below that says equal legs, FB = VOUT/2,
+* gives VOUT = 1.8 V. Issue #29 shortens all three stripe lengths to 10 um
+* for more divider current at zero external load. Everything below that says equal legs, FB = VOUT/2,
 * 0.9 V or l=25.43e-6 describes the inherited circuit. The text below is
 * kept as imported; its spec/ and sim/ paths are in sg13g2-ldo.
 *
@@ -262,17 +263,17 @@ N 380 200 320 200 {}
 C {lab_pin.sym} 320 200 0 0 {name=l3 lab=EAOUT}
 N 420 200 490 200 {}
 C {lab_pin.sym} 490 200 0 0 {name=l4 lab=VIN}
-C {sg13cmos5l_pr/rhigh.sym} 900 300 0 0 {name=Rtop model=rhigh body=VSS w=1e-6 l=16.595e-6 b=7 m=1}
+C {sg13cmos5l_pr/rhigh.sym} 900 300 0 0 {name=Rtop model=rhigh body=VSS w=1e-6 l=10e-6 b=7 m=1}
 N 900 270 900 210 {}
 C {lab_pin.sym} 900 210 0 0 {name=l5 lab=VOUT}
 N 900 330 900 390 {}
 C {lab_pin.sym} 900 390 0 0 {name=l6 lab=FB}
-C {sg13cmos5l_pr/rhigh.sym} 900 600 0 0 {name=Rbot1 model=rhigh body=VSS w=1e-6 l=16.595e-6 b=7 m=1}
+C {sg13cmos5l_pr/rhigh.sym} 900 600 0 0 {name=Rbot1 model=rhigh body=VSS w=1e-6 l=10e-6 b=7 m=1}
 N 900 570 900 510 {}
 C {lab_pin.sym} 900 510 0 0 {name=l7 lab=FB}
 N 900 630 900 690 {}
 C {lab_pin.sym} 900 690 0 0 {name=l8 lab=FBM}
-C {sg13cmos5l_pr/rhigh.sym} 900 900 0 0 {name=Rbot2 model=rhigh body=VSS w=1e-6 l=16.595e-6 b=7 m=1}
+C {sg13cmos5l_pr/rhigh.sym} 900 900 0 0 {name=Rbot2 model=rhigh body=VSS w=1e-6 l=10e-6 b=7 m=1}
 N 900 870 900 810 {}
 C {lab_pin.sym} 900 810 0 0 {name=l24 lab=FBM}
 N 900 930 900 990 {}

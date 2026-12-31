@@ -24,6 +24,9 @@ python3 run.py grid corners --wait 600 --out /tmp/ldo-grid  # DC, loop gain, inp
 python3 run.py reduce /tmp/ldo-grid <record-id>     # write records/<record-id>.*
 ```
 
+For row 9, the [matched PSRR and loop-gain campaign](../ldo-cmos5l-softstart/README.md#regulator-only-psrr-row-9)
+measures the bare core at the same verified operating points across the three supplies and compensation widths.
+
 ## Load-following zero (issue #4)
 
 `zero_track.py` screens test-only copies of the core at `sg13g2-ldo` DR-0015's

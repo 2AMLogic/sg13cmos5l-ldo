@@ -1,22 +1,36 @@
 # ldo-cmos5l-softstart
 
-Six test-only soft starts around the unmodified 1.2 V core (issue #5,
+Seven test-only soft starts around the original 1.2 V core (issue #5,
 [DR-0004](../../spec/decision-records/DR-0004-soft-start.md) and
 [DR-0005](../../spec/decision-records/DR-0005-soft-start-slow-bias-kick.md)).
-`design/` is not changed. Every figure is **simulated**, at schematic level.
+Every figure is **simulated**, at schematic level.
 
 | Path | What |
 |---|---|
-| `gen_softstart.py`, `softstart_core.spice` | Candidate 1: committed core plus one amplifier input and six devices |
+| `fixtures/dr0011/ldo_core_cmos5l.spice` | Original bare core used to evaluate candidates 1–7 |
+| `gen_softstart.py`, `softstart_core.spice` | Candidate 1: fixture core plus one amplifier input and six devices |
 | `softstart2_core.spice` | Candidate 2: candidate 1 with a slow-start bias and an enable kick (nine devices) |
 | `softstart3_core.spice` | Candidate 3: candidate 2 with a load-following compensation zero (four devices, [DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)) |
 | `softstart4_core.spice` | Candidate 4: candidate 3 with a larger enable kick `XCk` ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md)) |
 | `softstart5_core.spice` | Candidate 5 uses an NMOS-only reset and a smaller ramp capacitor ([DR-0009](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)) |
 | `softstart6_core.spice` | Candidate 6 buffers the shutdown clamps and switches the kick capacitor to the residual output voltage ([DR-0010](../../spec/decision-records/DR-0010-soft-start-output-kick.md)) |
+| `softstart7_core.spice` | Candidate 7 limits the kick, drains off-state leakage and retunes the enabled loop ([DR-0011](../../spec/decision-records/DR-0011-soft-start-limited-kick.md)) |
 | `LIMITS.md` | Pass limits, committed before the candidate was simulated |
 | `run.py`, `testbench/`, `reduce.py` | Decks, fleet submission, records |
 | `startup_eval.py` | The source's startup evaluator, changed to grade each window through the falling EN crossing (DR-0009) |
 | `records/` | Append-only results |
+
+The candidate generators and matched soft-start controls all use the
+[DR-0011 bare-core fixture](fixtures/dr0011/ldo_core_cmos5l.spice), an exact
+copy of `design/sg13cmos5l/netlist/ldo_core_cmos5l.spice` at
+`45e89d0831a7d59d5a783ade1b685dfe9588b0de`. Its SHA-256 is
+`d9301d125a82206ca598f0661fd0188ca2c62e1fa9ca950d22c3a6ea12d2b7bd`.
+Regenerating candidates 1–7 reproduces their historical circuit files,
+including the qualified candidate 7
+(`5b86f752093f5db16355bdd389502f108e965b7e1f030cf828deb881ba437ad2`).
+The row 9 campaign uses the evolving design netlist. A future integration
+of soft start with the resized divider and compensation capacitor requires
+its own candidate identity and qualification.
 
 ```bash
 source sim/env.sh
@@ -46,6 +60,54 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
 
 `dc` (settled current and output error) and `lg` (loop gain, reusing
 `ldo-cmos5l-pvt-sweep`'s bench) stand alone.
+
+## Regulator-only PSRR (row 9)
+
+The `row9` campaign uses the current bare design core in the matched divider-return
+bench. Standalone runs retain the recorded `control.spice` filename.
+Mixed stages use `row9_control.spice` for nominal row 9 and `control.spice`
+for the historical soft-start control. At each operating point the bench
+measures two loop injections, sets both injections to zero, then applies
+1 V AC at VIN with EN tied to VIN. VREF is
+an ideal, AC-quiet 1.200 V source and IBIAS is a 2 µA sink. The load is a
+1 S controlled current source driven by a DC voltage. At 0 mA the divider
+draws the entire preload. The reducer compares the load and VOUT of all three
+AC operating points with the completed DC load sweep. It requires VOUT in
+1.764–1.836 V and agreement within 1 mV.
+
+Each compensation width (136, 170 and 204 µm, at 24 µm length) has 2,430
+points covering 5 MOS corners × 3 resistor corners × −40/27/125 °C ×
+2.97/3.30/3.63 V × 0/1/50 mA × 0.33/1/4.7 µF × 0/0.5 Ω ESR. Sweeping
+the drawn width varies the modeled MoM capacitance. At 27 °C the three
+isolated devices measure 3.489, 4.384 and 5.256 pF respectively at 1 kHz
+with MINUS grounded (susceptance at PLUS divided by 2πf). The CSV grades
+`−20 log10 |VOUT/VIN|` at 1 and 100 kHz before display rounding. The two
+return-ratio injections include loading on both sides of the break. The
+201-point trace runs from 1 Hz to 10 GHz. The reducer uses every crossing
+and requires a bounded ceiling to certify the margins. Each PSRR result
+carries the margin verdict, Nyquist class and in-band crossing count.
+[DR-0002 stability rules](../../spec/decision-records/DR-0002-target-spec.md#stability-keep-the-full-window)
+
+From the repository root, install the pinned PDK and its four OSDI models
+as described in the [simulation setup](../README.md#from-a-clean-checkout).
+Use ngspice 47 with OSDI and KLT at the commit in
+[`layout/toolchain.json`](../../layout/toolchain.json). To replay locally
+with a fresh working directory and record ID, run
+
+```bash
+source sim/env.sh
+cd sim/ldo-cmos5l-softstart
+record="$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)-row9"
+work="../build/$record"
+python3 run.py stage "$work" row9
+python3 run.py submit "$work" row9 --local
+python3 run.py reduce "$work" "$record" row9 --local
+```
+
+The summary gives the worst corner at each frequency and counts the failed
+and unresolved margin cases separately. The CSV retains simulator precision.
+The raw archive contains the staged core variants, model and input hashes,
+simulation logs and loop-gain traces for every operating point.
 
 ## Reproduce point 6 and the settled comparison
 

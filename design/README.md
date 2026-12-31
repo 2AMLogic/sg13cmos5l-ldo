@@ -5,7 +5,7 @@ Schematics (xschem), SG13CMOS5L, 3.3 V devices only.
 | Path | What |
 |---|---|
 | `sg13cmos5l/ldo_core_cmos5l.sch` | Pass device, divider, enable devices. 1.2 V reference, 1.8 V out |
-| `sg13cmos5l/ldo_erramp_cmos5l.sch` | Error amplifier, unchanged from `sg13g2-ldo` |
+| `sg13cmos5l/ldo_erramp_cmos5l.sch` | Error amplifier with the row 9 compensation capacitor |
 | `sg13cmos5l/netlist/` | Netlists used by the benches |
 | `reuse/sg13cmos5l-bandgap/` | Byte copy of the pinned bandgap netlist and its license; never edited here (`reuse.lock.json`) |
 
