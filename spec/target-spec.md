@@ -8,7 +8,8 @@ that head and operator ratification. Every other row is open.
 
 The evidence table distinguishes local schematic simulations from results on
 the inherited 0.90 V core. [L] is the early partial 1.2 V run, [C] covers the
-45-corner grid and [J] compares the ideal reference with the pinned bandgap.
+45-corner grid, [J] compares the ideal reference with the pinned bandgap,
+and [P] measures PSRR and stability after the divider and Cc resize.
 Each record states the quantities and conditions it measured.
 
 ## Conditions that apply to every row
@@ -74,12 +75,12 @@ section. No stretch value is ratified, and no stretch value is a pass gate.
 | 6 | [C] Worst endpoint slope over 2.97–3.63 V is 0.146 mV/V at 1 mA and 0.133 mV/V at 50 mA (45 corners per load). The 0.90 V sibling measured 0.178 mV/V at 50 mA [G2-R5] | Corner measurements cover the present core. Recheck with the limiter and soft start integrated |
 | 7 | [C] Worst 0.01783 % from 0 to 50 mA over the 135 corner/supply points, inside the row 2a window. The 0.90 V sibling measured 0.024 % [G2-R5] | Recheck the load range and the output window on the integrated core |
 | 8 | [J] At 3.30 V, 0.33 µF and 0 Ω ESR, the ideal-reference 1↔50 mA step peaks at 155 mV up and 179 mV down (bandgap: 165 and 173 mV). On the up-step 30/45 ideal-reference corners and 31/45 bandgap-fed corners fail to recover during the 200 µs hold | A design that meets peak and recovery on both edges across the supply and capacitor window |
-| 9 | [J] At 0 mA, 4.7 µF, 0 Ω ESR, ss / wcs / 125 °C and 2.97 V, worst 1 kHz PSRR is 45.7 dB regulator-only and 41.5 dB with the bandgap. Across the sampled capacitor/ESR grid at no load, 34/810 ideal-reference and 103/810 joint points miss 50 dB. At 100 kHz, the minimum is 27.6 dB ideal or 27.3 dB joint (50 mA, 1 µF, 0 Ω ESR) | Resolve the measured no-load misses and recheck the stability window with the compensation-capacitor value sweep |
+| 9 | [J] recorded 34/810 no-load 1 kHz misses on the original core. On the resized core [P], all 2,430 nominal-Cc regulator-only points clear both limits. Worst 1 kHz is 53.6823 dB at ss/wcs, 125 °C, 3.63 V, 0 mA, 4.7 µF, 0 Ω. Worst 100 kHz is 27.6912 dB at ss/bcs, 125 °C, 2.97 V, 50 mA, 1 µF, 0 Ω. Both 0.8× and 1.2× Cc-width grids also clear the PSRR limits. [P] flags the loop verdict at each point | Recheck rejection at the unstable and unresolved points after the row 14 repair |
 | 10 | [C] 22.06–24.48 µA at no load and 22.18–24.66 µA at 50 mA, 135 corner/supply points per load, ideal reference, bias sink counted. See DR-0002 for matched regulator-plus-reference current from [J] | Re-measure with the limiter, soft start and any internal bias generator |
 | 11 | The 0.90 V sibling drew 2.00–2.26 µA before enable in 135 transient runs [G2-SU]. DR-0002 budgets the separate bandgap if left powered during shutdown | Settled off-state current of this core and of the integrated rail, including pass-device leakage at 125 °C |
 | 12 | none; no limiter exists | A limiter, its corner grid and its Monte Carlo. For survival, the thermal and safe-operating-area evidence or integration conditions in DR-0002, "Short survival" |
 | 13 | [J] With a 3.30 V supply-first ramp, 0 mA, 1 µF and 0 Ω ESR, all 90 ideal-reference runs exceed 2 % overshoot and miss the 3 ms settling limit. The 0.90 V sibling also fails monotonicity and overshoot [G2-SU] | A soft start that passes the full enable waveform across the window. The [candidate screen](decision-records/DR-0004-soft-start.md) missed its start-current limit |
-| 14 | [C] 1,334 of 2,430 nominal-compensation points fail at least one margin. At 0.33 µF and 0 Ω ESR, all 135 points miss phase margin at 0 mA and both margins at 50 mA. The other 1,096 grid points are unresolved under the sweep-ceiling rule. [L] also misses at 0 mA, 0.33 µF, 0 Ω ESR and 3.30 V at all four swept compensation values (0.8, 0.9, 1.1 and 1.2×, 45 corners each) | A circuit that passes over the specified window and traces that bound every crossing. DR-0002 identifies the sampled cells with no observed misses and the outstanding market escalation |
+| 14 | [C] 1,334 of 2,430 nominal-compensation points fail at least one margin. At 0.33 µF and 0 Ω ESR, all 135 points miss phase margin at 0 mA and both margins at 50 mA. The other 1,096 grid points are unresolved under the sweep-ceiling rule. [L] also misses at 0 mA, 0.33 µF, 0 Ω ESR and 3.30 V at all four swept compensation values (0.8, 0.9, 1.1 and 1.2×, 45 corners each). On the resized core [P], the matched return-ratio test at nominal Cc has 1,047 passes, 1,340 failures and 43 unresolved points | A circuit that passes over the specified window and traces that bound every crossing. DR-0002 identifies the sampled cells with no observed misses and the outstanding market escalation |
 | 15 | Inherited flow output 212.98 × 281.18 µm (0.060 mm²) for a layout without limiter or soft start [G2-LY] | A measured padless layout of the complete macro, including protection and soft start, before comparing area |
 | 16 | none | Layout, DRC, LVS and extraction of this block |
 
@@ -91,6 +92,7 @@ are append-only.
 - **[L]** [partial 1.2 V record `20261229-001006-e4c63bf`](../sim/ldo-cmos5l-pvt-sweep/records/20261229-001006-e4c63bf.summary.md), 253 of 945 units; its raw archive and CSVs are beside it
 - **[C]** [1.2 V corner grid `20261229-114230-c941be7`](../sim/ldo-cmos5l-pvt-sweep/records/20261229-114230-c941be7.summary.md) and [measurement conditions](../sim/ldo-cmos5l-pvt-sweep/records/20261229-114230-c941be7.notes.md)
 - **[J]** [joint bandgap and ideal-reference measurements `20261229-045414-751b8a4`](../sim/ldo-cmos5l-joint-bandgap/records/20261229-045414-751b8a4.summary.md) and [trim study](../sim/ldo-cmos5l-joint-bandgap/records/20261229-045414-751b8a4.trim.md)
+- **[P]** [regulator-only PSRR and matched loop-gain grid](../sim/ldo-cmos5l-softstart/records/20261231-125951-41c344c.summary.md) and [design changes, joint-bench cross-check and replay](../sim/ldo-cmos5l-softstart/records/20261231-125951-41c344c.notes.md)
 
 - **[G2]** [sg13g2-ldo README at `300cf66`](https://github.com/2AMLogic/sg13g2-ldo/blob/300cf6612be73f5ca95165cdaf3dfd8053eab4c3/README.md)
 - **[G2-7]** [sg13g2-ldo DR-0007](https://github.com/2AMLogic/sg13g2-ldo/blob/300cf6612be73f5ca95165cdaf3dfd8053eab4c3/spec/decision-records/DR-0007-target-spec-row-ratification.md)
