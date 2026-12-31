@@ -5,9 +5,9 @@
 XMpass VOUT EAOUT VIN VIN sg13_hv_pmos w=2800u l=0.5u ng=1 m=1 mm_ok=1
 XCff VOUT FB cap_cmomi w=20u l=20u mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
 XMoff VOUT RENB VSS VSS sg13_hv_nmos w=0.5u l=20u ng=1 m=1 mm_ok=1
-XRtop VOUT FB VSS rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
-XRbot1 FB FBM VSS rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
-XRbot2 FBM VSS VSS rhigh w=1e-6 l=16.595e-6 m=1 b=7 mm_ok=1
+XRtop VOUT FB VSS rhigh w=1e-6 l=10e-6 m=1 b=7 mm_ok=1
+XRbot1 FB FBM VSS rhigh w=1e-6 l=10e-6 m=1 b=7 mm_ok=1
+XRbot2 FBM VSS VSS rhigh w=1e-6 l=10e-6 m=1 b=7 mm_ok=1
 Xamp FB VREF SSR EAOUT VIN VSS IBIAS EN ldo_erramp_ss_cmos5l
 XMen EAOUT ENI VIN VIN sg13_hv_pmos w=40u l=0.5u ng=1 m=1 mm_ok=1
 XMbdis IBIAS ENI VIN VIN sg13_hv_pmos w=5u l=0.5u ng=1 m=1 mm_ok=1
@@ -39,7 +39,7 @@ XMinss N1 INSS TAIL TAIL sg13_hv_pmos w=20u l=1u ng=1 m=1 mm_ok=1
 XMn2 G1 N1 VSS VSS sg13_hv_nmos w=5u l=1u ng=1 m=1 mm_ok=1
 XMn1 N1 N1 VSS VSS sg13_hv_nmos w=5u l=1u ng=1 m=1 mm_ok=1
 XMn3 OUT G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1
-XCc OUT MZ cap_cmomi w=170e-6 l=30e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XCc OUT MZ cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
 XRz MZ G1 VSS rhigh w=1e-6 l=28.81e-6 m=1 b=39 mm_ok=1
 XMinvp ENB EN VDD VDD sg13_hv_pmos w=1u l=1u ng=1 m=1 mm_ok=1
 XMinvn ENB EN VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
