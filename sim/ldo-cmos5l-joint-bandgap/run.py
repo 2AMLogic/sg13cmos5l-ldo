@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Joint bench: the SG13CMOS5L regulator core with the pinned real bandgap (issue #6).
 
-    run.py stage  <work>              # render every deck and the klt requests
+    run.py stage  <work> [first-start] # all decks, or the 90 no-load supply-first starts
     run.py probe  <work> <unit-id>    # one staged unit, local ngspice
     run.py submit <work> [bench ...]  # staged requests to the batch fleet
     run.py reduce <work> <record-id>  # raw outputs -> records/<record-id>.*
@@ -216,7 +216,15 @@ def render(unit: dict, pdk) -> str:
     return text
 
 
-def stage(work: Path) -> None:
+def first_start_units() -> list[dict]:
+    return [u for u in units()
+            if u["bench"] == "startup" and u["order"] == "supply-first" and u["load"] == "noload"]
+
+
+def stage(work: Path, *, first_start: bool = False) -> None:
+    if first_start and any(work.iterdir()):
+        raise SystemExit(f"{work}: stage first-start in an empty directory")
+    selected = first_start_units() if first_start else units()
     pdk = pdk_mod.find_pdk(SIM)
     pins = toolchain.load_pins(SIM)
     if pdk.version != pins["pdk_version"]:
@@ -248,7 +256,7 @@ def stage(work: Path) -> None:
 
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
     decks: dict[str, list] = {b: [] for b in BENCHES}
-    for unit in units():
+    for unit in selected:
         (work / f"{unit['id']}.spice").write_text(render(unit, pdk))
         deck = {"id": unit["id"], "deck": f"{unit['id']}.spice", "inputs": inputs,
                 "timeout_s": 900}
@@ -262,7 +270,7 @@ def stage(work: Path) -> None:
                  "batch": {"job_timeout_s": 3000}, "options": {"max_workers": 8},
                  "decks": items[n:n + CHUNK]},
                 indent=1) + "\n")
-    (work / "units.json").write_text(json.dumps(units(), indent=1) + "\n")
+    (work / "units.json").write_text(json.dumps(selected, indent=1) + "\n")
     hashes = pdk.file_hashes()
     for name in PNP_FILES:
         hashes[f"libs.tech/ngspice/models/{name}"] = hashlib.sha256(
@@ -311,7 +319,9 @@ def main() -> None:
     work = opts.work.resolve()
     if opts.command == "stage":
         work.mkdir(parents=True, exist_ok=True)
-        stage(work)
+        if opts.args not in ([], ["first-start"]):
+            ap.error("stage accepts only the optional first-start campaign")
+        stage(work, first_start=bool(opts.args))
     elif opts.command == "probe":
         probe(work, opts.args[0])
     elif opts.command == "submit":

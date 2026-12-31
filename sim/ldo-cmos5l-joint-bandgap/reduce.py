@@ -52,7 +52,7 @@ def wave(path: Path) -> dict[str, list[float]]:
         names = f.readline().split()
         cols = [[] for _ in names]
         for line in f:
-            for col, word in zip(cols, line.split()):
+            for col, word in zip(cols, line.split(), strict=True):
                 col.append(float(word))
     return dict(zip(names, cols))
 
@@ -108,7 +108,8 @@ def startup_metrics(t, v, t_en):
         if v[i] >= VOUT * (1 - BAND):
             reached = True
             break
-    outside = [i for i in idx if abs(v[i] - VOUT) > VOUT * BAND]
+    low, high = VOUT * (1 - BAND), VOUT * (1 + BAND)
+    outside = [i for i in idx if not low <= v[i] <= high]
     if outside and outside[-1] == len(t) - 1:
         t_in = None
     else:
@@ -187,12 +188,12 @@ def mc_rows(unit, text):
                "vout_joint_50ma_v": d, "vout_ideal_50ma_v": e}
 
 
-def write_csv(path: Path, rows: list[dict]) -> None:
+def write_csv(path: Path, rows: list[dict], digits: int = 7) -> None:
     buf = io.StringIO()
     out = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator="\n")
     out.writeheader()
     for row in rows:
-        out.writerow({k: (f"{v:.7g}" if isinstance(v, float) else v) for k, v in row.items()})
+        out.writerow({k: (f"{v:.{digits}g}" if isinstance(v, float) else v) for k, v in row.items()})
     path.write_text(buf.getvalue())
 
 
