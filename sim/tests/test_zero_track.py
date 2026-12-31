@@ -36,13 +36,13 @@ class TwoInjection(unittest.TestCase):
 class Candidates(unittest.TestCase):
     def test_unmodified_control_is_the_committed_netlist(self):
         self.assertEqual(z.candidate_netlist(z.candidates("screen1")["base"], 1.0, False),
-                         run.NETLIST.read_text())
+                         run.PRE_ROW14.read_text())
 
     def test_edits_stay_in_the_copy(self):
-        before = run.NETLIST.read_bytes()
+        before = run.PRE_ROW14.read_bytes()
         for spec in z.candidates("screen1").values():
             z.candidate_netlist(spec, 0.65, True)
-        self.assertEqual(run.NETLIST.read_bytes(), before)
+        self.assertEqual(run.PRE_ROW14.read_bytes(), before)
 
     def test_inner_break_and_cc_scale(self):
         text = z.candidate_netlist(z.candidates("screen1")["dio-l8-r8"], 0.65, True)

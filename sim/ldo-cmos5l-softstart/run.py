@@ -456,7 +456,7 @@ def stage(work: Path, campaigns: list[str]) -> None:
         shutil.copyfile(gen_softstart.NETLIST, work / CORES["c"])
     row9_control = ROW9_MIXED_CONTROL if generators else CORES["c"]
     if "row9" in campaigns:
-        control = sweep.NETLIST.read_text()
+        control = sweep.PRE_ROW14.read_text()
         for cc in ROW9_CC:
             name = netlist_name({"cc": cc}, row9_control=row9_control)
             (work / name).write_text(sweep.scale_cc_width(control, cc))

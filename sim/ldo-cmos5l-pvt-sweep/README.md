@@ -8,6 +8,7 @@ Every figure is **simulated**, at schematic level.
 
 | Path | What |
 |---|---|
+| `row14.py`, `row14_side.py` | The stability grid of the current core and its side effects ([ROW14.md](ROW14.md), issue #27). The benches below predate it |
 | `run.py` | Renders the decks and submits them to the batch fleet (`klt sim` deck list) |
 | `reduce.py` | Raw outputs to `records/` |
 | `testbench/` | Bench templates |

@@ -1,8 +1,6 @@
 v {xschem version=3.4.7 file_version=1.3
-* ldo_erramp_cmos5l -- symbol for the SG13CMOS5L two-stage Miller OTA
-* error amplifier (issue #20). See ldo_erramp_cmos5l.sch for the topology,
-* its ratifying record (spec/decision-records/DR-0002-sg13cmos5l-device-
-* topology.md), and the judgement calls that record left to this phase.
+* ldo_erramp_cmos5l -- symbol for the SG13CMOS5L error amplifier. See
+* ldo_erramp_cmos5l.sch for the circuit.
 *
 * Pin order matches the ipin/opin/iopin instance order in
 * ldo_erramp_cmos5l.sch: INP, INN, OUT, VDD, VSS, IBIAS, EN.
@@ -15,8 +13,7 @@ v {xschem version=3.4.7 file_version=1.3
 *
 * EN (issue #89, DR-0008 addendum) is the seventh pin, appended last so the
 * first six keep their positions: the core's active-high, VIN-domain enable.
-* Inside the cell it drives an inverter whose output gates a small NMOS
-* pull-down on G1, so the second-stage device Mn3 is held off when EN is low.
+* Inside the cell a PMOS holds the follower's gate at VDD when EN is low.
 }
 G {}
 K {type=subcircuit

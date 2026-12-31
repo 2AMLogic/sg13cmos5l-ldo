@@ -85,7 +85,7 @@ def candidates(screen: str) -> dict[str, dict]:
 
 
 def candidate_netlist(spec: dict, cc: float, inner: bool) -> str:
-    text = run.NETLIST.read_text()
+    text = run.PRE_ROW14.read_text()
     if text.count(RZ_LINE) != 1 or text.count(MN3_LINE) != 1:
         raise SystemExit("core netlist changed: XRz / XMn3 line not found")
     rz, node = [], "MZ"
@@ -122,7 +122,7 @@ def complex_wrdata(name: str, vectors: dict[str, str]) -> list[str]:
 def render(spec: dict, point: str, cc: float, bench: str, netlist: str, pdk) -> tuple[str, list[str]]:
     mos, temp, res, load, cout, esr = POINTS[point]
     inner = bench == "inner"
-    body = run.core_body(run.NETLIST).splitlines()
+    body = run.core_body(run.PRE_ROW14).splitlines()
     at = body.index("Vbreak FB FBAMP 0 ac 1")
     if inner:
         # Outer loop: closed at DC (inductor), amplifier input AC-grounded.

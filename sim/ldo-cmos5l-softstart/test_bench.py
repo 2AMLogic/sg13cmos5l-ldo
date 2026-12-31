@@ -377,7 +377,7 @@ class Row9(unittest.TestCase):
                         name = nominal if u["cc"] == 1.0 else f"control_cc{u['cc']:g}.spice"
                         netlists.append(name)
                         self.assertEqual((work / name).read_text(),
-                                         run.sweep.scale_cc_width(run.sweep.NETLIST.read_text(), u["cc"]))
+                                         run.sweep.scale_cc_width(run.sweep.PRE_ROW14.read_text(), u["cc"]))
                         deck = (work / f"{u['id']}.spice").read_text()
                         self.assertIn(f'.include "{name}"', deck)
                         stdout = work / "out" / u["id"] / "stdout.log"
