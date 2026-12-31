@@ -34,7 +34,9 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-NETLIST = HERE.parents[1] / "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice"
+# The soft-start campaigns (DR-0004..0011) were recorded on the core as it was
+# before the gate clamp of issue #31. This frozen copy keeps them reproducible.
+NETLIST = HERE / "baseline_core.spice"
 
 #: Ramp capacitor side length (square cap_cmomi), m.
 CSS_SIDE = 68e-6

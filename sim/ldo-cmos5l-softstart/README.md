@@ -47,6 +47,12 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
 `dc` (settled current and output error) and `lg` (loop gain, reusing
 `ldo-cmos5l-pvt-sweep`'s bench) stand alone.
 
+**Which core.** These campaigns ran on the core as it was before the pass-gate
+clamp of issue #31. `gen_softstart.py` and the `c` control build from the frozen
+copy `baseline_core.spice`, so the records stay reproducible. They say nothing
+about the soft-start candidates on the repaired core. The load-following-zero
+screen (`../ldo-cmos5l-pvt-sweep/zero_track.py`) reads the same copy.
+
 ## Reproduce point 6 and the settled comparison
 
 From this bench directory, stage each comparison in a fresh directory.
