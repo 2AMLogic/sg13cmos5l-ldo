@@ -187,6 +187,11 @@ the event peaks ranged from 0.822240 to 2.699411 V. The maximum envelope
 changed by 0.612 mV from the 7.8125 ns step. Its upper estimate including
 the allowance was **2.704411 V**.
 
+The [replacement rows](records/20261231-1845-doctor36.replaced.summary.md)
+supersede the `1711` rows of the one unit that now runs with `trtol=3`. The
+[waveform notes](records/20261231-1855-doctor36.notes.md) list the three
+0.33 µF peaks that still have no matching trace.
+
 ### Earlier records
 
 The [12 µm resistor campaign](records/20261231-161700-doctor36.dc-en-step-cc-base.summary.md)
