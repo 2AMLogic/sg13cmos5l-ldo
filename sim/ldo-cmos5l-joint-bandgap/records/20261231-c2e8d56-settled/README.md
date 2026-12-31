@@ -19,8 +19,22 @@ Fleet job `klt-sim-fe764203c671`: 45000/45000 draws within 3.3 V
 | Mssd | 0.6435 |
 | Mssin | 0.5122 |
 
-[Table](gate_settled.csv). This covers the settled disabled state only, not
-mismatch during transients.
+[Original fleet table](gate_settled.csv) covers mismatch in the settled
+disabled state.
+
+An independent replay with ngspice 47 and the pinned PDK passed all 45,000
+reference-specific draws with the corrected reducer. The original fleet draw
+files were unavailable on the replay host. The three ss/−40 °C resistor
+corners used ten batches of 50 draws each with distinct seeds, replacing
+their slower single-process runs. All other cases used the staged seeds.
+The effective solver settings were checked for every accepted batch.
+
+The replay maximum was 2.90823 V on Mssreset and Mssxhold against the 3.3 V
+limit. Msscharge's standard deviation ranged from 2.54 to 9.25 mV across the
+corner and reference groups. Every verdict agrees with the fleet table. The
+largest per-group change in maximum stress was on the bandgap-fed Msscas at
+ss/typ/−40 °C, from 2.76124 V in the fleet results to 2.27811 V in the replay.
+[Replay table](gate_settled-replay.csv) · [Raw draws and provenance](gate_settled-replay.raw.tar.xz)
 
 ## DC grid, 405 points
 
