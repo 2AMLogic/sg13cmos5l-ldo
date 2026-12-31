@@ -13,15 +13,16 @@ Ven EN 0 @@EN@@
 Cout VOUT @@COUT_BOTTOM@@ @@COUT@@
 @@ESR_LINE@@
 @@SHORT@@
+@@IC@@
 Xtop VIN VOUT 0 VREF IBIAS EN ldo_core_cmos5l
 
 .control
 set num_threads=1
-set numdgt=7
+set numdgt=17
 set wr_singlescale
 set wr_vecnames
 @@OSDI@@
-save v(vin) v(en) v(vout) v(xtop.eaout)
+save time v(vin) v(en) v(vout) v(xtop.eaout)
 tran @@DT@@ @@TSTOP@@ 0 @@DT@@
 let vsg = abs(v(vin) - v(xtop.eaout))
 let tend = time[length(time) - 1]

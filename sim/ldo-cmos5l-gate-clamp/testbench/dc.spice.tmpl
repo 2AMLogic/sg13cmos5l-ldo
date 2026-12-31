@@ -34,7 +34,7 @@ Xs VINS OUTS 0 VREF IBS VINS ldo_core_cmos5l
 .nodeset v(out0)=1.8 v(out1)=1.8 v(out50)=1.8
 .control
 set num_threads=1
-set numdgt=7
+set numdgt=17
 @@OSDI@@
 op
 let vsg_reg0 = abs(v(vin0) - v(x0.eaout))
@@ -46,8 +46,9 @@ let vout_reg0 = v(out0)
 let vout_reg1 = v(out1)
 let vout_reg50 = v(out50)
 let vout_dis = v(outd)
-let ishort = i(vsh)
+let iq_reg0 = -i(vin0)
+let iq_reg50 = -i(vin50) - 0.05
 print vsg_reg0 vsg_reg1 vsg_reg50 vsg_dis vsg_short
-print vout_reg0 vout_reg1 vout_reg50 vout_dis ishort
+print vout_reg0 vout_reg1 vout_reg50 vout_dis iq_reg0 iq_reg50
 .endc
 .end

@@ -20,7 +20,10 @@ import json
 import math
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from pathlib import Path
 
@@ -43,6 +46,9 @@ MOS, RES, TEMPS, VINS = ss.MOS, ss.RES, ss.TEMPS, ss.VINS
 LOADS = (0.0, 1e-3, 50e-3)
 NETWORKS = tuple(product((0.33e-6, 1e-6, 4.7e-6), (0.0, 0.5)))
 LIMIT = 3.3
+IQ_LIMIT = 30e-6
+DISCHARGED_V = 1e-6
+TIME_TOL = 1e-12  # Allow floating-point drift at transient endpoints.
 VOUT_WINDOW = (1.764, 1.836)
 #: Largest allowed change of a worst peak when the maximum step is quartered.
 CONV_TOL = 5e-3
@@ -51,13 +57,13 @@ CC_SCALES = (0.8, 1.2)
 
 #: Transient windows in seconds, by stimulus. Each is graded separately.
 WINDOWS = {
-    "en": {"startup": (0, 600e-6), "en_fall": (600e-6, 700e-6), "disabled": (850e-6, 900e-6),
+    "en": {"startup": (0, 600e-6), "en_fall": (600e-6, 850e-6), "disabled": (850e-6, 900e-6),
            "en_rise": (900e-6, 1200e-6), "quick_reenable": (1200e-6, 1500e-6),
            "short_apply": (1500e-6, 1550e-6), "short_held": (1550e-6, 1800e-6)},
     "step": {"regulating": (0, 100e-6), "step_up": (100e-6, 400e-6), "step_down": (400e-6, 700e-6)},
 }
 #: Windows over which VOUT is recorded (mean, minimum, maximum).
-VOUT_AT = {"en": {"before_enable": (0, 49e-6), "enabled": (500e-6, 600e-6),
+VOUT_AT = {"en": {"before_enable": (0, 50e-6), "enabled": (500e-6, 600e-6),
                   "before_short": (1400e-6, 1500e-6), "shorted": (1700e-6, 1800e-6)},
            "step": {"light": (50e-6, 100e-6), "heavy": (300e-6, 400e-6)}}
 TSTOP = {"en": 1800e-6, "step": 700e-6}
@@ -66,7 +72,10 @@ BASELINES = (("off2ms", dict(mos="ff", res="typ", temp=27, vin=3.63, load=1e-3, 
              ("off5us", dict(mos="tt", res="typ", temp=27, vin=3.63, load=50e-3, cout=0.33e-6, esr=0.0)))
 #: ngspice stops with "timestep too small" on an EN edge of these units at its
 #: default truncation-error factor; tighter control gets them through.
-TRTOL = {"en-en-sf-wcs-27c-330-i50-c330-e0": 3}
+TRTOL = {
+    "en-en-sf-wcs-27c-330-i50-c330-e0": 3,
+    "en-en-fs-typ--40c-363-i50-c330-e0": 3,
+}
 CAMPAIGNS = ("dc", "en", "step", "cc", "base", "conv", "refine")
 
 
@@ -142,7 +151,17 @@ def netlist_name(u: dict) -> str:
 
 
 def meas_lines(windows: dict, vout_at: dict) -> str:
-    lines = [f"meas tran pk_{name} max vsg from={a:.7g} to={b:.7g}" for name, (a, b) in windows.items()]
+    # ngspice's meas command reports rounded extrema. Reduce the actual
+    # simulated samples in ngspice and print the doubles with numdgt=17.
+    lines = []
+    for name, (a, b) in windows.items():
+        lines.extend((
+            f"let in_window = (time >= {a - TIME_TOL!r}) & (time <= {b + TIME_TOL!r})",
+            f"let pk_{name} = vecmax(in_window * vsg)",
+            f"let is_peak = in_window & (vsg = pk_{name})",
+            f"let tpk_{name} = vecmin(time + (1 - is_peak) * (1 + tend))",
+            f"print pk_{name} tpk_{name}",
+        ))
     for name, (a, b) in vout_at.items():
         for op in ("avg", "min", "max"):
             lines.append(f"meas tran vo{op}_{name} {op} v(vout) from={a:.7g} to={b:.7g}")
@@ -154,21 +173,32 @@ def stimulus(u: dict) -> tuple[dict[str, str], dict, dict, float]:
     v = f"{u['vin']:.2f}"
     rload = f"Rload VOUT 0 {1.8 / u['load']:.6g}" if u["load"] else "* no load"
     short = "* no short"
+    ic = "* start at operating point"
+
+    def output_switch(release: float, fault: str = "") -> str:
+        # Ground the output before enable, then isolate the discharge path.
+        # A short release edge brackets the start of the EN ramp.
+        return (f"Vsh SH 0 PWL(0 1 {release - 1e-9:.12g} 1 {release + 1e-9:.12g} 0{fault})\n"
+                "Ssh VOUT 0 SH 0 swshort\n.model swshort sw vt=0.5 vh=0.1 ron=10m roff=1g")
+
+    if u["kind"] in ("en", "base"):
+        ic = ".ic v(vout)=0" + (" v(coutn)=0" if u["esr"] else "")
     if u["kind"] == "en":
         en = (f"PWL(0 0 50u 0 51u {v} 600u {v} 601u 0 900u 0 901u {v} 1200u {v} 1201u 0 "
               f"1205u 0 1206u {v})")
         load = rload
-        short = ("Vsh SH 0 PWL(0 0 1500u 0 1501u 1)\nSsh VOUT 0 SH 0 swshort\n"
-                 ".model swshort sw vt=0.5 vh=0.1 ron=10m roff=1g")
+        short = output_switch(50e-6, " 1500u 0 1501u 1")
     elif u["kind"] == "step":
         en = f"dc {v}"
         load = "Iload VOUT 0 PWL(0 1m 100u 1m 101u 50m 400u 50m 401u 1m)"
     else:  # base: the soft-start bench's EN profile and load
         pwl, tstop = ss.PROFILES[u["profile"]]
         tstop = ssreduce.seconds(tstop)
-        return ({"EN": f"PWL({pwl.replace('V', v)})", "LOAD": rload, "SHORT": short},
-                {"whole": (0, tstop)}, {"whole": (0, tstop)}, tstop)
-    return ({"EN": en, "LOAD": load, "SHORT": short}, WINDOWS[u["kind"]], VOUT_AT[u["kind"]],
+        release = ssreduce.seconds(pwl.split()[2])
+        return ({"EN": f"PWL({pwl.replace('V', v)})", "LOAD": rload,
+                 "SHORT": output_switch(release), "IC": ic},
+                {"whole": (0, tstop)}, {"before_enable": (0, release), "whole": (0, tstop)}, tstop)
+    return ({"EN": en, "LOAD": load, "SHORT": short, "IC": ic}, WINDOWS[u["kind"]], VOUT_AT[u["kind"]],
             TSTOP[u["kind"]])
 
 
@@ -202,12 +232,14 @@ def render(u: dict, pdk) -> tuple[str, list[str]]:
 
 
 def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = ss.CHUNK,
-          vins: tuple[float, ...] = VINS) -> None:
+          vins: tuple[float, ...] = VINS, netlist: Path = NETLIST) -> None:
     """``done``: earlier staged directories; units with a result there are left out."""
     skip = set()
-    for other in done:
-        manifest, staged = ss.verify(other)
-        skip |= set(ssreduce.found_units(other, manifest, staged)[0])
+    if done:
+        if provenance(done)["netlist_sha256"] != ss.sha256(netlist):
+            raise SystemExit("--done uses a different netlist")
+        _, rows, _, _, _ = collect(done, campaigns)
+        skip = {row["id"] for row in rows}
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"{work} is not empty: a staged run is never overwritten")
     work.mkdir(parents=True, exist_ok=True)
@@ -218,7 +250,7 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
         (work / sub).mkdir(parents=True, exist_ok=True)
         for source in files:
             shutil.copyfile(source, work / sub / source.name)
-    text = NETLIST.read_text()
+    text = netlist.read_text()
     (work / "core.spice").write_text(text)
     shutil.copyfile(CONTROL, work / "control.spice")
     for scale in CC_SCALES:
@@ -232,7 +264,8 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
         for u in (u for u in units(campaign) if u["id"] not in skip and u["vin"] in vins):
             deck_text, outputs = render(u, pdk)
             (work / f"{u['id']}.spice").write_text(deck_text)
-            deck = {"id": u["id"], "deck": f"{u['id']}.spice", "inputs": inputs, "timeout_s": 1800}
+            timeout = 1800 if u.get("wave") or u["kind"] == "base" else 120
+            deck = {"id": u["id"], "deck": f"{u['id']}.spice", "inputs": inputs, "timeout_s": timeout}
             if outputs:
                 deck["outputs"] = outputs
             decks.append(deck)
@@ -245,22 +278,81 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
     (work / "units.json").write_text(json.dumps(staged_units) + "\n")
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "file_sha256": pdk.file_hashes(),
-         "netlist_sha256": ss.sha256(NETLIST), "control_sha256": ss.sha256(CONTROL)},
+         "netlist_sha256": ss.sha256(netlist), "control_sha256": ss.sha256(CONTROL)},
         indent=1) + "\n")
     ss.write_manifest(work)
     print(name, len(decks), "decks")
 
 
+def submit_local(work: Path, campaigns: list[str], workers: int) -> int:
+    """Run the same staged requests with ngspice on a shared local worker pool."""
+    manifest, staged = ss.verify(work)
+    pattern = re.compile(rf"{re.escape('-'.join(campaigns))}\.\d+\.request\.json")
+    requests = {p: json.loads((work / p).read_text())["decks"] for p in staged if pattern.fullmatch(p)}
+    if not requests:
+        raise SystemExit(f"{work}: no staged requests for {', '.join(campaigns)}")
+    version = subprocess.check_output(["ngspice", "--version"], text=True)
+    engine_version = toolchain.parse_ngspice_major(version)
+    if engine_version is None or engine_version < toolchain.load_pins(SIM)["ngspice_min_major"]:
+        raise SystemExit("local ngspice is older than the simulation toolchain requires")
+    root = work / ss.LOCAL_KLT
+    root.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="ngspice.", dir=root))
+    inputs = attempt / "inputs"
+    ss.copy_staged(work, inputs, staged)
+    print(f"local ngspice {engine_version}: attempt {attempt}", flush=True)
+
+    def simulate(task):
+        request, deck = task
+        uid = deck["id"]
+        directory = attempt / "results" / Path(request).stem / uid
+        directory.mkdir(parents=True)
+        for name in ("models", "osdi", "core.spice", "control.spice", "core_cc80.spice", "core_cc120.spice"):
+            (directory / name).symlink_to(inputs / name)
+        stdout = directory / "stdout.log"
+        with stdout.open("wb") as log:
+            try:
+                code = subprocess.run(["ngspice", "-n", "-b", str(inputs / deck["deck"])],
+                                      cwd=directory, stdout=log, stderr=subprocess.STDOUT,
+                                      timeout=deck["timeout_s"]).returncode
+            except subprocess.TimeoutExpired:
+                code = 124
+        outputs = {name: ss.sha256(directory / name)
+                   for name in deck.get("outputs", []) if (directory / name).is_file()}
+        missing = [name for name in deck.get("outputs", []) if name not in outputs]
+        return request, dict(id=uid, exit_code=code, stdout=f"{uid}/{stdout.name}",
+                             stdout_sha256=ss.sha256(stdout), output_sha256=outputs,
+                             missing_outputs=missing)
+
+    jobs = [(name, deck) for name, decks in requests.items() for deck in decks]
+    # The fine traces and the lowest-ESR 0.33 µF networks can run much longer.
+    jobs.sort(key=lambda job: (not job[1].get("outputs"),
+                               "-c330-e0" not in job[1]["id"],
+                               not job[1]["id"].startswith("base-")))
+    results = {name: [] for name in requests}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for name, unit in pool.map(simulate, jobs):
+            results[name].append(unit)
+    environment = {"engine_version": str(engine_version)}
+    digests = {}
+    for name, units_done in results.items():
+        report = attempt / "results" / Path(name).stem / "report.json"
+        report.write_text(json.dumps(dict(backend="local-parallel", environment=environment,
+                                          units=units_done)) + "\n")
+        digests[name] = ss.sha256(report)
+    pending = attempt / (ss.RECEIPT + ".tmp")
+    pending.write_text(json.dumps(dict(manifest=manifest, reports=digests)) + "\n")
+    pending.replace(attempt / ss.RECEIPT)
+    return int(any(u["exit_code"] or u["missing_outputs"] for group in results.values() for u in group))
+
+
 # ---------------------------------------------------------------- reduction
 
-VALUE = re.compile(r"(?m)^(\w+)\s+=\s+([-+]?[\d.]+(?:e[-+]?\d+)?)(?:\s+at=\s*([-+\d.e]+))?")
+VALUE = re.compile(r"(?m)^(\w+)\s+=\s+([-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)")
 
 
-def parse(stdout: str) -> dict[str, tuple[float, float | None]]:
-    out = {}
-    for name, value, at in VALUE.findall(stdout):
-        out[name] = (float(value), float(at) if at else None)
-    return out
+def parse(stdout: str) -> dict[str, float]:
+    return {name: float(value) for name, value in VALUE.findall(stdout)}
 
 
 def rows_for(u: dict, got: dict) -> list[dict]:
@@ -269,30 +361,41 @@ def rows_for(u: dict, got: dict) -> list[dict]:
             "temp_c": u["temp"], "vin_v": u["vin"], "cc_scale": u["cc"]}
 
     def value(name):
-        x, at = got[name]
+        x = got[name]
         if not math.isfinite(x):
             raise ValueError(f"{name} is not finite")
-        return x, at
+        return x
 
     rows = []
     if u["kind"] == "dc":
         for state, load in (("reg0", 0.0), ("reg1", 1e-3), ("reg50", 50e-3),
                             ("dis", 0.0), ("short", None)):
-            vsg = value(f"vsg_{state}")[0]
-            vout = 0.0 if state == "short" else value(f"vout_{state}")[0]
+            vsg = value(f"vsg_{state}")
+            vout = 0.0 if state == "short" else value(f"vout_{state}")
+            iq = value(f"iq_{state}") if state in ("reg0", "reg50") else ""
             ok = vsg <= LIMIT
             if state.startswith("reg"):
                 ok = ok and VOUT_WINDOW[0] <= vout <= VOUT_WINDOW[1]
+            if iq != "":
+                ok = ok and iq < IQ_LIMIT
             rows.append(dict(base, state=f"dc_{state}", load_a="" if load is None else load,
                              cout_f="", esr_ohm="", peak_vsg_v=vsg, t_peak_s="",
-                             vout_v=vout, verdict="pass" if ok else "fail"))
+                             vout_v=vout, iq_a=iq, verdict="pass" if ok else "fail"))
         return rows
     _, windows, vout_at, tstop = stimulus(u)
-    if value("tend")[0] < tstop * (1 - 1e-6):
-        raise ValueError(f"transient stopped at {got['tend'][0]:g} s")
-    vout = {f"vo{op}_{n}": value(f"vo{op}_{n}")[0] for n in vout_at for op in ("avg", "min", "max")}
-    for state in windows:
-        vsg, at = value(f"pk_{state}")
+    tend = value("tend")
+    if abs(tend - tstop) > TIME_TOL:
+        raise ValueError(f"transient stopped at {tend:g} s")
+    vout = {f"vo{op}_{n}": value(f"vo{op}_{n}") for n in vout_at for op in ("avg", "min", "max")}
+    if "before_enable" in vout_at:
+        residual = max(abs(vout[f"vo{op}_before_enable"]) for op in ("min", "max"))
+        if residual > DISCHARGED_V:
+            raise ValueError(f"VOUT before enable reached {residual:g} V")
+    for state, (start, end) in windows.items():
+        vsg = value(f"pk_{state}")
+        at = value(f"tpk_{state}")
+        if not start - TIME_TOL <= at <= end + TIME_TOL:
+            raise ValueError(f"{state} has no peak sample in its time window")
         row = dict(base, state=state, load_a="1m<->50m" if u["kind"] == "step" else u["load"],
                    cout_f=u["cout"], esr_ohm=u["esr"], peak_vsg_v=vsg, t_peak_s=at,
                    vout_v="", verdict="pass" if vsg <= LIMIT else "fail")
@@ -301,49 +404,51 @@ def rows_for(u: dict, got: dict) -> list[dict]:
     return rows
 
 
-def collect(work: Path | list[Path], campaigns: list[str]):
-    """Units, rows and failures over one campaign's staged directories. A later
-    directory holds the units an earlier one has no result for (``--done``)."""
-    wanted, found, jobs, nets = {}, {}, [], set()
-    for d in work if isinstance(work, list) else [work]:
+def provenance(works: list[Path]) -> dict:
+    sources = [json.loads((d / "provenance.json").read_text()) for d in works]
+    if any(source != sources[0] for source in sources[1:]):
+        raise SystemExit("staged directories use different netlists or PDK files")
+    return sources[0]
+
+
+def collect(works: list[Path], campaigns: list[str]):
+    """Grade the requested grid, using either local or fleet receipts for a shard."""
+    wanted = {u["id"]: u for campaign in campaigns for u in units(campaign)}
+    found, jobs = {}, []
+    for d in works:
         manifest, staged = ss.verify(d)
-        more, ids = ssreduce.found_units(d, manifest, staged)
-        found.update(more)
-        if (d / ss.LOCAL_KLT).is_dir():  # a unit or two rerun with submit --local
-            local, names = ssreduce.found_units(d, manifest, staged, local=True)
-            found.update(local)
-            ids += names
-        jobs += ids
-        nets.add(json.loads((d / "provenance.json").read_text())["netlist_sha256"])
-        for u in json.loads((d / "units.json").read_text()):
-            if u["id"].split("-")[0] in campaigns:
-                wanted[u["id"]] = u
-    if len(nets) != 1:
-        raise SystemExit("staged directories come from different netlists")
-    wanted = list(wanted.values())
+        for local in (False, True):
+            more, names = ssreduce.found_units(d, manifest, staged, local=local)
+            found.update(more)
+            jobs += names
+    provenance(works)
     rows, bad = [], {}
-    for u in wanted:
+    for uid, u in wanted.items():
         try:
-            if u["id"] not in found:
+            if uid not in found:
                 raise ValueError("no completed result")
-            stdout, missing, _ = found[u["id"]]
+            stdout, missing, digest_errors = found[uid]
             if missing:
                 raise ValueError("missing outputs " + ", ".join(missing))
+            if digest_errors:
+                raise ValueError("; ".join(digest_errors))
+            if u.get("wave") and not (stdout.parent / "wave.dat").is_file():
+                raise ValueError("missing waveform")
             rows += rows_for(u, parse(stdout.read_text(errors="replace")))
         except (ValueError, KeyError, OSError) as exc:
-            bad[u["id"]] = str(exc)
-    return wanted, rows, bad, jobs, found
+            bad[uid] = str(exc)
+    return list(wanted.values()), rows, bad, jobs, found
 
 
 COLUMNS = ("id", "stimulus", "state", "mos", "res", "temp_c", "vin_v", "load_a", "cout_f",
-           "esr_ohm", "cc_scale", "peak_vsg_v", "t_peak_s", "vout_v", "verdict",
+           "esr_ohm", "cc_scale", "peak_vsg_v", "t_peak_s", "vout_v", "iq_a", "verdict",
            *(f"vo{op}_{n}" for names in (VOUT_AT["en"], VOUT_AT["step"], {"whole": 0})
              for n in names for op in ("avg", "min", "max")))
 
 
-def reduce(works: list[Path], record: str, campaigns: list[str]) -> None:
+def reduce(works: list[Path], record: str, campaigns: list[str]) -> int:
     wanted, rows, bad, jobs, _ = collect(works, campaigns)
-    work = works[0]
+    source = provenance(works)
     RECORDS.mkdir(exist_ok=True)
     name = f"{record}.{'-'.join(campaigns)}"
     with gzip.GzipFile(RECORDS / f"{name}.csv.gz", "xb", mtime=0) as raw:
@@ -357,12 +462,14 @@ def reduce(works: list[Path], record: str, campaigns: list[str]) -> None:
     graded = [r for r in rows if r["id"] not in control]
     md = [f"# Gate-clamp record {record}: {', '.join(campaigns)}", "",
           "Simulated, schematic level. Peak abs(V(source) - V(gate)) of the pass device XMpass,",
-          f"limit {LIMIT} V, graded before rounding.", "",
-          f"- units staged: {len(wanted)}; without a valid result: {len(bad)}",
-          f"- graded rows: {len(graded)}; fail: {sum(r['verdict'] == 'fail' for r in graded)}",
-          f"- netlist sha256: `{json.loads((work / 'provenance.json').read_text())['netlist_sha256']}`",
-          f"- PDK: `{json.loads((work / 'provenance.json').read_text())['pdk_version']}`",
-          f"- jobs: {'; '.join(jobs)}", "",
+          f"limit {LIMIT} V, graded before rounding. DC regulating rows also check VOUT",
+          f"and, at 0 and 50 mA, quiescent current < {IQ_LIMIT * 1e6:g} µA.", "",
+          f"- units requested: {len(wanted)}. Without a valid result: {len(bad)}.",
+          f"- graded rows: {len(graded)}. Failed: {sum(r['verdict'] == 'fail' for r in graded)}.",
+          f"- gate stress over {LIMIT} V: {sum(r['peak_vsg_v'] > LIMIT for r in graded)} rows",
+          f"- netlist sha256: `{source['netlist_sha256']}`",
+          f"- PDK: `{source['pdk_version']}`",
+          *(f"- job: {job}" for job in jobs), "",
           "| State | Rows | Fail | Worst peak (V) | Peak time (us) | Worst case |",
           "|---|---|---|---|---|---|"]
 
@@ -379,10 +486,19 @@ def reduce(works: list[Path], record: str, campaigns: list[str]) -> None:
         md += [f"- `{r['id']}`: {r['peak_vsg_v']:.6f} V" for r in rows if r["id"] in control]
     regs = [r for r in graded if r["state"].startswith("dc_reg")]
     if regs:
-        md += ["", "| DC regulating load | VOUT min (V) | VOUT max (V) |", "|---|---|---|"]
+        md += ["", "| DC regulating load | VOUT min (V) | VOUT max (V) | Worst IQ (µA) | IQ worst case |",
+               "|---|---|---|---|---|"]
         for load in LOADS:
-            v = [r["vout_v"] for r in regs if r["load_a"] == load]
-            md.append(f"| {load * 1e3:g} mA | {min(v):.6f} | {max(v):.6f} |")
+            group = [r for r in regs if r["load_a"] == load]
+            v = [r["vout_v"] for r in group]
+            iq = max((r for r in group if r["iq_a"] != ""), key=lambda r: r["iq_a"], default=None)
+            current = f"{iq['iq_a'] * 1e6:.4f} | `{iq['id']}`" if iq else "— | —"
+            md.append(f"| {load * 1e3:g} mA | {min(v):.6f} | {max(v):.6f} | {current} |")
+    cold = [max(abs(r["vomin_before_enable"]), abs(r["vomax_before_enable"]))
+            for r in graded if "vomin_before_enable" in r]
+    if cold:
+        md += ["", f"Largest residual |VOUT| before first enable: {max(cold) * 1e6:.4f} µV",
+               f"over {len(cold)} starts (limit {DISCHARGED_V * 1e6:g} µV)."]
     transient = [r for r in graded if r.get("voavg_enabled", "") != "" or r.get("voavg_heavy", "") != ""]
     if transient:
         md += ["", "Transient VOUT window means (V), over all output networks. A loop that",
@@ -399,50 +515,74 @@ def reduce(works: list[Path], record: str, campaigns: list[str]) -> None:
     with open(RECORDS / f"{name}.summary.md", "x") as f:
         f.write("\n".join(md) + "\n")
     print("\n".join(md[:60]))
+    return int(bool(bad) or any(r["verdict"] == "fail" for r in graded))
 
 
 def select_conv(work: list[Path], campaigns: list[str], top: int = 2) -> list[dict]:
     """The ``top`` worst units of every transient state."""
-    wanted, rows, _, _, _ = collect(work, campaigns)
+    wanted, rows, bad, _, _ = collect(work, campaigns)
+    if bad:
+        raise SystemExit(f"cannot select worst units: {len(bad)} results missing or invalid")
     by_id = {u["id"]: u for u in wanted}
     picked = {}
-    for state in dict.fromkeys(r["state"] for r in rows if r["stimulus"] in WINDOWS):
-        group = sorted((r for r in rows if r["state"] == state and r["stimulus"] in WINDOWS),
-                       key=lambda r: -r["peak_vsg_v"])
-        for r in group[:top]:
+    ranked = sorted((r for r in rows if r["stimulus"] in WINDOWS), key=lambda r: -r["peak_vsg_v"])
+    states = dict.fromkeys(r["state"] for r in ranked)
+    for state in states:
+        group = [r for r in ranked if r["state"] == state]
+        chosen = group[:top]
+        if state in ("en_fall", "step_up", "step_down"):
+            # Also bracket the low-capacitance networks where phase-dependent
+            # peaks shifted in the earlier campaign.
+            chosen += [r for r in group if r["cout_f"] == 0.33e-6][:top]
+        for r in chosen:
             picked[r["id"]] = by_id[r["id"]]
     # The repaired core's two baseline cases are checked as well.
     picked.update({u["id"]: u for u in wanted if u["kind"] == "base" and u["core"] == "repaired"})
     return list(picked.values())
 
 
-def conv_record(work: Path, record: str, base_work: list[tuple[list[Path], list[str]]],
-                campaign: str = "conv") -> None:
+def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path], list[str]]],
+                campaign: str = "conv") -> int:
     """Compare the fine-step runs with the runs they refine; keep their traces."""
-    wanted, rows, bad, jobs, found = collect(work, [campaign])
-    old_dt, new_dt = (DT, DT_FINE) if campaign == "conv" else (DT_FINE, DT_FINE / 4)
+    wanted, rows, bad, jobs, found = collect(works, [campaign])
+    source = provenance(works + [d for other, _ in base_work for d in other])
+    new_dt = DT_FINE if campaign == "conv" else DT_FINE / 4
     coarse = {}
     for other, campaigns in base_work:
         for r in collect(other, campaigns)[1]:
             coarse[r["id"], r["state"]] = r["peak_vsg_v"]
     md = [f"# Gate-clamp record {record}: timestep convergence", "",
-          f"{'The worst units of every transient state' if campaign == 'conv' else 'The units that had not converged'}, "
-          f"rerun with the maximum step cut from "
-          f"{old_dt * 1e6:g} to {new_dt * 1e6:g} us. Converged: change <= {CONV_TOL * 1e3:g} mV",
-          "and both peaks within the limit.", "", f"- jobs: {'; '.join(jobs)}",
-          f"- units: {len(wanted)}; without a valid result: {len(bad)}", "",
+          f"{'Worst units of each transient state' if campaign == 'conv' else 'Step-sensitive units'},",
+          f"rerun with a maximum step of {new_dt * 1e6:g} µs. Converged peaks differ by",
+          f"at most {CONV_TOL * 1e3:g} mV and remain within {LIMIT} V.", "",
+          f"- netlist sha256: `{source['netlist_sha256']}`", f"- PDK: `{source['pdk_version']}`",
+          *(f"- job: {job}" for job in jobs),
+          f"- units requested: {len(wanted)}. Without a valid result: {len(bad)}.", "",
           "| State | Unit | Peak, coarse (V) | Peak, fine (V) | Change (mV) | Verdict |",
           "|---|---|---|---|---|---|"]
     of = {u["id"]: u["of"] for u in wanted}
     worst = {}
+    over_limit = 0
     for r in rows:
-        a, b = coarse[of[r["id"]], r["state"]], r["peak_vsg_v"]
+        uid, state = r["id"], r["state"]
+        key = (of[uid], state)
+        if key not in coarse:
+            bad[uid] = f"no coarse result for {of[uid]}"
+            continue
+        a, b = coarse[key], r["peak_vsg_v"]
         if r["state"] not in worst or b > worst[r["state"]][0]:
             worst[r["state"]] = (b, r["id"])
-        ok = abs(b - a) <= CONV_TOL and max(a, b) <= LIMIT
+        if max(a, b) > LIMIT:
+            over_limit += 1
+            verdict = "over limit"
+        elif abs(b - a) > CONV_TOL:
+            verdict = "step-sensitive"
+        else:
+            verdict = "converged"
         md.append(f"| {r['state']} | `{of[r['id']]}` | {a:.6f} | {b:.6f} | {(b - a) * 1e3:+.3f} | "
-                  f"{'pass' if ok else 'fail'} |")
-    md += [f"- `{k}`: {v}" for k, v in bad.items()]
+                  f"{verdict} |")
+    md += ["", f"Comparisons over {LIMIT} V: {over_limit}. Units without a valid comparison: {len(bad)}."]
+    md += [f"- `{k}`: {v}" for k, v in sorted(bad.items())]
     md += ["", "Committed traces (time, VIN, EN, VOUT, EAOUT) of the worst fine-step unit per state:", ""]
     traces = RECORDS / f"{record}.{campaign}-traces"
     traces.mkdir()
@@ -455,11 +595,14 @@ def conv_record(work: Path, record: str, base_work: list[tuple[list[Path], list[
     with open(RECORDS / f"{record}.{campaign}.summary.md", "x") as f:
         f.write("\n".join(md) + "\n")
     print("\n".join(md))
+    return int(bool(bad) or over_limit > 0)
 
 
-def select_refine(work: Path, base_work: list[tuple[list[Path], list[str]]]) -> list[dict]:
+def select_refine(works: list[Path], base_work: list[tuple[list[Path], list[str]]]) -> list[dict]:
     """conv units with a state that moved by more than ``CONV_TOL``."""
-    wanted, rows, _, _, _ = collect(work, ["conv"])
+    wanted, rows, bad, _, _ = collect(works, ["conv"])
+    if bad:
+        raise SystemExit(f"cannot select refinement: {len(bad)} results missing or invalid")
     coarse = {}
     for other, campaigns in base_work:
         for r in collect(other, campaigns)[1]:
@@ -482,9 +625,11 @@ def main() -> None:
                                        "select-refine", "refine-record"))
     ap.add_argument("work", type=Path)
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--local", action="store_true", help="submit: run a few units here, not on the fleet")
-    ap.add_argument("--done", default="", help="stage: skip units with a result in these directories")
+    ap.add_argument("--local", action="store_true", help="submit: run on this host")
+    ap.add_argument("--done", default="", help="stage: skip units with a valid result in these directories")
     ap.add_argument("--vin", default="", help="stage: only these supplies, comma separated")
+    ap.add_argument("--netlist", type=Path, default=NETLIST, help="stage: override the core for comparison")
+    ap.add_argument("--workers", type=int, default=2, help="submit --local: maximum local workers")
     ap.add_argument("--chunk", type=int, default=ss.CHUNK, help="stage: units per fleet job")
     ap.add_argument("--wait", type=int, default=600, help="seconds to wait for fleet capacity")
     opts = ap.parse_args()
@@ -492,13 +637,17 @@ def main() -> None:
     work = works[0]
     if opts.command == "stage":
         stage(work, opts.args, [Path(p).resolve() for p in opts.done.split(",") if p], opts.chunk,
-              tuple(float(v) for v in opts.vin.split(",") if v) or VINS)
+              tuple(float(v) for v in opts.vin.split(",") if v) or VINS, opts.netlist)
     elif opts.command == "probe":
         sys.exit(ss.probe(work, opts.args[0]))
     elif opts.command == "submit":
-        sys.exit(ss.submit(work, opts.args, opts.wait, opts.local))
+        if opts.local:
+            if opts.workers < 1:
+                ap.error("--workers must be positive")
+            sys.exit(submit_local(work, opts.args, opts.workers))
+        sys.exit(ss.submit(work, opts.args, opts.wait))
     elif opts.command == "reduce":
-        reduce(works, opts.args[0], opts.args[1:])
+        sys.exit(reduce(works, opts.args[0], opts.args[1:]))
     elif opts.command == "select":
         # select <work> <campaign ...>: write conv_select.json from a reduction.
         chosen = select_conv(works, opts.args)
@@ -506,14 +655,14 @@ def main() -> None:
         print(len(chosen), "units selected")
     elif opts.command == "select-refine":
         # select-refine <conv-work> <work>:<campaign,...> ...: write refine_select.json.
-        chosen = select_refine(work, parse_works(opts.args))
+        chosen = select_refine(works, parse_works(opts.args))
         (HERE / "refine_select.json").write_text(json.dumps(chosen, indent=1) + "\n")
         print(len(chosen), "units selected")
     else:
         # conv-record <conv-work> <record-id> <work>:<campaign,...> ...
         # refine-record <refine-work> <record-id> <conv-work>:conv
-        conv_record(work, opts.args[0], parse_works(opts.args[1:]),
-                    "conv" if opts.command == "conv-record" else "refine")
+        sys.exit(conv_record(works, opts.args[0], parse_works(opts.args[1:]),
+                             "conv" if opts.command == "conv-record" else "refine"))
 
 
 if __name__ == "__main__":

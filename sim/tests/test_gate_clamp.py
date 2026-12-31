@@ -1,7 +1,14 @@
 """The committed core keeps the pass-gate clamp and row 1's device rules (#31)."""
+import importlib.util
+import json
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 NETLIST = Path(__file__).resolve().parents[2] / "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice"
 MOSFET = re.compile(r"^X\S+ (\S+) (\S+) (\S+) (\S+) (sg13_\w+) w=\S+ l=([\d.]+)u ")
@@ -42,6 +49,100 @@ class GateClamp(unittest.TestCase):
         drain = dev["XMn3"][0]
         self.assertEqual(dev["XRclamp"][:2], ["OUT", drain])
         self.assertNotEqual(drain, "OUT")
+
+
+class CampaignGrading(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = Path(__file__).resolve().parents[1] / "ldo-cmos5l-gate-clamp/campaign.py"
+        spec = importlib.util.spec_from_file_location("gate_clamp_campaign", path)
+        cls.campaign = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", sys.path.copy()), mock.patch.dict(sys.modules):
+            # The PVT and soft-start benches both have a run.py and reduce.py.
+            sys.modules.pop("run", None)
+            sys.modules.pop("reduce", None)
+            spec.loader.exec_module(cls.campaign)
+
+    @staticmethod
+    def dc_log(peak=3.3, iq=29e-6):
+        return "\n".join([
+            *(f"vsg_{state} = {peak!r}" for state in ("reg0", "reg1", "reg50", "dis", "short")),
+            *(f"vout_{state} = 1.8" for state in ("reg0", "reg1", "reg50", "dis")),
+            f"iq_reg0 = {iq!r}", f"iq_reg50 = {iq!r}",
+        ])
+
+    def test_dc_stress_limit_is_inclusive_and_current_limit_is_strict(self):
+        c = self.campaign
+        u = c.units("dc")[0]
+        for peak, iq, verdict in ((3.3, 29e-6, "pass"), (3.3000004, 29e-6, "fail"),
+                                  (3.3, 30e-6, "fail")):
+            with self.subTest(peak=peak, iq=iq):
+                self.assertEqual(c.rows_for(u, c.parse(self.dc_log(peak, iq)))[0]["verdict"], verdict)
+
+    @unittest.skipUnless(shutil.which("ngspice"), "ngspice is needed for the measurement regression")
+    def test_ngspice_grades_a_peak_between_en_fall_and_settled_disable(self):
+        c = self.campaign
+        unit = c.units("en")[0]
+        fields, windows, vout_at, tstop = c.stimulus(unit)
+        self.assertIn(".ic v(vout)=0", fields["IC"])
+        self.assertIn("PWL(0 1", fields["SHORT"])
+        with tempfile.TemporaryDirectory() as tmp:
+            deck = Path(tmp) / "precision.spice"
+            for peak, verdict in ((3.3, "pass"), (3.3000004, "fail")):
+                with self.subTest(peak=peak):
+                    deck.write_text(f"""* Peak in the old 700–850 us gap
+Vout vout 0 dc 0
+.control
+set numdgt=17
+tran 0.5u {tstop!r}
+let vsg = {peak!r} * ((time >= 775e-6) & (time <= 776e-6))
+let tend = time[length(time) - 1]
+print tend
+{c.meas_lines(windows, vout_at)}
+.endc
+.end
+""")
+                    proc = subprocess.run(["ngspice", "-b", str(deck)], capture_output=True,
+                                          text=True, check=True, timeout=15)
+                    got = c.parse(proc.stdout)
+                    rows = {r["state"]: r for r in c.rows_for(unit, got)}
+                    self.assertEqual(rows["en_fall"]["verdict"], verdict)
+                    self.assertEqual(rows["en_fall"]["peak_vsg_v"], peak)
+                    self.assertTrue(775e-6 <= rows["en_fall"]["t_peak_s"] <= 776e-6)
+                    got["vomax_before_enable"] = 0.09155
+                    with self.assertRaisesRegex(ValueError, "VOUT before enable"):
+                        c.rows_for(unit, got)
+
+    def test_one_supply_shard_is_incomplete_and_bad_digest_rejects_its_unit(self):
+        c = self.campaign
+        points = [u for u in c.units("dc") if u["vin"] == c.VINS[0]]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            request = "dc.0.request.json"
+            (work / request).write_text(json.dumps({"decks": [{"id": u["id"]} for u in points]}))
+            (work / "provenance.json").write_text(json.dumps({"netlist_sha256": "netlist"}))
+            c.ss.write_manifest(work)
+            manifest, _ = c.ss.verify(work)
+            attempt = work / c.ss.LOCAL_KLT / "dc.attempt"
+            unit_reports = []
+            for u in points:
+                uid = u["id"]
+                report_dir = attempt / "results/dc.0.request"
+                output = report_dir / uid / "stdout.log"
+                output.parent.mkdir(parents=True)
+                output.write_text(self.dc_log())
+                unit_reports.append(dict(id=uid, exit_code=0, stdout=f"{uid}/stdout.log",
+                                         stdout_sha256=c.ss.sha256(output)))
+            report = report_dir / "report.json"
+            report.write_text(json.dumps(dict(backend="local-parallel", environment={}, units=unit_reports)))
+            (attempt / c.ss.RECEIPT).write_text(json.dumps(dict(manifest=manifest,
+                                                               reports={request: c.ss.sha256(report)})))
+            wanted, rows, bad, _, _ = c.collect([work], ["dc"])
+            self.assertEqual((len(wanted), len(rows), len(bad)), (135, 225, 90))
+            output.write_text(self.dc_log(3.3000004))
+            _, rows, bad, _, _ = c.collect([work], ["dc"])
+            self.assertEqual((len(rows), len(bad)), (220, 91))
+            self.assertIn("sha256 differs", bad[points[-1]["id"]])
 
 
 if __name__ == "__main__":

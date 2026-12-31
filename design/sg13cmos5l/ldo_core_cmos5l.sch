@@ -9,10 +9,10 @@ v {xschem version=3.4.7 file_version=1.3
 *
 * CHANGED IN 2AMLogic/sg13cmos5l-ldo (issue #31): pass-gate clamp. Mcl1,
 * Mcl2 and Mcl3 are diode-connected sg13_hv_pmos in series from VIN to
-* EAOUT, each body at its own source. They are off in regulation and in
-* dropout, and conduct only when VIN - EAOUT approaches 3 V (startup, load
-* steps, output short), against the current that Rclamp in the amplifier
-* limits. This keeps the pass device's |Vsg| within 3.3 V at VIN = 3.63 V.
+* EAOUT, each body at its own source. The 12 um widths limit leakage at
+* hot fast corners. The stack conducts as VIN - EAOUT approaches 3 V
+* during startup, load steps or short application. Rclamp limits the
+* amplifier pull-down current so the stack can hold |Vsg| within 3.3 V.
 * Evidence: sim/ldo-cmos5l-gate-clamp/.
 *
 * ldo_core_cmos5l -- SG13CMOS5L LDO core (issue #20, phase 2/4 of the
@@ -325,7 +325,7 @@ N 630 450 570 450 {}
 C {lab_pin.sym} 570 450 0 0 {name=l21 lab=EN}
 N 670 450 740 450 {}
 C {lab_pin.sym} 740 450 0 0 {name=l22 lab=VIN}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 1200 200 0 0 {name=Mcl1 model=sg13_hv_pmos w=30u l=0.5u ng=1 m=1}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 1200 200 0 0 {name=Mcl1 model=sg13_hv_pmos w=12u l=0.5u ng=1 m=1}
 N 1220 170 1220 110 {}
 C {lab_pin.sym} 1220 110 0 0 {name=l26 lab=VIN}
 N 1220 230 1220 290 {}
@@ -334,7 +334,7 @@ N 1180 200 1120 200 {}
 C {lab_pin.sym} 1120 200 0 0 {name=l28 lab=CL1}
 N 1220 200 1290 200 {}
 C {lab_pin.sym} 1290 200 0 0 {name=l29 lab=VIN}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 1200 450 0 0 {name=Mcl2 model=sg13_hv_pmos w=30u l=0.5u ng=1 m=1}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 1200 450 0 0 {name=Mcl2 model=sg13_hv_pmos w=12u l=0.5u ng=1 m=1}
 N 1220 420 1220 360 {}
 C {lab_pin.sym} 1220 360 0 0 {name=l30 lab=CL1}
 N 1220 480 1220 540 {}
@@ -343,7 +343,7 @@ N 1180 450 1120 450 {}
 C {lab_pin.sym} 1120 450 0 0 {name=l32 lab=CL2}
 N 1220 450 1290 450 {}
 C {lab_pin.sym} 1290 450 0 0 {name=l33 lab=CL1}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 1200 700 0 0 {name=Mcl3 model=sg13_hv_pmos w=30u l=0.5u ng=1 m=1}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 1200 700 0 0 {name=Mcl3 model=sg13_hv_pmos w=12u l=0.5u ng=1 m=1}
 N 1220 670 1220 610 {}
 C {lab_pin.sym} 1220 610 0 0 {name=l34 lab=CL2}
 N 1220 730 1220 790 {}

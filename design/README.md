@@ -19,11 +19,12 @@ where they mention the divider.
 The pass device's |V_SG| is kept within 3.3 V up to V_IN = 3.63 V by two parts
 (issue #31):
 
-- `Mcl1`–`Mcl3` (HV PMOS, 30 µm / 0.5 µm, diode connected, each body at its own
-  source) in series from V_IN to the pass gate. They conduct only when
-  V_IN − V(gate) approaches 3 V.
-- `Rclamp` (`rhigh`, about 9 kΩ) between the drain of `Mn3` and the amplifier
-  output. It limits the current the clamp has to supply when the loop saturates.
+- `Mcl1`–`Mcl3` (HV PMOS, 12 µm / 0.5 µm, diode connected, each body at its own
+  source) in series from V_IN to the pass gate. The narrower devices reduce
+  subthreshold current at hot fast corners during regulation.
+- `Rclamp` (`rhigh`, 1 µm × 12 µm, about 18 kΩ) between the drain of `Mn3` and the amplifier
+  output. It limits the current the clamp has to supply when the loop saturates
+  so the narrower diode stack can still hold the pass gate within its rating.
 
 A clamp referred to V_IN was chosen over a fixed floor on the gate node, which
 would have taken gate drive away in dropout. Evidence and limits:
