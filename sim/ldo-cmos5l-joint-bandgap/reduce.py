@@ -47,8 +47,10 @@ def tagged(text: str, tag: str) -> list[list[str]]:
     return [line.split()[1:] for line in text.splitlines() if line.startswith(tag + " ")]
 
 
-def wave(path: Path) -> dict[str, list[float]]:
-    with open(path) as f:
+def wave(source: Path | bytes) -> dict[str, list[float]]:
+    """Read ngspice wrdata from a file or a snapshot verified against its receipt."""
+    stream = io.StringIO(source.decode()) if isinstance(source, bytes) else open(source)
+    with stream as f:
         names = f.readline().split()
         cols = [[] for _ in names]
         for line in f:

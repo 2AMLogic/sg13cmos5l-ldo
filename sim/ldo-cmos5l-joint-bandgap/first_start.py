@@ -1,24 +1,19 @@
 """Grade the ideal-reference first-start campaign and retain the traces at both limits."""
 
 import argparse
-import hashlib
 import json
 import lzma
 import math
-import platform
 from itertools import pairwise
 from pathlib import Path
 
+import receipts
 import reduce
 import run
 
 
-def sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def grade(unit, path):
-    data = reduce.wave(path)
+def grade(unit, source):
+    data = reduce.wave(source)
     t, v = data["time"], data["v(vouti)"]
     ramp = unit["ramp"]
     en_us = 100 + ramp + run.EN_DELAY_US
@@ -58,39 +53,19 @@ def campaign(work, record):
     if report["status"] != "pass" or report["engine"] != "ngspice":
         raise ValueError("ngspice campaign incomplete")
 
-    provenance = json.loads((work / "provenance.json").read_text())
+    inputs = receipts.CampaignInputs(work)
     version = report["environment"]["engine_version"]
-    drift = run.toolchain.check(provenance["pdk_version"], f"ngspice-{version}",
-                                platform.python_version())
-    if drift:
-        raise ValueError(run.toolchain.format_drifts(drift))
-    core_hash = sha256(run.LDO)
-    pdk = run.pdk_mod.find_pdk(run.SIM)
-    staged = {path.removeprefix("libs.tech/ngspice/"): digest
-              for path, digest in provenance["file_sha256"].items()}
-    staged.update(provenance["netlist_sha256"])
     rows = []
     for unit in units:
         uid = unit["id"]
-        directory = results / uid
-        receipt = json.loads((directory / "unit.json").read_text())
-        key = receipt["key"]
-        wave = directory / "wave.dat"
-        deck_hash = hashlib.sha256(run.render(unit, pdk).encode()).hexdigest()
-        if (receipt["result"]["id"] != uid or receipt["result"]["status"] != "pass"
-                or key["includes"]["ldo.spice"] != core_hash
-                or key["deck_sha256"] != deck_hash or key["engine_version"] != version
-                or any(staged.get(p) != digest for p, digest in key["includes"].items())
-                or receipt["output_sha256"]["wave.dat"] != sha256(wave)):
-            raise ValueError(f"{uid}: simulation receipt does not match the campaign inputs or waveform")
+        result = inputs.verify(uid, "wave.dat", {f"{uid}.spice": run.render(unit, inputs.pdk)},
+                               version=version)
         try:
-            row = grade(unit, wave)
+            row = grade(unit, result.data)
         except (KeyError, ValueError) as exc:
             raise ValueError(f"{uid}: {exc}") from exc
-        rows.append({"case": uid, **row, "wave_sha256": receipt["output_sha256"]["wave.dat"]})
+        rows.append({"case": uid, **row, "wave_sha256": result.output_sha256})
 
-    record.mkdir(parents=True, exist_ok=False)
-    reduce.write_csv(record / "cases.csv", rows, digits=10)
     worst_peak = max(rows, key=lambda r: r["peak_v"])
     settled = [r for r in rows if r["settle_us"] is not None]
     limiting = {r["case"] for r in rows if r["peak_v"] == worst_peak["peak_v"]}
@@ -99,11 +74,22 @@ def campaign(work, record):
         slowest = max(settled, key=lambda r: r["settle_us"])
         limiting.update(r["case"] for r in settled if r["settle_us"] == slowest["settle_us"])
         print(f'Longest settling time {slowest["settle_us"]:.4f} us at {slowest["case"]}')
-    for uid in sorted(limiting):
-        (record / f"{uid}.dat.xz").write_bytes(lzma.compress((results / uid / "wave.dat").read_bytes()))
+    traces = {}
+    for row in rows:
+        uid = row["case"]
+        if uid in limiting:
+            data = (results / uid / "wave.dat").read_bytes()
+            if receipts.digest(data) != row["wave_sha256"]:
+                raise ValueError(f"{uid}: limiting trace changed after grading")
+            traces[uid] = lzma.compress(data)
+
+    record.mkdir(parents=True, exist_ok=False)
+    reduce.write_csv(record / "cases.csv", rows, digits=10)
+    for uid, compressed in traces.items():
+        (record / f"{uid}.dat.xz").write_bytes(compressed)
     passed = sum(r["verdict"] == "PASS" for r in rows)
     print(f"{passed}/{len(rows)} pass, 0 missing or invalid")
-    print(f'Core {core_hash}, PDK {provenance["pdk_version"]}, ngspice {version}')
+    print(f'Core {inputs.netlists["ldo.spice"]}, PDK {inputs.pdk.version}, ngspice {version}')
     return passed == len(rows)
 
 

@@ -19,7 +19,8 @@ v {xschem version=3.4.7 file_version=1.3
 *    Msscharge's drain SSX and SSR. Disabled, Msscas is off. Enabled, Mssd
 *    keeps SSX at least one |Vsg| above SSR, also when the reference on INN
 *    is unpowered, so SSX is not low when XMbdis lifts IBIAS to VDD. Neither
-*    depends on INN. Cssx lifts SSX with VDD at power-up.
+*    depends on INN. The 4 x 4 um Cssx lifts SSX at power-up while limiting
+*    VDD feedthrough to SSX during an enabled line step.
 *  - Mssxhold, a long diode from SSEN, holds SSX up while disabled, so that
 *    leakage does not set Msscharge's gate-to-drain voltage. Off when enabled.
 *
@@ -475,7 +476,7 @@ N 3240 600 3280 600 {}
 C {lab_pin.sym} 3240 600 0 0 {name=l67 lab=INN}
 N 3320 600 3400 600 {}
 C {lab_pin.sym} 3400 600 0 0 {name=l68 lab=SSR}
-C {sg13cmos5l_pr/cap_cmomi.sym} 3300 900 0 0 {name=Cssx model=cap_cmomi w=10e-6 l=10e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
+C {sg13cmos5l_pr/cap_cmomi.sym} 3300 900 0 0 {name=Cssx model=cap_cmomi w=4e-6 l=4e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
 N 3300 810 3300 870 {}
 C {lab_pin.sym} 3300 810 0 0 {name=l69 lab=VDD}
 N 3300 930 3300 990 {}

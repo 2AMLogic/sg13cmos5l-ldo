@@ -2,7 +2,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import gate_settled
 import gate_stress
@@ -31,7 +30,7 @@ class GateStress(unittest.TestCase):
     def test_transients_lower_gmin(self):
         for mode in gate_stress.MODES:
             text = gate_stress.deck(gate_stress.units(mode)[0], PDK, mode)
-            self.assertIn(".options gmin=1e-18\n.control", text)
+            self.assertRegex(text, r"\.options gmin=1e-18(?: [^\n]*)?\n\.control")
 
     def test_late_only_trace_is_rejected(self):
         text = "Vin VIN 0 PWL(0 0 100u 0 110u 3.63)\nVen EN 0 PWL(0 0 600u 0 601u 3.63)\n"
@@ -57,6 +56,30 @@ class GateStress(unittest.TestCase):
         text = gate_stress.deck(units[0], PDK, "refoff")
         self.assertIn("Xbg BGRAIL BGOUT 0", text)
         self.assertEqual(set(gate_stress.stimuli(text)), set(gate_stress.SOURCES))
+
+    def test_enabled_line_step_starts_in_regulation(self):
+        units = gate_stress.units("line")
+        self.assertEqual(len({u["id"] for u in units}), 45)
+        unit = next(u for u in units if u["id"] == "line-ss-wcs--40c-5ns")
+        text = gate_stress.deck(unit, PDK, "line")
+        sources = gate_stress.stimuli(text)
+        self.assertEqual(sources["v(en)"], sources["v(vin)"])
+        self.assertEqual([v for t, v in sources["v(vin)"]], [2.97, 2.97, 3.63, 3.63])
+        t = [t for t, v in sources["v(vin)"]]
+        self.assertAlmostEqual((t[2] - t[1]) * 1e9, 5)
+        self.assertIn("tran 0.25n 2.3u 0 0.25n", text)
+        self.assertIn("method=trap reltol=1e-5", text)
+
+        # The right supply edge on a discharged output is a different test.
+        time = [i * 0.25e-9 for i in range(9201)]
+        vin = [2.97 + 0.66 * min(1.0, max(0.0, (t - 2e-6) / 5e-9)) for t in time]
+        data = {"time": time, "v(vin)": vin, "v(en)": vin, "v(vouti)": [1.8] * len(time),
+                "v(voutj)": [1.8] * len(time), "v(vrefi)": [1.2] * len(time),
+                "v(vrefj)": [1.2] * len(time)}
+        gate_stress.check_coverage(data, text, "line")
+        data["v(voutj)"][0] = 0.0
+        with self.assertRaisesRegex(ValueError, "outside regulation"):
+            gate_stress.check_coverage(data, text, "line")
 
     def test_hold_grids(self):
         self.assertEqual(len(gate_stress.units()), 90)
@@ -84,23 +107,13 @@ class GateSettled(unittest.TestCase):
             self.read(good, good[:-4] + "nan")
 
     def test_constant_mismatch_draws_are_rejected(self):
-        unit = gate_settled.units()[0]
         values = dict.fromkeys(gate_settled.NODES, 0.0)
         # A naive mean of 500 identical charge stresses can round away from
         # the measured value and produce a spurious nonzero variance.
         values.update(vin=3.63, ibi=1.20217, ibj=1.20217)
-        samples = " ".join(str(values[node]) for node in gate_settled.NODES)
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            nominal = work / "results" / f"{unit['id']}-nom" / "nominal.txt"
-            mismatch = work / "results" / f"{unit['id']}-mm" / "draws.txt"
-            nominal.parent.mkdir(parents=True)
-            mismatch.parent.mkdir(parents=True)
-            nominal.write_text(f"0 {samples}\n")
-            mismatch.write_text(f"1 {samples}\n" * 500)
-            with patch.object(gate_settled, "units", return_value=[unit]):
-                with self.assertRaisesRegex(ValueError, "zero spread"):
-                    gate_settled.campaign(work, work / "record")
+        draws = [[values[n] for n in gate_settled.NODES]] * gate_settled.DRAWS
+        with self.assertRaisesRegex(ValueError, "zero spread"):
+            gate_settled.summarize(draws, "i", True, "draws.txt")
 
     def test_solver_options_survive_reset(self):
         text = gate_settled.deck(gate_settled.units()[0], PDK, mm=True)

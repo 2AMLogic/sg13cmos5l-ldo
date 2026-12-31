@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 import gate_stress
+import receipts
 import reduce
 import run
 
@@ -101,9 +102,10 @@ def stresses(values: list[float], core: str) -> dict[str, float]:
     return gate_stress.stresses(data, core)
 
 
-def read_draws(path: Path, count: int) -> list[list[float]]:
+def read_draws(path: Path, count: int, *, data: bytes | None = None) -> list[list[float]]:
     """One row per successful solve. A failed solve writes only the flag, and is rejected."""
-    rows = [line.split()[1:] for line in path.read_text().splitlines()]
+    text = path.read_text() if data is None else data.decode()
+    rows = [line.split()[1:] for line in text.splitlines()]
     failed = sum(len(r) != len(NODES) for r in rows)
     if len(rows) != count or failed:
         raise ValueError(f"{path}: expected {count} solves, got {len(rows)} with {failed} failed")
@@ -115,29 +117,40 @@ def read_draws(path: Path, count: int) -> list[list[float]]:
     return draws
 
 
+def summarize(draws, core, mismatch, path):
+    per_draw = [stresses(d, core) for d in draws]
+    worst = {dev: max(s[dev] for s in per_draw) for dev in gate_stress.DEVICES}
+    charge = [s["Msscharge"] for s in per_draw]
+    if mismatch and min(charge) == max(charge):
+        raise ValueError(f"{path}: zero spread for core {core}, mismatch is not active")
+    mean = sum(charge) / len(draws)
+    sigma = (sum((v - mean) ** 2 for v in charge) / max(1, len(draws) - 1)) ** 0.5
+    ssx = NODES.index(f"x{core}.xamp.ssx")
+    passed = sum(max(s.values()) <= gate_stress.LIMIT for s in per_draw)
+    return {"ssx_min": min(d[ssx] for d in draws), "Msscharge_mean": mean,
+            "Msscharge_sigma": sigma, **worst,
+            "verdict": "PASS" if passed == len(draws) else "FAIL"}, passed
+
+
 def campaign(work: Path, record: Path) -> bool:
+    inputs = receipts.CampaignInputs(work)
     rows, passed, total = [], 0, 0
     for unit in units():
         for suffix, name, count in (("nom", "nominal", 1), ("mm", "draws", DRAWS)):
-            path = work / "results" / f"{unit['id']}-{suffix}" / f"{name}.txt"
-            draws = read_draws(path, count)
+            uid = f"{unit['id']}-{suffix}"
+            mm = suffix == "mm"
+            result = inputs.verify(uid, f"{name}.txt", {f"{uid}.spice": deck(unit, inputs.pdk, mm)},
+                                   bandgap="bandgap_mm1.spice" if mm else "bandgap_wrapped.spice")
+            path = work / "results" / uid / f"{name}.txt"
+            draws = read_draws(path, count, data=result.data)
             for core, label in (("i", "ideal"), ("j", "bandgap")):
-                all_stress = [stresses(d, core) for d in draws]
-                worst = {dev: max(s[dev] for s in all_stress) for dev in gate_stress.DEVICES}
-                ssx = [d[NODES.index(f"x{core}.xamp.ssx")] for d in draws]
-                charge = [s["Msscharge"] for s in all_stress]
-                if suffix == "mm" and min(charge) == max(charge):
-                    raise ValueError(f"{path}: zero spread for {label} reference, mismatch is not active")
-                mean = sum(charge) / count
-                sigma = (sum((c - mean) ** 2 for c in charge) / max(1, count - 1)) ** 0.5
-                if suffix == "mm":
+                summary, n_pass = summarize(draws, core, mm, path)
+                if mm:
                     total += count
-                    passed += sum(max(s.values()) <= gate_stress.LIMIT for s in all_stress)
-                rows.append({"case": unit["id"], "reference": label, "mismatch": suffix == "mm",
-                             "draws": count, "ssx_min": min(ssx), "Msscharge_mean": mean,
-                             "Msscharge_sigma": sigma, **worst,
-                             "verdict": "PASS" if max(worst.values()) <= gate_stress.LIMIT
-                             else "FAIL"})
+                    passed += n_pass
+                rows.append({"case": unit["id"], "reference": label, "mismatch": mm,
+                             "draws": count, **summary, "deck_sha256": result.deck_sha256,
+                             "output_sha256": result.output_sha256})
     record.mkdir(parents=True, exist_ok=True)
     reduce.write_csv(record / "gate_settled.csv", rows, digits=6)
     for dev in gate_stress.DEVICES:

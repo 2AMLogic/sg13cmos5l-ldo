@@ -35,7 +35,7 @@ XMssreset SSR SSEN VSS VSS sg13_hv_nmos w=5u l=1u ng=1 m=1 mm_ok=1
 XMssin N1 SSR TAIL TAIL sg13_hv_pmos w=20u l=1u ng=2 m=1 mm_ok=1
 XMsscas SSC SSEN SSX SSX sg13_hv_pmos w=5u l=1u ng=1 m=1 mm_ok=1
 XMssclamp VSS INN SSR SSR sg13_hv_pmos w=1u l=1u ng=1 m=1 mm_ok=1
-XCssx VDD SSX cap_cmomi w=10e-6 l=10e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XCssx VDD SSX cap_cmomi w=4e-6 l=4e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
 XRsstop ENB SSEN VSS rhigh w=0.5e-6 l=28.81e-6 m=1 b=39 mm_ok=1
 XRssbot1 SSEN SSMID VSS rhigh w=0.5e-6 l=28.81e-6 m=1 b=79 mm_ok=1
 XRssbot2 SSMID VSS VSS rhigh w=0.5e-6 l=28.81e-6 m=1 b=79 mm_ok=1

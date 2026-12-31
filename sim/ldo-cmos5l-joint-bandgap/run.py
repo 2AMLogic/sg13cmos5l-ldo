@@ -221,6 +221,20 @@ def first_start_units() -> list[dict]:
             if u["bench"] == "startup" and u["order"] == "supply-first" and u["load"] == "noload"]
 
 
+def core_netlists() -> dict[str, str]:
+    wrapped = wrap_bandgap(pinned_bandgap())
+    ldo = LDO.read_text()
+    return {
+        "bandgap_wrapped.spice": wrapped, "bandgap_mm1.spice": set_mm_ok(wrapped, 1),
+        "ldo.spice": ldo, "ldo_mm0.spice": set_mm_ok(ldo, 0),
+    }
+
+
+def model_files(pdk):
+    models = pdk.path / "libs.tech/ngspice/models"
+    return [*pdk.model_closure(), *(models / n for n in PNP_FILES)]
+
+
 def stage(work: Path, *, first_start: bool = False) -> None:
     if first_start and any(work.iterdir()):
         raise SystemExit(f"{work}: stage first-start in an empty directory")
@@ -230,28 +244,23 @@ def stage(work: Path, *, first_start: bool = False) -> None:
     if pdk.version != pins["pdk_version"]:
         raise SystemExit(f"PDK {pdk.version} is not the pin {pins['pdk_version']}")
     models = pdk.path / "libs.tech/ngspice/models"
-    closure = [*pdk.model_closure(), *(models / n for n in PNP_FILES)]
-    for sub, files in (("models", closure), ("osdi", pdk.osdi)):
+    for sub, files in (("models", model_files(pdk)), ("osdi", pdk.osdi)):
         (work / sub).mkdir(parents=True, exist_ok=True)
         for source in files:
             shutil.copyfile(source, work / sub / source.name)
     (work / "models/joint_mos_mc.lib").write_text(
         joint_mos_lib((models / "cornerMOShv.lib").read_text()))
 
-    wrapped = wrap_bandgap(pinned_bandgap())
-    ldo = LDO.read_text()
-    netlists = {
-        "bandgap_wrapped.spice": wrapped, "bandgap_mm1.spice": set_mm_ok(wrapped, 1),
-        "ldo.spice": ldo, "ldo_mm0.spice": set_mm_ok(ldo, 0),
-    }
+    netlists = core_netlists()
     for name, text in netlists.items():
         (work / name).write_text(text)
     diff = []
     for a, b in (("bandgap_wrapped.spice", "bandgap_mm1.spice"), ("ldo.spice", "ldo_mm0.spice")):
         diff += difflib.unified_diff(netlists[a].splitlines(True),
                                      netlists[b].splitlines(True), a, b, n=0)
-    wrapper = difflib.unified_diff(pinned_bandgap().splitlines(True), wrapped.splitlines(True),
-                                   "pinned bandgap_top.spice", "bandgap_wrapped.spice", n=0)
+    wrapper = difflib.unified_diff(
+        pinned_bandgap().splitlines(True), netlists["bandgap_wrapped.spice"].splitlines(True),
+        "pinned bandgap_top.spice", "bandgap_wrapped.spice", n=0)
     (work / "netlist-diffs.patch").write_text("".join([*wrapper, *diff]))
 
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
@@ -271,10 +280,8 @@ def stage(work: Path, *, first_start: bool = False) -> None:
                  "decks": items[n:n + CHUNK]},
                 indent=1) + "\n")
     (work / "units.json").write_text(json.dumps(selected, indent=1) + "\n")
-    hashes = pdk.file_hashes()
-    for name in PNP_FILES:
-        hashes[f"libs.tech/ngspice/models/{name}"] = hashlib.sha256(
-            (models / name).read_bytes()).hexdigest()
+    hashes = {p.relative_to(pdk.path).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in [*model_files(pdk), *pdk.osdi]}
     (work / "provenance.json").write_text(json.dumps({
         "pdk_version": pdk.version, "file_sha256": hashes,
         "bandgap_commit": lock_source()["commit"],
