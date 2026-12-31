@@ -1,8 +1,10 @@
 """The committed core keeps the pass-gate clamp and row 1's device rules (#31)."""
 import contextlib
+import csv
 import importlib.util
 import io
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -193,33 +195,132 @@ print tend
         self.assertEqual(lines, ["- `a.osdi` sha256: `abc`",
                                  "- OpenVAF-Reloaded: not recorded; `--target-cpu`: not recorded"])
 
-    def test_phase_bound_fails_on_a_missing_run_and_an_uncovered_sample(self):
+    def test_phase_bounds_grade_the_entire_grid_and_replay_the_winning_phase(self):
         c = self.campaign
         parent = c.units("step")[0]
-        chosen = [dict(parent, id=f"bounds-{level}", of=parent["id"], dt=dt, bound_state="step_up",
-                       period=0.0, edge_delay=0.0, recorded_v=2.0, netlist_sha256="n",
-                       pre_trace="pre.dat") for level, (dt, _) in enumerate(c.BOUND_LEVELS)]
-        cases = (("covered", chosen, {}, 2.0, 0), ("uncovered", chosen, {}, 1.9, 1),
-                 ("missing", chosen, {"bounds-1": "no completed result"}, 2.0, 1))
-        for name, wanted, bad, peak, expected in cases:
-            rows = [dict(id=u["id"], state=state, peak_vsg_v=peak, t_peak_s=1e-4)
-                    for u in wanted if u["id"] not in bad for state in ("event", "envelope")]
+        chosen = [dict(parent, id=f"bounds-{level}", of=parent["id"], dt=dt,
+                       bound_state="step_up", period=0.0, edge_delay=delay, recorded_v=2.0,
+                       phase=index, phases=count)
+                  for level, dt, index, count, delay in c.phase_grid(0.0)]
+        cases = (
+            ("covered", (2.0, 2.001, 2.003), None, None, "pass"),
+            ("coarse_max", (2.004, 2.000, 2.001), None, None, "pass"),
+            ("over_rating", (2.7, 2.7, 3.31), None, None, "observed peak over rating"),
+            ("over_allowance", (3.296, 3.295, 3.294), None, None, "upper estimate exceeds rating"),
+            ("replay_over_rating", (2.0, 2.0, 2.0), None, 3.31, "replay peak 3.310000000 V exceeds rating"),
+            ("replay_mismatch", (2.0, 2.0, 2.0), None, 2.001, "replay peak or time differs"),
+            ("replay_over_allowance", (3.295, 3.295, 3.295), None, 3.295000002,
+             "replay peak plus allowance exceeds rating"),
+            ("unresolved", (2.0, 2.0, 2.01), None, None, "unresolved at the finest level"),
+            ("uncovered", (1.9, 1.9, 1.9), None, None, "original sample exceeds"),
+            ("missing", (2.0, 2.0, 2.0), 2, None, "incomplete phase grid"),
+        )
+        for name, values, missing, wave_override, verdict in cases:
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                work = Path(tmp)
+                root = Path(tmp)
+                work, records = root / "staged", root / "records"
+                work.mkdir()
+                records.mkdir()
+                digest = c.ss.sha256(c.NETLIST)
+                source = {"netlist_sha256": digest, "pdk_version": "p"}
+                evidence = dict(source, models={}, source="winners", ngspice_major=47,
+                                edges={"step_up": {"parent": parent["id"], "recorded_v": 2.0,
+                                                   "period_s": 0.0, "samples": []}})
+                shutil.copyfile(c.NETLIST, work / "core.spice")
+                (work / c.BOUND_EVIDENCE).write_text(json.dumps(evidence))
+                for u in chosen:
+                    (work / f"{u['id']}.spice").write_text("* deck\n* no waveform\n.end\n")
+                c.ss.write_manifest(work)
+                earlier = records / f"{name}.bounds.csv"
+                earlier.write_text("refinement record\n")
+                bad = {chosen[missing]["id"]: "no completed result"} if missing is not None else {}
+                rows = [dict(id=u["id"], state=state, peak_vsg_v=pk, t_peak_s=2e-4)
+                        for u, pk in zip(chosen, values) if u["id"] not in bad
+                        for state in ("event", "envelope")]
 
-                def trace_run(u, inputs, directory):
+                def trace_run(u, inputs, directory, deck):
+                    self.assertIn(c.WRDATA, deck)
                     directory.mkdir()
-                    (directory / "wave.dat").write_text("header\n")
-                    return rows[-1:] or [dict(peak_vsg_v=peak, t_peak_s=1e-4)]
+                    peak = values[int(u["id"][-1])] if wave_override is None else wave_override
+                    (directory / "wave.dat").write_text(
+                        " ".join(c.WAVE_HEADER) + f"\n0 0 0 0 0\n0.0002 {peak} 0 0 0\n0.0004 0 0 0 0\n")
+                    return [r for r in rows if r["id"] == u["id"]]
 
-                with mock.patch.object(c, "RECORDS", work), mock.patch.object(
-                    c, "collect", return_value=(wanted, rows, bad, [], {})
-                ), mock.patch.object(c, "provenance", return_value={"netlist_sha256": "n", "pdk_version": "p"}
-                ), mock.patch.object(c, "trace_run", trace_run), mock.patch.object(
-                    c, "local_ngspice_major", return_value=47
-                ), mock.patch.object(c.phase_bounds, "ripple_period", return_value=0.0
-                ), contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(c.bounds_record([work], name, work / "scratch"), expected)
+                with mock.patch.object(c, "RECORDS", records), mock.patch.object(
+                    c, "collect", return_value=(chosen, rows, bad, [], {})
+                ), mock.patch.object(c, "provenance", return_value=source), mock.patch.object(
+                    c, "trace_run", side_effect=trace_run
+                ) as replay, mock.patch.object(c, "local_ngspice_major", return_value=47), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(c.bounds_record([work], name, root / "scratch"), int(verdict != "pass"))
+                summary = (records / f"{name}.bounds.summary.md").read_text()
+                self.assertIn(verdict, summary)
+                self.assertEqual(earlier.read_text(), "refinement record\n")
+                with (records / f"{name}.edge-bounds.csv").open() as out:
+                    measurements = list(csv.DictReader(out))
+                self.assertEqual(len(measurements), 3 - len(bad))
+                if verdict == "pass":
+                    self.assertEqual(replay.call_args.args[0]["id"], chosen[values.index(max(values))]["id"])
+                    self.assertIn(f"{max(values) + c.CONV_TOL:.6f}", summary)
+                    self.assertEqual(len(list(records.glob("*.bounds-traces/*.gz"))), 1)
+                else:
+                    self.assertEqual(list(records.glob("*.bounds-traces/*.gz")), [])
+                if name == "over_rating":
+                    self.assertEqual(measurements[-1]["verdict"], "fail")
+
+    def test_phase_period_survives_removal_of_selector_inputs_and_binds_model_files(self):
+        c = self.campaign
+        parent = c.units("en")[0]
+        source_record = (
+            f"- netlist sha256: `{c.ss.sha256(c.NETLIST)}`\n"
+            f"| en_fall | `{parent['id']}` | `grid` | 2.0 | 1.0 | 600 | [trace](example.gz) |\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = root / "example.osdi"
+            model.write_text("first model")
+            pdk = SimpleNamespace(version="p", osdi=[model], model_closure=lambda: [],
+                                  file_hashes=lambda: {"osdi/example.osdi": c.ss.sha256(model)})
+            summary = root / "winners.md"
+            summary.write_text(source_record)
+
+            def trace_run(u, inputs, directory, deck):
+                directory.mkdir()
+                # Thirty microseconds of settled, two-microsecond ripple.
+                samples = [f"{i * 1e-7:.12g} 3.3 0 {1.8 + 0.02 * math.sin(i * math.pi / 10):.12g} 2\n"
+                           for i in range(5695, 6001)]
+                (directory / "wave.dat").write_text(" ".join(c.WAVE_HEADER) + "\n" + "".join(samples))
+
+            with mock.patch.object(c.pdk_mod, "find_pdk", return_value=pdk), mock.patch.object(
+                c.toolchain, "load_pins", return_value={"pdk_version": "p"}
+            ), mock.patch.object(c, "trace_run", side_effect=trace_run), mock.patch.object(
+                c, "local_ngspice_major", return_value=47
+            ), contextlib.redirect_stdout(io.StringIO()):
+                chosen, evidence = c.select_bounds(summary, root / "selector")
+                self.assertEqual(len(chosen), 28)
+                self.assertAlmostEqual(evidence["edges"]["en_fall"]["period_s"], 2e-6)
+                selection = root / "selection.json"
+                c.write_selection(selection, "bounds", chosen, evidence)
+                work = root / "staged"
+                build = {"openvaf": "release", "target_cpu": "test"}
+                c.stage(work, ["bounds"], selection_files=[selection], model_build=build)
+                (root / "selector").rename(root / "moved")
+                selection.rename(root / "moved.json")
+                _, files = c.ss.verify(work)
+                staged = c.staged_bound_evidence(work, files)
+                self.assertEqual(c.bound_groups(chosen, staged)["en_fall"], chosen)
+                self.assertEqual(staged, evidence)
+                retry = root / "retry"
+                c.stage(retry, ["bounds"], done=[work])
+                self.assertEqual(c.staged_bound_evidence(retry, c.ss.verify(retry)[1]), staged)
+                self.assertEqual(c.provenance([work, retry])["model_build"], build)
+                model.write_text("other model")
+                with self.assertRaisesRegex(SystemExit, "different netlist or model build"):
+                    c.stage(root / "other", ["bounds"], selection_files=[root / "moved.json"])
+                # A stage using another model cannot borrow the measured period.
+                (work / "osdi/example.osdi").write_text("other model")
+                with self.assertRaisesRegex(SystemExit, "changed since stage"):
+                    c.ss.verify(work)
 
     def test_state_winners_come_from_the_record_and_keep_the_original_step(self):
         c = self.campaign

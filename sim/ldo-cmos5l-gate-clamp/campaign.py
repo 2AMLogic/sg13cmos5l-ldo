@@ -34,7 +34,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from itertools import product
+from itertools import pairwise, product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -102,6 +102,10 @@ SELECTIONS = ("conv", "refine", "winners", "bounds")
 BOUND_LEVELS = ((DT_FINE / 4, 4), (DT_FINE / 16, 8), (DT_FINE / 64, 16))
 #: The staged copy, covered by the run manifest.
 SELECTION = "selection.json"
+BOUND_EVIDENCE = "bounds-evidence.json"
+WRDATA = "wrdata wave.dat v(vin) v(en) v(vout) v(xtop.eaout)"
+WAVE_HEADER = ("time", "v(vin)", "v(en)", "v(vout)", "v(xtop.eaout)")
+TRACE_PEAK_TOL = 1e-8  # Allow 10 nV numerical variation in an independent replay.
 
 
 def pvt():
@@ -266,7 +270,7 @@ def render(u: dict, pdk) -> tuple[str, list[str]]:
         "DT": repr(u["dt"]), "TSTOP": repr(tstop),
         "TRTOL": f" trtol={u['trtol']}" if "trtol" in u else "",
         "MEAS": meas_lines(windows, vout_at),
-        "WRDATA": "wrdata wave.dat v(vin) v(en) v(vout) v(xtop.eaout)" if wave else "* no waveform",
+        "WRDATA": WRDATA if wave else "* no waveform",
     })
     return fill("tran.spice.tmpl", fields), ["wave.dat"] if wave else []
 
@@ -290,18 +294,21 @@ def staged_selections(works: list[Path], campaigns: list[str]) -> dict[str, list
     return out
 
 
-def write_selection(path: Path, campaign: str, chosen: list[dict]) -> None:
+def write_selection(path: Path, campaign: str, chosen: list[dict], evidence: dict | None = None) -> None:
     """Write a new selection file. An existing one is never replaced."""
+    selection = {"campaign": campaign, "units": chosen}
+    if evidence is not None:
+        selection["evidence"] = evidence
     try:
         with open(path, "x") as f:
-            f.write(json.dumps({"campaign": campaign, "units": chosen}, indent=1) + "\n")
+            f.write(json.dumps(selection, indent=1) + "\n")
     except FileExistsError:
         raise SystemExit(f"{path} exists: give every selection its own file")
 
 
-def read_selections(paths: list[Path], campaigns: list[str]) -> dict[str, list[dict]]:
+def read_selections(paths: list[Path], campaigns: list[str]) -> tuple[dict[str, list[dict]], dict]:
     """Exactly one named file for each campaign that takes a selection."""
-    out = {}
+    out, evidence = {}, {}
     for path in paths:
         stored = json.loads(path.read_text())
         campaign = stored["campaign"]
@@ -310,10 +317,34 @@ def read_selections(paths: list[Path], campaigns: list[str]) -> dict[str, list[d
         if campaign in out:
             raise SystemExit(f"two {campaign} selections given")
         out[campaign] = stored["units"]
+        if campaign == "bounds":
+            evidence = stored.get("evidence", {})
     missing = [c for c in campaigns if c in SELECTIONS and c not in out]
     if missing:
         raise SystemExit(f"{', '.join(missing)}: name the selection with --selection")
-    return out
+    return out, evidence
+
+
+def staged_bound_evidence(work: Path, files: dict[str, str]) -> dict:
+    """Read the period evidence and tie it to the actual staged model files."""
+    if BOUND_EVIDENCE not in files:
+        raise SystemExit(f"{work}: no staged phase evidence; select and stage again")
+    evidence = json.loads((work / BOUND_EVIDENCE).read_text())
+    models = {name: digest for name, digest in files.items() if name.startswith(("models/", "osdi/"))}
+    if evidence["models"] != models or evidence["netlist_sha256"] != files.get("core.spice"):
+        raise SystemExit(f"{work}: phase evidence uses a different netlist or model build")
+    return evidence
+
+
+def copy_models(work: Path, pdk) -> dict[str, str]:
+    hashes = {}
+    for sub, files in (("models", pdk.model_closure()), ("osdi", pdk.osdi)):
+        (work / sub).mkdir(parents=True, exist_ok=True)
+        for source in files:
+            name = f"{sub}/{source.name}"
+            shutil.copyfile(source, work / name)
+            hashes[name] = ss.sha256(work / name)
+    return hashes
 
 
 def scaled_netlist(text: str, scale: float) -> str:
@@ -328,28 +359,39 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
           selection_files: list[Path] = (), model_build: dict | None = None) -> None:
     """``done``: earlier staged directories; units with a result there are left out."""
     skip = set()
+    evidence = {}
     if done:
         if selection_files:
             raise SystemExit("--done reuses the earlier selection; drop --selection")
         selections = staged_selections(done, campaigns)
-        if provenance(done)["netlist_sha256"] != ss.sha256(netlist):
+        previous = provenance(done)
+        if previous["netlist_sha256"] != ss.sha256(netlist):
             raise SystemExit("--done uses a different netlist")
+        if not any((model_build or {}).values()):
+            model_build = previous.get("model_build")
         _, rows, _, _, _ = collect(done, campaigns)
         skip = {row["id"] for row in rows}
+        if "bounds" in campaigns:
+            evidence = staged_bound_evidence(done[0], ss.verify(done[0])[1])
     else:
-        selections = read_selections(selection_files, campaigns)
+        selections, evidence = read_selections(selection_files, campaigns)
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"{work} is not empty: a staged run is never overwritten")
     work.mkdir(parents=True, exist_ok=True)
     pdk = pdk_mod.find_pdk(SIM)
     if pdk.version != toolchain.load_pins(SIM)["pdk_version"]:
         raise SystemExit(f"PDK {pdk.version} is not the pin")
-    for sub, files in (("models", pdk.model_closure()), ("osdi", pdk.osdi)):
-        (work / sub).mkdir(parents=True, exist_ok=True)
-        for source in files:
-            shutil.copyfile(source, work / sub / source.name)
+    models = copy_models(work, pdk)
     text = netlist.read_text()
     (work / "core.spice").write_text(text)
+    if "bounds" in campaigns:
+        if not evidence:
+            raise SystemExit("phase selection has no period evidence; run select-bounds again")
+        if (models != evidence["models"] or pdk.version != evidence["pdk_version"]
+                or ss.sha256(work / "core.spice") != evidence["netlist_sha256"]):
+            raise SystemExit("phase selection uses a different netlist or model build")
+        bound_groups(selections["bounds"], evidence)
+        (work / BOUND_EVIDENCE).write_text(json.dumps(evidence, indent=1) + "\n")
     shutil.copyfile(CONTROL, work / "control.spice")
     for scale in CC_SCALES:
         (work / f"core_cc{int(round(scale * 100))}.spice").write_text(scaled_netlist(text, scale))
@@ -847,125 +889,239 @@ def winners_record(works: list[Path], record: str) -> int:
     return int(bool(bad) or failed > 0)
 
 
-def trace_run(u: dict, inputs: Path, directory: Path) -> list[dict]:
-    """One local ngspice run with a waveform; ``inputs`` holds models and netlists."""
+def trace_run(u: dict, inputs: Path, directory: Path, deck: str) -> list[dict]:
+    """One local replay using the model and netlist files in inputs."""
     directory.mkdir(parents=True)
     for name in ("models", "osdi", netlist_name(u)):
         (directory / name).symlink_to(inputs / name)
-    (directory / "trace.spice").write_text(render(u, pdk_mod.find_pdk(SIM))[0])
+    (directory / "trace.spice").write_text(deck)
     with (directory / "stdout.log").open("w") as log:
         subprocess.run(["ngspice", "-n", "-b", "trace.spice"], cwd=directory, check=True,
                        stdout=log, stderr=subprocess.STDOUT, timeout=600)
     return rows_for(u, parse((directory / "stdout.log").read_text()))
 
 
-def select_bounds(summary: Path, pre: Path) -> list[dict]:
-    """Phase and step sweeps for the edge-state peaks of a winners record.
+def phase_grid(period: float) -> list[tuple[int, float, int, int, float]]:
+    grid = []
+    for level, (dt, phases) in enumerate(BOUND_LEVELS):
+        count = phases if period else 1
+        grid.extend((level, dt, index, count, period * index / count) for index in range(count))
+    return grid
 
-    A peak sampled at one edge time moves with the model build. The sweep moves
-    the edge across one ripple cycle instead. The cycle is measured on a
-    bound-step run of each unit with this host's models, kept in ``pre``.
-    """
+
+def bound_groups(selected: list[dict], evidence: dict) -> dict[str, list[dict]]:
+    """Verify the selected grid against the frozen period evidence."""
+    groups = {}
+    for unit in selected:
+        groups.setdefault(unit["bound_state"], []).append(unit)
+    if not groups or groups.keys() != evidence["edges"].keys():
+        raise SystemExit("phase selection and evidence cover different states")
+    for state, group in groups.items():
+        saved = evidence["edges"][state]
+        edge = phase_bounds.EDGES.get(state)
+        period = phase_bounds.period_from_samples(saved["samples"], edge) if edge else 0.0
+        if period != saved["period_s"] or any(
+            u["of"] != saved["parent"] or u["period"] != period or u["recorded_v"] != saved["recorded_v"]
+            for u in group
+        ):
+            raise SystemExit(f"{state}: phase selection and period evidence disagree")
+        group.sort(key=lambda u: (-u["dt"], u["phase"]))
+        grid = [(u["dt"], u["phase"], u["phases"], u["edge_delay"]) for u in group]
+        if grid != [point[1:] for point in phase_grid(period)] or len({u["id"] for u in group}) != len(grid):
+            raise SystemExit(f"{state}: phase selection does not cover the expected grid")
+    return groups
+
+
+def select_bounds(summary: Path, pre: Path) -> tuple[list[dict], dict]:
+    """Select edge sweeps and freeze their measured setup in the selection."""
     text = summary.read_text()
     match = re.search(r"netlist sha256: `([0-9a-f]{64})`", text)
+    if not match or match[1] != ss.sha256(NETLIST):
+        raise SystemExit(f"{summary}: no matching netlist sha256")
     by_id = {u["id"]: u for c in ("en", "step", "cc") for u in units(c)}
     pdk = pdk_mod.find_pdk(SIM)
+    pre.mkdir(parents=True)
     inputs = pre / "inputs"
-    for sub, files in (("models", pdk.model_closure()), ("osdi", pdk.osdi)):
-        (inputs / sub).mkdir(parents=True)
-        for source in files:
-            shutil.copyfile(source, inputs / sub / source.name)
+    models = copy_models(inputs, pdk)
     netlist = NETLIST.read_text()
-    if match[1] != ss.sha256(NETLIST):
-        raise SystemExit(f"{summary}: a different netlist")
     (inputs / "core.spice").write_text(netlist)
+    if ss.sha256(inputs / "core.spice") != match[1]:
+        raise SystemExit("netlist changed while selecting phases")
     for scale in CC_SCALES:
         (inputs / f"core_cc{int(round(scale * 100))}.spice").write_text(scaled_netlist(netlist, scale))
+    evidence = {"netlist_sha256": match[1], "pdk_version": pdk.version, "models": models,
+                "source": summary.name, "ngspice_major": local_ngspice_major(), "edges": {}}
     out = []
-    row = re.compile(r"(?m)^\| (\w+) \| `([^`]+)` \| `[^`]+` \| ([\d.]+) \| ([\d.]+) \|.*\[trace\]\(([^)]+)\)")
-    for state, parent, reported, rerun, trace in row.findall(text):
+    row = re.compile(r"(?m)^\| (\w+) \| `([^`]+)` \| `[^`]+` \| ([\d.]+) \| ([\d.]+) \|.*\[trace\]\(")
+    for state, parent, reported, rerun in row.findall(text):
         if state not in ("en_fall", "step_up", "step_down") or abs(float(reported) - float(rerun)) <= CONV_TOL:
             continue
-        trace_run(dict(by_id[parent], dt=BOUND_LEVELS[0][0], wave=True), inputs, pre / state)
-        wave = pre / state / "wave.dat"
+        unit = by_id[parent]
         edge = phase_bounds.EDGES.get(state)
-        period = phase_bounds.ripple_period(wave, edge) if edge else 0.0
-        for level, (dt, phases) in enumerate(BOUND_LEVELS):
-            for index in range(phases if period else 1):
-                out.append(dict(by_id[parent], id=f"bounds-{state}-{level}-{index}-{parent}",
-                                of=parent, dt=dt, bound_state=state, period=period,
-                                edge_delay=period * index / phases, recorded_v=float(reported),
-                                netlist_sha256=match[1], pre_trace=str(wave.resolve())))
+        period, samples = 0.0, []
+        if edge:
+            replay = dict(unit, dt=BOUND_LEVELS[0][0], wave=True)
+            trace_run(replay, inputs, pre / state, render(replay, pdk)[0])
+            with (pre / state / "wave.dat").open() as wave:
+                samples = list(phase_bounds.pre_edge_samples(wave, edge))
+            period = phase_bounds.period_from_samples(samples, edge)
+        evidence["edges"][state] = {"parent": parent, "recorded_v": float(reported),
+                                     "period_s": period, "samples": samples}
+        for level, dt, index, count, delay in phase_grid(period):
+            out.append(dict(unit, id=f"bounds-{state}-{level}-{index}-{parent}", of=parent,
+                            dt=dt, bound_state=state, period=period, phase=index, phases=count,
+                            edge_delay=delay, recorded_v=float(reported)))
     if not out:
         raise SystemExit(f"{summary}: no unreproduced edge peak")
-    return out
+    return out, evidence
+
+
+def wave_peaks(path: Path, windows: dict) -> dict[str, tuple[float, float]]:
+    """Find the peaks directly in the waveform samples that will be saved."""
+    peaks = {}
+    last = -math.inf
+    with path.open() as wave:
+        if tuple(wave.readline().lower().split()) != WAVE_HEADER:
+            raise ValueError("unexpected waveform columns")
+        for index, line in enumerate(wave):
+            time, vin, en, vout, gate = map(float, line.split())
+            if not all(map(math.isfinite, (time, vin, en, vout, gate))) or time <= last:
+                raise ValueError("invalid waveform sample")
+            if index == 0 and time > min(start for start, _ in windows.values()) + TIME_TOL:
+                raise ValueError("waveform starts after the grading window")
+            last = time
+            peak = abs(vin - gate)
+            for state, (start, end) in windows.items():
+                if start - TIME_TOL <= time <= end + TIME_TOL and peak > peaks.get(state, (-1, 0))[0]:
+                    peaks[state] = (peak, time)
+    if peaks.keys() != windows.keys() or last < max(end for _, end in windows.values()) - TIME_TOL:
+        raise ValueError("waveform does not cover the grading windows")
+    return peaks
+
+
+def save_bound_trace(unit: dict, peaks: dict, inputs: Path, directory: Path, target: Path) -> float:
+    """Save a replay of the measured maximum after checking the log and waveform."""
+    deck = (inputs / f"{unit['id']}.spice").read_text()
+    if deck.count("\n* no waveform\n") != 1:
+        raise ValueError("staged deck has no waveform insertion point")
+    replay = trace_run(unit, inputs, directory, deck.replace("\n* no waveform\n", f"\n{WRDATA}\n"))
+    traced = {row["state"]: row for row in replay}
+    wave = directory / "wave.dat"
+    sampled = wave_peaks(wave, stimulus(unit)[1])
+    largest = 0.0
+    for state, sample in sampled.items():
+        row = traced[state]
+        expected = peaks[unit["id"], state]
+        for voltage, time in (sample, (row["peak_vsg_v"], row["t_peak_s"])):
+            if not 0 <= voltage <= LIMIT:
+                raise ValueError(f"{state} replay peak {voltage:.9f} V exceeds rating")
+            if (abs(voltage - expected["peak_vsg_v"]) > TRACE_PEAK_TOL
+                    or abs(time - expected["t_peak_s"]) > TIME_TOL):
+                raise ValueError(f"{state} replay peak or time differs from the graded run")
+            if voltage + CONV_TOL > LIMIT:
+                raise ValueError(f"{state} replay peak plus allowance exceeds rating")
+            largest = max(largest, voltage)
+    with wave.open("rb") as src, gzip.GzipFile(target, "xb", mtime=0) as out:
+        shutil.copyfileobj(src, out)
+    return largest
 
 
 def bounds_record(works: list[Path], record: str, bound_work: Path) -> int:
-    """Phase-swept upper bounds that supersede fixed-time edge peaks."""
+    """Grade every staged phase, then replay the phase with the largest envelope."""
     wanted, rows, bad, jobs, _ = collect(works, ["bounds"])
     source = provenance(works)
+    manifests = {work: ss.verify(work)[1] for work in works}
+    evidence = staged_bound_evidence(works[0], manifests[works[0]])
+    for work in works[1:]:
+        if staged_bound_evidence(work, manifests[work]) != evidence:
+            raise SystemExit("staged directories hold different phase evidence")
+    groups = bound_groups(wanted, evidence)
     peaks = {(r["id"], r["state"]): r for r in rows}
-    runs, parents = {}, {}
-    for u in wanted:
-        if u["netlist_sha256"] != source["netlist_sha256"]:
-            raise SystemExit("selected from a different netlist")
-        parents[u["of"], u["bound_state"]] = u
-        if u["id"] not in bad:
-            event, envelope = peaks[u["id"], "event"], peaks[u["id"], "envelope"]
-            runs[u["of"], u["bound_state"], u["dt"], u["edge_delay"]] = (
-                event["peak_vsg_v"], event["t_peak_s"], envelope["peak_vsg_v"], envelope["t_peak_s"])
     bound_work = bound_work.resolve()
     bound_work.mkdir(parents=True)
-    pending = []
-    for (parent, state), u in parents.items():
-        wave = Path(u["pre_trace"])
-        pending.append((dict(u, id=parent, dt=BOUND_LEVELS[0][0], prior_peak_v=u["recorded_v"]), state, wave))
-
-    def lookup(unit, state, period, delay, dt, work, directory):
-        return runs[unit["id"], state, dt, delay]  # KeyError marks the bound incomplete
-
-    details, unresolved = phase_bounds.run(pending, works[0], bound_work / "bounds", 1, lookup,
-                                           LIMIT, CONV_TOL, RECORDS / f"{record}.bounds.csv")
+    csv_path = RECORDS / f"{record}.edge-bounds.csv"
+    traces = RECORDS / f"{record}.bounds-traces"
+    evidence_path = RECORDS / f"{record}.edge-bounds-evidence.json.gz"
+    replay_version = local_ngspice_major()
+    traces.mkdir()
+    with gzip.GzipFile(evidence_path, "xb", mtime=0) as out:
+        out.write((works[0] / BOUND_EVIDENCE).read_bytes())
     md = [f"# Gate-clamp record {record}: phase-swept edge bounds", "",
-          "These bounds supersede the fixed-time `en_fall`, `step_up` and `step_down` peaks of",
-          "the states listed here: a peak sampled at one edge time moves with the",
-          "compiled-model build and was not reproduced.", "",
+          "The envelope covers the last ripple cycle and the complete post-edge window.",
+          "The final common-phase timestep change plus the phase-grid change must be ≤ 5 mV.",
+          "The upper estimate includes the largest peak across every timestep and phase",
+          "and the original sample, with a 5 mV allowance.", "",
           f"- netlist sha256: `{source['netlist_sha256']}`", f"- PDK: `{source['pdk_version']}`",
           *model_lines(source), *(f"- job: {job}" for job in jobs),
-          f"- units requested: {len(wanted)}. Without a valid result: {len(bad)}.",
-          *(f"- `{k}`: {v}" for k, v in sorted(bad.items())), *details, "",
-          "| State | Unit | Superseded sample (V) | Largest swept peak, this build (V) | Sample covered | Trace |",
-          "|---|---|---|---|---|---|"]
-    traces = RECORDS / f"{record}.bounds-traces"
-    traces.mkdir()
-    uncovered = 0
-    for unit, state, _ in pending:
-        parent = unit["id"]
-        swept = {k: v for k, v in runs.items() if k[:2] == (parent, state)}
-        if not swept:
-            uncovered += 1
-            continue
-        top = max(v[2] for v in swept.values())
-        covered = unit["prior_peak_v"] <= top + CONV_TOL
-        uncovered += not covered
-        # One local run at the coarsest level keeps the trace small.
-        first = {k: v for k, v in swept.items() if k[2] == BOUND_LEVELS[0][0]}
-        delay = max(first, key=lambda k: first[k][2])[3]
-        directory = bound_work / f"trace-{state}"
-        u = dict(unit, id=f"trace-{state}", wave=True, dt=BOUND_LEVELS[0][0], edge_delay=delay)
-        got = trace_run(u, works[0], directory)[-1]
-        name = f"{state}.{parent}.wave.dat.gz"
-        with (directory / "wave.dat").open("rb") as src, gzip.GzipFile(traces / name, "xb", mtime=0) as out:
-            shutil.copyfileobj(src, out)
-        md.append(f"| {state} | `{parent}` | {unit['prior_peak_v']:.6f} | {top:.6f} | "
-                  f"{'yes' if covered else 'no'} | [{got['peak_vsg_v']:.6f} V at {got['t_peak_s'] * 1e6:.3f} us, "
-                  f"delay {delay * 1e6:.4f} us, local ngspice {local_ngspice_major()}]({record}.bounds-traces/{name}) |")
-    md += ["", f"Unresolved bounds: {unresolved}. Samples not covered by the sweep: {uncovered}."]
-    with open(RECORDS / f"{record}.bounds.summary.md", "x") as f:
-        f.write("\n".join(md) + "\n")
+          f"- Period selection: `{evidence['source']}`, ngspice {evidence['ngspice_major']}.",
+          f"- Waveform replay: local ngspice {replay_version}.",
+          f"- Units requested: {len(wanted)}. Without a valid result: {len(bad)}.",
+          *(f"- `{k}`: {v}" for k, v in sorted(bad.items())), "",
+          f"[Per-phase measurements]({csv_path.name}) · [Period evidence]({evidence_path.name})", "",
+          "| State | Unit | Period (µs) | Step (ns) | Phases | Step Δ (mV) | Phase Δ (mV) |",
+          "|---|---|---|---|---|---|---|"]
+    summary = ["", "| State | Original sample (V) | Largest envelope (V) | Upper (V) | Result | Trace |",
+               "|---|---|---|---|---|---|"]
+    unresolved = 0
+    with csv_path.open("x") as out:
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(("id", "parent", "state", "period_s", "dt_s", "phase", "phases", "delay_s",
+                         "event_peak_v", "event_time_s", "envelope_v", "envelope_time_s", "verdict"))
+        for state, group in groups.items():
+            parent, period, prior = (group[0][k] for k in ("of", "period", "recorded_v"))
+            completed = [u for u in group if u["id"] not in bad]
+            trace = top = upper = ""
+            result = "incomplete phase grid"
+            invalid = False
+            for u in completed:
+                event, envelope = (peaks[u["id"], name] for name in ("event", "envelope"))
+                valid = 0 <= event["peak_vsg_v"] <= envelope["peak_vsg_v"] <= LIMIT
+                invalid |= not valid
+                writer.writerow((u["id"], parent, state, period, u["dt"], u["phase"], u["phases"],
+                                 u["edge_delay"], event["peak_vsg_v"], event["t_peak_s"],
+                                 envelope["peak_vsg_v"], envelope["t_peak_s"], "pass" if valid else "fail"))
+            if completed:
+                winner = max(completed, key=lambda u: (peaks[u["id"], "envelope"]["peak_vsg_v"], -u["dt"]))
+                maximum = peaks[winner["id"], "envelope"]
+                top = f"{maximum['peak_vsg_v']:.6f}"
+                upper = f"{max(prior, maximum['peak_vsg_v']) + CONV_TOL:.6f}"
+            if invalid:
+                result = "invalid envelope or observed peak over rating"
+            elif len(completed) == len(group):
+                grids = [[peaks[u["id"], "envelope"]["peak_vsg_v"] for u in group if u["dt"] == dt]
+                         for dt, _ in BOUND_LEVELS]
+                largest = max(prior, maximum["peak_vsg_v"])
+                for ((_, coarse), ((dt, _), fine)) in pairwise(zip(BOUND_LEVELS, grids)):
+                    step, phase, estimate, passed = phase_bounds.compare_grids(
+                        coarse, fine, CONV_TOL, LIMIT, largest)
+                    md.append(f"| {state} | `{parent}` | {period * 1e6:.4f} | {dt * 1e9:.8g} | "
+                              f"{len(fine)} | {step * 1e3:.3f} | {phase * 1e3:.3f} |")
+                if estimate > LIMIT:
+                    result = "upper estimate exceeds rating"
+                elif not passed:
+                    result = "unresolved at the finest level"
+                elif prior > maximum["peak_vsg_v"] + CONV_TOL:
+                    result = "original sample exceeds the swept envelope plus allowance"
+                else:
+                    try:
+                        uid = winner["id"]
+                        inputs = next(work for work, files in manifests.items() if f"{uid}.spice" in files)
+                        name = f"{state}.{parent}.wave.dat.gz"
+                        replay = save_bound_trace(winner, peaks, inputs.resolve(),
+                                                  bound_work / f"trace-{state}", traces / name)
+                        upper = f"{max(largest, replay) + CONV_TOL:.6f}"
+                        trace = (f"[{maximum['t_peak_s'] * 1e6:.3f} µs, {winner['dt'] * 1e9:.8g} ns, "
+                                 f"phase {winner['phase']}/{winner['phases']}]({traces.name}/{name})")
+                        result = "pass"
+                    except (OSError, KeyError, ValueError, StopIteration, subprocess.SubprocessError) as error:
+                        result = f"waveform replay failed: {error}"
+            unresolved += result != "pass"
+            summary.append(f"| {state} | {prior:.6f} | {top} | {upper} | {result} | {trace} |")
+    md += [*summary, "", f"Unresolved bounds: {unresolved}."]
+    with (RECORDS / f"{record}.bounds.summary.md").open("x") as out:
+        out.write("\n".join(md) + "\n")
     print("\n".join(md))
-    return int(bool(bad) or unresolved > 0 or uncovered > 0)
+    return int(bool(bad) or unresolved > 0)
 
 
 def replace_rows(work: Path, record: str, table: Path, uid: str) -> int:
@@ -1031,7 +1187,7 @@ def main() -> None:
                                        "select-bounds", "bounds-record"))
     ap.add_argument("work", type=Path)
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--bound-work", type=Path, help="refine-record: fresh directory for phase and finer-step runs")
+    ap.add_argument("--bound-work", type=Path, help="fresh directory for refinement or phase waveform replays")
     ap.add_argument("--local", action="store_true", help="submit: run on this host")
     ap.add_argument("--selection", type=Path, action="append", default=[],
                     help="select*: new file to write; stage: file to take conv/refine/winners/bounds units from")
@@ -1073,8 +1229,8 @@ def main() -> None:
         write_selection(opts.selection[0], "winners", chosen)
         print(len(chosen), "units selected")
     elif opts.command == "select-bounds":
-        chosen = select_bounds(work, opts.selection[0].resolve().with_suffix(".pre"))
-        write_selection(opts.selection[0], "bounds", chosen)
+        chosen, evidence = select_bounds(work, opts.selection[0].resolve().with_suffix(".pre"))
+        write_selection(opts.selection[0], "bounds", chosen, evidence)
         print(len(chosen), "units selected")
     elif opts.command == "bounds-record":
         if opts.bound_work is None:

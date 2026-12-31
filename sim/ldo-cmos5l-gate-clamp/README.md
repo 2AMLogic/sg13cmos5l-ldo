@@ -47,9 +47,27 @@ for. The clamp holds no capacitor.
 
 Set up ngspice and the PDK as in [`../README.md`](../README.md) (PDK commit in
 `../pdk.json`, simulator floor in `../toolchain.json`; fleet workers report
-their ngspice version in every record). The commands below run from the repo
-root. The commands use a fresh directory under `sim/build/` for scratch and write the
-records under `sim/ldo-cmos5l-gate-clamp/records/`. Choose a new record ID for each run.
+their ngspice version in every record). For the original-step peak times, use
+ngspice 47 and build the four models with the pinned OpenVAF-Reloaded
+`v24.0.1mob` compiler. On Linux x86_64, these commands use the PDK and
+compiler cache paths from that setup.
+
+```bash
+openvaf="$SG13G2_TOOLS_CACHE/openvaf-r-v24.0.1mob-linux-x86_64/bin/openvaf-r"
+export LD_LIBRARY_PATH="$SG13G2_TOOLS_CACHE/libllvm21_21.1.8-noble_amd64/usr/lib/x86_64-linux-gnu"
+va="$PDK_ROOT/$PDK/libs.tech/verilog-a"
+osdi="$PDK_ROOT/$PDK/libs.tech/ngspice/osdi"
+mkdir -p "$osdi"
+for model in psp103 psp103_nqs r3_cmc cap_cmomi; do
+  (cd "$va/${model%_nqs}" &&
+    "$openvaf" -D__NGSPICE__ --target_cpu sapphirerapids -o "$osdi/$model.osdi" "$model.va")
+done
+sha256sum "$osdi/"*.osdi
+```
+
+Compare the model hashes with the [original-step waveform record](records/20261231-2013-doctor36-original.winners.summary.md).
+The commands below run from the repo root and write append-only records under
+`sim/ldo-cmos5l-gate-clamp/records/`. Choose a fresh record ID for each run.
 
 ```bash
 source sim/env.sh
@@ -57,17 +75,18 @@ mkdir -p sim/build
 scratch=$(mktemp -d "$PWD/sim/build/gate-clamp.XXXXXX")
 record_id=local-gate-clamp
 C=sim/ldo-cmos5l-gate-clamp/campaign.py
-python3 "$C" stage "$scratch/full" dc en step cc base
+build=(--openvaf v24.0.1mob --target-cpu sapphirerapids)
+python3 "$C" stage "$scratch/full" dc en step cc base "${build[@]}"
 python3 "$C" submit "$scratch/full" dc en step cc base --local --workers 16
 python3 "$C" reduce "$scratch/full" "$record_id" dc en step cc base
 
 python3 "$C" select "$scratch/full" en step cc base --selection "$scratch/conv.json"
-python3 "$C" stage "$scratch/conv" conv --selection "$scratch/conv.json"
+python3 "$C" stage "$scratch/conv" conv --selection "$scratch/conv.json" "${build[@]}"
 python3 "$C" submit "$scratch/conv" conv --local --workers 16
 python3 "$C" conv-record "$scratch/conv" "$record_id" "$scratch/full:en,step,cc,base"
 
 python3 "$C" select-refine "$scratch/conv" "$scratch/full:en,step,cc,base" --selection "$scratch/refine.json"
-python3 "$C" stage "$scratch/refine" refine --selection "$scratch/refine.json"
+python3 "$C" stage "$scratch/refine" refine --selection "$scratch/refine.json" "${build[@]}"
 python3 "$C" submit "$scratch/refine" refine --local --workers 16
 python3 "$C" refine-record "$scratch/refine" "$record_id" "$scratch/conv:conv" \
   --bound-work "$scratch/bounds" --workers 16
@@ -75,16 +94,9 @@ python3 "$C" refine-record "$scratch/refine" "$record_id" "$scratch/conv:conv" \
 # Original-step waveforms of the worst peak in each state.
 python3 "$C" select-winners "sim/ldo-cmos5l-gate-clamp/records/$record_id.dc-en-step-cc-base.summary.md" \
   --selection "$scratch/winners.json"
-python3 "$C" stage "$scratch/winners" winners --selection "$scratch/winners.json"
+python3 "$C" stage "$scratch/winners" winners --selection "$scratch/winners.json" "${build[@]}"
 python3 "$C" submit "$scratch/winners" winners --local --workers 8
 python3 "$C" winners-record "$scratch/winners" "$record_id"
-
-# Phase-swept bounds for the edge-state peaks that winners-record could not reproduce.
-python3 "$C" select-bounds "sim/ldo-cmos5l-gate-clamp/records/$record_id.winners.summary.md" \
-  --selection "$scratch/bounds.json"
-python3 "$C" stage "$scratch/phases" bounds --selection "$scratch/bounds.json" --chunk 14
-python3 "$C" submit "$scratch/phases" bounds
-python3 "$C" bounds-record "$scratch/phases" "$record_id" --bound-work "$scratch/phase-runs"
 
 P=sim/ldo-cmos5l-gate-clamp/psrr_compare.py
 python3 "$P" stage "$scratch/psrr"
@@ -94,17 +106,33 @@ python3 sim/ldo-cmos5l-gate-clamp/dropout.py "$scratch/psrr" "$scratch/dropout.c
 ```
 
 A peak sampled at one edge time on a ripple moves with the compiled-model build.
-`bounds-record` replaces such a sample with an upper bound over one ripple cycle
-(4, 8 and 16 phases at 31.25, 7.8125 and 1.953125 ns). `step_up` starts from a DC
-operating point, so it keeps one phase. Every record lists the `.osdi` hashes;
-pass `stage --openvaf VERSION --target-cpu CPU` to record how they were built.
+When a winner record shows an edge peak that did not reproduce, use that record
+as the input to `select-bounds`. The following commands replay the sweep for the
+three discrepancies in the historical `20261231-1855-doctor36` winner record.
+
+```bash
+python3 "$C" select-bounds sim/ldo-cmos5l-gate-clamp/records/20261231-1855-doctor36.winners.summary.md \
+  --selection "$scratch/edges.json"
+python3 "$C" stage "$scratch/phases" bounds --selection "$scratch/edges.json" --chunk 14 "${build[@]}"
+python3 "$C" submit "$scratch/phases" bounds --local --workers 8
+python3 "$C" bounds-record "$scratch/phases" "$record_id" --bound-work "$scratch/phase-runs"
+```
+
+The edge bound uses 4, 8 and 16 phases at 31.25, 7.8125 and 1.953125 ns.
+`step_up` starts from a DC operating point, so it uses one phase per timestep.
+The reducer grades all three levels, checks convergence at the finest level,
+and verifies a waveform from the timestep and phase with the largest envelope.
+Each new record lists the `.osdi` hashes. Pass `stage --openvaf VERSION --target-cpu CPU`
+to record how they were built.
 
 `select`, `select-refine`, `select-winners` and `select-bounds` write the file named by
-`--selection` and refuse to replace one. `stage` takes `conv`, `refine` and
-`winners` units only from the file it is given, so another run in the same
+`--selection` and refuse to replace one. `stage` takes `conv`, `refine`, `winners`
+and `bounds` units only from the file it is given, so another run in the same
 checkout cannot change them. It copies the selection, with the peaks it was
 chosen from, into the staged directory under the run manifest, and reduction
-reads only that copy. A `--done` retry reuses the earlier directory's selection.
+reads that copy. For `bounds`, it also stages the pre-edge samples and measured
+period with the hashes of the models used to measure them. A `--done` retry
+reuses the earlier directory's selection and phase evidence.
 The selections behind the `20261231-1711` and `-1825` records are kept as
 `records/*-selection.json`.
 
@@ -112,7 +140,7 @@ If the fleet leaves units without a result, stage only those into a new
 directory and give every command both, comma separated:
 
 ```bash
-python3 "$C" stage "$scratch/retry" dc en step cc base --done "$scratch/full" --chunk 700
+python3 "$C" stage "$scratch/retry" dc en step cc base --done "$scratch/full" --chunk 700 "${build[@]}"
 python3 "$C" submit "$scratch/retry" dc en step cc base
 python3 "$C" reduce "$scratch/full,$scratch/retry" "$record_id" dc en step cc base
 ```
@@ -153,6 +181,9 @@ record supplies the quiescent-current comparison.
 - `<id>.refine.summary.md` and `<id>.refine-traces/` contain the second step cut.
   `<id>.bounds.csv` records the original event maximum and the wider envelope
   for each phase and timestep used by the final check.
+- `<id>.bounds.summary.md` links the saved maximum-envelope traces,
+  `<id>.edge-bounds.csv` lists every completed phase, and
+  `<id>.edge-bounds-evidence.json.gz` holds the period measurements.
 
 ## Results
 
@@ -201,9 +232,15 @@ changed by 0.612 mV from the 7.8125 ns step. Its upper estimate including
 the allowance was **2.704411 V**.
 
 The [replacement rows](records/20261231-1845-doctor36.replaced.summary.md)
-supersede the `1711` rows of the one unit that now runs with `trtol=3`. The
-[waveform notes](records/20261231-1855-doctor36.notes.md) list the three
-0.33 µF peaks that still have no matching trace.
+supersede the `1711` rows of the one unit that now runs with `trtol=3`.
+The [original-step rerun](records/20261231-2013-doctor36-original.winners.summary.md)
+reproduces all eleven transient state maxima, including the three 0.33 µF
+edge peaks that differed on other model builds. It records the four OSDI hashes
+and links a waveform for every state.
+The [59-run edge sweep](records/20261231-2022-doctor36-edges.bounds.summary.md)
+gives upper estimates of 2.699092 V for EN fall, 2.718846 V for load application
+and 2.549973 V for load release, including the 5 mV allowance. All three
+maxima occur at the finest 1.953125 ns step.
 
 ### Earlier records
 

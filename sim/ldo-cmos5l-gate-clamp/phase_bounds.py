@@ -10,23 +10,40 @@ from itertools import pairwise
 #: Nominal time of each stimulus edge that is swept over a ripple cycle. A load
 #: step from a DC operating point (step_up) keeps its fixed edge time.
 EDGES = {"en_fall": 600e-6, "step_down": 400e-6}
+PRE_EDGE_WINDOW = 30e-6
 
 
 def ripple_period(wave, edge):
     """Find the settled VOUT ripple period before an EN fall or load release."""
+    with wave.open() as source:
+        return period_from_samples(pre_edge_samples(source, edge), edge)
+
+
+def pre_edge_samples(wave, edge):
+    """Keep the samples used to measure the period, without the rest of the trace."""
+    next(wave, None)
+    for line in wave:
+        time = float(line.split()[0])
+        if not math.isfinite(time):
+            raise ValueError("non-finite pre-edge time")
+        if time >= edge:
+            break
+        if time >= edge - PRE_EDGE_WINDOW:
+            yield line
+
+
+def period_from_samples(samples, edge):
+    """Measure the period from the saved pre-edge sample window."""
     points = []
     gates = []
-    with wave.open() as f:
-        next(f, None)
-        for line in f:
-            time, vin, _, vout, gate = map(float, line.split())
-            if not all(map(math.isfinite, (time, vin, vout, gate))):
-                raise ValueError("non-finite pre-edge waveform")
-            if time >= edge:
-                break
-            if time >= edge - 30e-6:
-                points.append((time, vout))
-                gates.append((time, abs(vin - gate)))
+    for line in samples:
+        time, vin, _, vout, gate = map(float, line.split())
+        if not all(map(math.isfinite, (time, vin, vout, gate))):
+            raise ValueError("non-finite pre-edge waveform")
+        if not edge - PRE_EDGE_WINDOW <= time < edge or (points and time <= points[-1][0]):
+            raise ValueError("invalid time in pre-edge waveform")
+        points.append((time, vout))
+        gates.append((time, abs(vin - gate)))
     if not points or points[0][0] > edge - 29e-6 or points[-1][0] < edge - 1e-6:
         raise ValueError("missing pre-edge waveform")
     if max(v for _, v in points) - min(v for _, v in points) < 1e-4:
