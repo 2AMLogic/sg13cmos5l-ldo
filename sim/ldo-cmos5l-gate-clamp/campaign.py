@@ -12,6 +12,7 @@
     campaign.py winners-record <work> <record-id>
     campaign.py select-bounds <winners.summary.md> --selection F   # edge peaks -> F
     campaign.py bounds-record <work> <record-id> --bound-work <dir>
+    campaign.py phase-traces <refine-work> <record-id> <bounds.csv> --bound-work <dir>
 
 ``conv``, ``refine``, ``winners`` and ``bounds`` take their units from the selection file
 named by ``stage --selection``. A selector writes a new file and never replaces
@@ -106,6 +107,8 @@ BOUND_EVIDENCE = "bounds-evidence.json"
 WRDATA = "wrdata wave.dat v(vin) v(en) v(vout) v(xtop.eaout)"
 WAVE_HEADER = ("time", "v(vin)", "v(en)", "v(vout)", "v(xtop.eaout)")
 TRACE_PEAK_TOL = 1e-8  # Allow 10 nV numerical variation in an independent replay.
+ROUNDING_V = 5e-7  # Half a unit of the sixth decimal printed in records.
+WINNER_COLUMNS = ("state", "unit", "source", "grid_peak_v", "replay_peak_v")
 
 
 def pvt():
@@ -764,6 +767,10 @@ def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path]
                                                LIMIT, CONV_TOL, RECORDS / f"{record}.bounds.csv")
         md.extend(results)
         md += ["", f"Phase and finer-step simulations used local ngspice {version}."]
+        lines, missed = phase_traces([u for u, _, _ in pending], works[0], record,
+                                     RECORDS / f"{record}.bounds.csv", bound_work)
+        md.extend(lines)
+        unresolved += missed
     if campaign == "refine":
         md += ["", f"Unresolved timestep or phase bounds: {unresolved}."]
     md += ["", "Committed traces (time, VIN, EN, VOUT, EAOUT) cover the worst fine-step",
@@ -786,8 +793,73 @@ def conv_record(works: list[Path], record: str, base_work: list[tuple[list[Path]
     return int(bool(bad) or over_limit > 0 or unresolved > 0)
 
 
+def phase_traces(selected: list[dict], work: Path, record: str, table: Path,
+                 scratch: Path) -> tuple[list[str], int]:
+    """Replay and save, per state, the phase run with the largest envelope."""
+    with table.open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    best = {}
+    for r in rows:
+        if r["state"] not in best or float(r["envelope_v"]) > float(best[r["state"]]["envelope_v"]):
+            best[r["state"]] = r
+    by_id = {u["id"]: u for u in selected}
+    traces = RECORDS / f"{record}.phase-traces"
+    traces.mkdir()
+    md = ["", "### Largest phase-sweep measurement per state", "",
+          "The run with the largest envelope in each state, replayed with its waveform.",
+          f"Upper is that envelope plus {CONV_TOL * 1e3:g} mV. Corner, timestep and phase are below.", "",
+          "| State | Unit | Step (ns) | Phase | Delay (µs) | Event (V) @ µs | Envelope (V) @ µs "
+          "| Upper (V) | Trace |",
+          "|---|---|---|---|---|---|---|---|---|"]
+    missed = 0
+    for state, r in sorted(best.items()):
+        uid, period = r["id"], float(r["period_s"])
+        dt, delay = float(r["dt_s"]), float(r["delay_s"])
+        event, envelope = float(r["event_peak_v"]), float(r["envelope_v"])
+        event_t, envelope_t = float(r["event_time_s"]), float(r["envelope_time_s"])
+        name = f"{state}.{uid}.wave.dat.gz"
+        try:
+            u = dict(by_id[uid], wave=True, dt=dt, bound_state=state, period=period, edge_delay=delay)
+            directory = scratch / f"phase-trace-{state}"
+            trace_run(u, work, directory, render(u, pdk_mod.find_pdk(SIM))[0])
+            sampled = wave_peaks(directory / "wave.dat", stimulus(u)[1])
+            for key, voltage, time in (("event", event, event_t), ("envelope", envelope, envelope_t)):
+                if (abs(sampled[key][0] - voltage) > TRACE_PEAK_TOL
+                        or abs(sampled[key][1] - time) > TIME_TOL):
+                    raise ValueError(f"{key} replay differs: {sampled[key]} != {(voltage, time)}")
+            with (directory / "wave.dat").open("rb") as src, gzip.GzipFile(traces / name, "xb", mtime=0) as out:
+                shutil.copyfileobj(src, out)
+            link = f"[trace]({traces.name}/{name})"
+        except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+            link = f"replay failed: {error}"
+            missed += 1
+        md.append(f"| {state} | `{uid}` | {dt * 1e9:.10g} | {r['phase']}/{r['phases']} | {delay * 1e6:.6f} | "
+                  f"{event:.6f} @ {event_t * 1e6:.6f} | {envelope:.6f} @ {envelope_t * 1e6:.6f} | "
+                  f"{envelope + CONV_TOL:.6f} | {link} |")
+    return md, missed
+
+
 def phase_candidate(unit, state):
     return unit.get("cout") == 0.33e-6 and state in ("en_fall", "step_down")
+
+
+def phase_traces_record(work: Path, record: str, table: Path, scratch: Path) -> int:
+    """``phase_traces`` for a committed bounds table, from a staged refine run."""
+    selected = staged_selections([work], ["refine"])["refine"]
+    source = provenance([work])
+    scratch = scratch.resolve()
+    scratch.mkdir(parents=True)
+    lines, missed = phase_traces(units("refine", selected), work, record, table, scratch)
+    md = [f"# Gate-clamp record {record}: phase-sweep waveforms", "",
+          f"Waveforms for the largest measurements in [`{table.name}`]({table.name}).",
+          "A replay must match voltage within 10 nV and time within 1 ps.", "",
+          f"- netlist sha256: `{source['netlist_sha256']}`", f"- PDK: `{source['pdk_version']}`",
+          *model_lines(source), f"- Replay: local ngspice {local_ngspice_major()}.",
+          *lines, "", f"Replays that failed: {missed}."]
+    with (RECORDS / f"{record}.phase-traces.summary.md").open("x") as out:
+        out.write("\n".join(md) + "\n")
+    print("\n".join(md))
+    return int(missed > 0)
 
 
 def run_bound(unit, state, period, delay, dt, work, directory):
@@ -864,6 +936,7 @@ def winners_record(works: list[Path], record: str) -> int:
     traces = RECORDS / f"{record}.winners-traces"
     traces.mkdir(parents=True)
     failed = 0
+    exact = [WINNER_COLUMNS]
     for u in wanted:
         uid, parent = u["id"], u["of"]
         if uid in bad:
@@ -876,17 +949,52 @@ def winners_record(works: list[Path], record: str) -> int:
             shutil.copyfileobj(src, out)
         for state, reported in u["prior_peaks_v"].items():
             r = peaks[uid, state]
-            failed += abs(r["peak_vsg_v"] - reported) > CONV_TOL or r["peak_vsg_v"] > LIMIT
+            failed += (abs(r["peak_vsg_v"] - reported) > CONV_TOL
+                       or max(reported, r["peak_vsg_v"]) > LIMIT)
+            exact.append((state, parent, u["source"], repr(reported), repr(r["peak_vsg_v"])))
             md.append(f"| {state} | `{parent}` | `{u['source']}` | {reported:.6f} | "
                       f"{r['peak_vsg_v']:.6f} | {r['t_peak_s'] * 1e6:.3f} | "
                       f"[trace]({record}.winners-traces/{parent}.wave.dat.gz) |")
     md += ["", f"Peaks not reproduced or over {LIMIT} V: {failed}. "
                f"Units without a valid result: {len(bad)}."]
     md += [f"- `{k}`: {v}" for k, v in sorted(bad.items())]
+    with open(RECORDS / f"{record}.winners.csv", "x", newline="") as f:
+        csv.writer(f, lineterminator="\n").writerows(exact)
+    md += ["", f"[Full-precision peaks]({record}.winners.csv); the table above is rounded."]
     with open(RECORDS / f"{record}.winners.summary.md", "x") as f:
         f.write("\n".join(md) + "\n")
     print("\n".join(md))
     return int(bool(bad) or failed > 0)
+
+
+def winner_peaks(summary: Path) -> dict[tuple[str, str], tuple[float, float]]:
+    """Unrounded (grid, replay) peaks by (state, unit) behind a winner record.
+
+    Records written before ``.winners.csv`` existed print six decimals. For those
+    the grid peak comes from the source record's table, and the replay peak is
+    taken at the top of its rounding interval.
+    """
+    exact = summary.with_name(summary.name.removesuffix(".summary.md") + ".csv")
+    if summary.name.endswith(".summary.md") and exact.exists():
+        with exact.open(newline="") as f:
+            return {(r["state"], r["unit"]): (float(r["grid_peak_v"]), float(r["replay_peak_v"]))
+                    for r in csv.DictReader(f)}
+    out = {}
+    row = re.compile(r"(?m)^\| (\w+) \| `([^`]+)` \| `([^`]+)` \| ([\d.]+) \| ([\d.]+) \|")
+    for state, parent, source, reported, rerun in row.findall(summary.read_text()):
+        grid = float(reported)
+        table = summary.with_name(source.replace(".summary.md", ".csv.gz"))
+        if source.endswith(".summary.md") and table.exists():
+            with gzip.open(table, "rt", newline="") as f:
+                found = [float(r["peak_vsg_v"]) for r in csv.DictReader(f)
+                         if r["id"] == parent and r["state"] == state]
+            if len(found) != 1 or abs(found[0] - grid) > 1e-6:
+                raise SystemExit(f"{table}: no {state} peak of {parent} matching {summary.name}")
+            grid = found[0]
+        else:
+            grid += ROUNDING_V
+        out[state, parent] = (grid, float(rerun) + ROUNDING_V)
+    return out
 
 
 def trace_run(u: dict, inputs: Path, directory: Path, deck: str) -> list[dict]:
@@ -952,9 +1060,10 @@ def select_bounds(summary: Path, pre: Path) -> tuple[list[dict], dict]:
     evidence = {"netlist_sha256": match[1], "pdk_version": pdk.version, "models": models,
                 "source": summary.name, "ngspice_major": local_ngspice_major(), "edges": {}}
     out = []
-    row = re.compile(r"(?m)^\| (\w+) \| `([^`]+)` \| `[^`]+` \| ([\d.]+) \| ([\d.]+) \|.*\[trace\]\(")
-    for state, parent, reported, rerun in row.findall(text):
-        if state not in ("en_fall", "step_up", "step_down") or abs(float(reported) - float(rerun)) <= CONV_TOL:
+    for (state, parent), (grid_v, replay_v) in winner_peaks(summary).items():
+        recorded = max(grid_v, replay_v)
+        if state not in ("en_fall", "step_up", "step_down") or (
+                abs(grid_v - replay_v) <= CONV_TOL and recorded + CONV_TOL <= LIMIT):
             continue
         unit = by_id[parent]
         edge = phase_bounds.EDGES.get(state)
@@ -965,12 +1074,13 @@ def select_bounds(summary: Path, pre: Path) -> tuple[list[dict], dict]:
             with (pre / state / "wave.dat").open() as wave:
                 samples = list(phase_bounds.pre_edge_samples(wave, edge))
             period = phase_bounds.period_from_samples(samples, edge)
-        evidence["edges"][state] = {"parent": parent, "recorded_v": float(reported),
+        evidence["edges"][state] = {"parent": parent, "recorded_v": recorded,
+                                     "grid_v": grid_v, "replay_v": replay_v,
                                      "period_s": period, "samples": samples}
         for level, dt, index, count, delay in phase_grid(period):
             out.append(dict(unit, id=f"bounds-{state}-{level}-{index}-{parent}", of=parent,
                             dt=dt, bound_state=state, period=period, phase=index, phases=count,
-                            edge_delay=delay, recorded_v=float(reported)))
+                            edge_delay=delay, recorded_v=recorded))
     if not out:
         raise SystemExit(f"{summary}: no unreproduced edge peak")
     return out, evidence
@@ -1184,7 +1294,7 @@ def main() -> None:
     ap.add_argument("command", choices=("stage", "probe", "submit", "reduce", "select", "conv-record",
                                        "select-refine", "refine-record", "select-winners",
                                        "winners-record", "replace-rows",
-                                       "select-bounds", "bounds-record"))
+                                       "select-bounds", "bounds-record", "phase-traces"))
     ap.add_argument("work", type=Path)
     ap.add_argument("args", nargs="*")
     ap.add_argument("--bound-work", type=Path, help="fresh directory for refinement or phase waveform replays")
@@ -1236,6 +1346,11 @@ def main() -> None:
         if opts.bound_work is None:
             ap.error("bounds-record needs --bound-work")
         sys.exit(bounds_record(works, opts.args[0], opts.bound_work))
+    elif opts.command == "phase-traces":
+        # phase-traces <refine-work> <record-id> <bounds.csv> --bound-work <dir>
+        if opts.bound_work is None:
+            ap.error("phase-traces needs --bound-work")
+        sys.exit(phase_traces_record(work, opts.args[0], Path(opts.args[1]).resolve(), opts.bound_work))
     elif opts.command == "replace-rows":
         # replace-rows <work> <record-id> <table.csv.gz> <unit-id>, after probe
         sys.exit(replace_rows(work, opts.args[0], Path(opts.args[1]).resolve(), opts.args[2]))

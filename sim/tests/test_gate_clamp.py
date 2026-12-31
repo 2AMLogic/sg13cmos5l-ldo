@@ -322,6 +322,79 @@ print tend
                 with self.assertRaisesRegex(SystemExit, "changed since stage"):
                     c.ss.verify(work)
 
+    def test_winner_peaks_reach_the_edge_sweep_unrounded(self):
+        c = self.campaign
+        parent = c.units("step")[0]
+        unit = dict(parent, id=f"winners-{parent['id']}", of=parent["id"], source="grid.summary.md",
+                    netlist_sha256=c.ss.sha256(c.NETLIST))
+        source = {"netlist_sha256": unit["netlist_sha256"], "pdk_version": "p"}
+        # A replay over the rating, and a grid peak that only fails unrounded.
+        for grid, replay in ((2.7, 3.31), (3.2950004, 2.7)):
+            with self.subTest(grid=grid, replay=replay), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "wave.dat").write_text("wave\n")
+                wanted = [dict(unit, prior_peaks_v={"step_up": grid})]
+                rows = [dict(id=unit["id"], state="step_up", peak_vsg_v=replay, t_peak_s=1e-4)]
+                found = {unit["id"]: (root / "stdout.log", [], [])}
+                pdk = SimpleNamespace(version="p", osdi=[], model_closure=lambda: [])
+                with mock.patch.object(c, "RECORDS", root / "records"), mock.patch.object(
+                    c, "collect", return_value=(wanted, rows, {}, [], found)
+                ), mock.patch.object(c, "provenance", return_value=source), mock.patch.object(
+                    c.pdk_mod, "find_pdk", return_value=pdk
+                ), mock.patch.object(c, "local_ngspice_major", return_value=47), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(c.winners_record([root], "r"), 1)
+                    summary = root / "records/r.winners.summary.md"
+                    summary.write_text(summary.read_text()
+                                       + f"- netlist sha256: `{unit['netlist_sha256']}`\n")
+                    chosen, evidence = c.select_bounds(summary, root / "selector")
+                saved = evidence["edges"]["step_up"]
+                self.assertEqual((saved["grid_v"], saved["replay_v"]), (grid, replay))
+                self.assertEqual({u["recorded_v"] for u in chosen}, {max(grid, replay)})
+                self.assertFalse(c.phase_bounds.compare_grids(
+                    [2.0], [2.0], c.CONV_TOL, c.LIMIT, saved["recorded_v"])[-1])
+
+    def test_rounded_winner_records_keep_the_grid_table_precision(self):
+        c = self.campaign
+        summary = c.RECORDS / "20261231-1855-doctor36.winners.summary.md"
+        peaks = c.winner_peaks(summary)
+        picked = c.select_winners(c.RECORDS / "20261231-1711.dc-en-step-cc-base.summary.md")
+        exact = {(s, u["id"]): v for u in picked for s, v in u["prior_peaks_v"].items()}
+        for key, (grid, _) in peaks.items():
+            self.assertEqual(grid, exact[key])
+
+    def test_phase_maximum_of_each_state_is_saved_as_a_waveform(self):
+        c = self.campaign
+        parent = c.units("step")[0]
+        unit = dict(parent, id="refine-x", of=parent["id"])
+        fields = ("id", "state", "period_s", "dt_s", "phase", "phases", "delay_s",
+                  "event_peak_v", "event_time_s", "envelope_v", "envelope_time_s")
+        for traced, missed in ((2.71, 0), (2.6, 1)):
+            with self.subTest(traced=traced), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                table = root / "t.bounds.csv"
+                with table.open("w", newline="") as f:
+                    out = csv.writer(f)
+                    out.writerow(fields)
+                    out.writerow(("refine-x", "step_up", 0, 3.125e-8, 0, 1, 0, 2.6, 2e-4, 2.6, 2e-4))
+                    out.writerow(("refine-x", "step_up", 0, 1.953125e-9, 0, 1, 0, 2.71, 2e-4, 2.71, 2e-4))
+
+                def trace_run(u, inputs, directory, deck):
+                    self.assertEqual(u["dt"], 1.953125e-9)
+                    directory.mkdir(parents=True)
+                    (directory / "wave.dat").write_text(
+                        " ".join(c.WAVE_HEADER) + f"\n0 0 0 0 0\n0.0002 {traced} 0 0 0\n0.0004 0 0 0 0\n")
+
+                with mock.patch.object(c, "RECORDS", root), mock.patch.object(
+                    c, "trace_run", side_effect=trace_run
+                ), mock.patch.object(c.pdk_mod, "find_pdk"), mock.patch.object(
+                    c, "render", return_value=("deck", [])
+                ):
+                    lines, failed = c.phase_traces([unit], root, "r", table, root / "scratch")
+                self.assertEqual(failed, missed)
+                self.assertEqual(len(list(root.glob("r.phase-traces/*.gz"))), 1 - missed)
+                self.assertIn("2.715000", "\n".join(lines))
+
     def test_state_winners_come_from_the_record_and_keep_the_original_step(self):
         c = self.campaign
         summary = next(c.RECORDS.glob("20261231-1711.dc-*.summary.md"))

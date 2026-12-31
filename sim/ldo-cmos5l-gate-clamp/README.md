@@ -125,6 +125,17 @@ and verifies a waveform from the timestep and phase with the largest envelope.
 Each new record lists the `.osdi` hashes. Pass `stage --openvaf VERSION --target-cpu CPU`
 to record how they were built.
 
+`winners-record` writes unrounded grid and replay peaks to `<id>.winners.csv`.
+`select-bounds` grades the larger of the two, and sweeps an edge when they differ
+by more than 5 mV or the larger one plus 5 mV is over the rating. For older
+records without the CSV it reads the grid peak from the source table and takes
+the replay at the top of its rounding interval.
+
+`refine-record` also replays the largest phase-sweep envelope of each state and
+saves its waveform in `<id>.phase-traces/`. For a committed `.bounds.csv`, stage
+the `refine` units from its selection file and run
+`campaign.py phase-traces <work> <new-id> <bounds.csv> --bound-work <dir>`.
+
 `select`, `select-refine`, `select-winners` and `select-bounds` write the file named by
 `--selection` and refuse to replace one. `stage` takes `conv`, `refine`, `winners`
 and `bounds` units only from the file it is given, so another run in the same
@@ -231,6 +242,13 @@ the event peaks ranged from 0.822240 to 2.699411 V. The maximum envelope
 changed by 0.612 mV from the 7.8125 ns step. Its upper estimate including
 the allowance was **2.704411 V**.
 
+The [phase-sweep waveforms](records/20261231-2058-doctor36.phase-traces.summary.md)
+are the largest refinement measurements per state, from units other than the
+original-step winners. Load application reaches 2.715220 V and load release
+2.701371 V at SS / WCS / −40 °C, 3.63 V, 0.33 µF / 0 Ω and 0.8× Cc. These
+exceed the 59-run figures below. With the 5 mV allowance they give
+**2.720220 V** and **2.706371 V**.
+
 The [replacement rows](records/20261231-1845-doctor36.replaced.summary.md)
 supersede the `1711` rows of the one unit that now runs with `trtol=3`.
 The [original-step rerun](records/20261231-2013-doctor36-original.winners.summary.md)
@@ -238,9 +256,9 @@ reproduces all eleven transient state maxima, including the three 0.33 µF
 edge peaks that differed on other model builds. It records the four OSDI hashes
 and links a waveform for every state.
 The [59-run edge sweep](records/20261231-2022-doctor36-edges.bounds.summary.md)
-gives upper estimates of 2.699092 V for EN fall, 2.718846 V for load application
-and 2.549973 V for load release, including the 5 mV allowance. All three
-maxima occur at the finest 1.953125 ns step.
+covers the original-step winner units only. Its upper estimates are 2.699092 V
+for EN fall, 2.718846 V for load application and 2.549973 V for load release,
+including the 5 mV allowance. All three maxima occur at the finest 1.953125 ns step.
 
 ### Earlier records
 
