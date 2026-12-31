@@ -1,12 +1,41 @@
-"""Shared AC-bench parsers for tb_loopgain_cmos5l / tb_psrr_cmos5l wrdata.
-
-Extracted verbatim from the inline Python in run_sweep.sh (issue #64) so the
-legacy 45-point post-processing and dynamic_doe.py read AC data with ONE
-interpretation. Behaviour is unchanged.
-"""
+"""Shared AC trace decoding, two-injection return ratio, and loop-gain / PSRR metrics."""
 import math
 
 from dc_metrics import read_wrdata
+
+
+def check_axis(freqs: list[float], analysis: str, *, rel_tol: float = 1e-6) -> None:
+    """Require the complete frequency grid for an ``ac dec N fstart fstop`` sweep."""
+    analysis = analysis.removeprefix("ac ")
+    _, per_dec, start, stop = analysis.split()
+    lo, hi = (float(x.replace("meg", "e6").replace("g", "e9")) for x in (start, stop))
+    density = int(per_dec)
+    count = round(math.log10(hi / lo) * density) + 1
+    if len(freqs) != count or not all(
+            math.isclose(f, lo * 10 ** (k / density), rel_tol=rel_tol)
+            for k, f in enumerate(freqs)):
+        raise ValueError(f"sweep axis is not '{analysis}' ({len(freqs)} of {count} points)")
+
+
+def complex_sweep(rows: list[list[float]], name: str, analysis: str, *,
+                  rel_tol: float) -> tuple[list[float], list[list[complex]]]:
+    """Decode finite, width-checked wrdata rows of (f, real, f, imag) groups."""
+    freqs = [row[0] for row in rows]
+    check_axis(freqs, analysis, rel_tol=rel_tol)
+    if any(scale != row[0] for row in rows for scale in row[2::2]):
+        raise ValueError(f"{name}: columns are on different axes")
+    columns = [[complex(row[k], row[k + 2]) for row in rows]
+               for k in range(1, len(rows[0]), 4)]
+    return freqs, columns
+
+
+def two_injection(drv, gat, im, ix) -> tuple[list[complex], list[complex]]:
+    """(single-injection Tv, Middlebrook T). Current direction: ``im`` through
+    the voltage source from the driving side to the gate side, ``ix`` from
+    there into the gate; Ti = -im/ix."""
+    tv = [-d / g for d, g in zip(drv, gat)]
+    ti = [-a / b for a, b in zip(im, ix)]
+    return tv, [(v * i - 1) / (v + i + 2) for v, i in zip(tv, ti)]
 
 
 def unwrap_deg(phases):
