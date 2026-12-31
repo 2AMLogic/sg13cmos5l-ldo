@@ -23,8 +23,8 @@ SEED = 20261231
 #: A netlist card, because `reset` restores the defaults of a `.control` `option`.
 #: abstol below 1e-15 made some mismatch solves fail.
 SOLVER = ".options reltol=1e-5 abstol=1e-15 gmin=1e-18 itl1=500"
-NODES = ("vin", "ibi", "vrefi", "xi.xamp.ssr", "xi.xamp.ssx", "xi.xamp.ssen", "xi.xamp.tail",
-         "xi.xamp.n1", "ibj", "vrefj", "xj.xamp.ssr", "xj.xamp.ssx", "xj.xamp.ssen",
+NODES = ("vin", "ibi", "vrefi", "xi.xamp.ssr", "xi.xamp.ssx", "xi.xamp.ssc", "xi.xamp.ssen", "xi.xamp.tail",
+         "xi.xamp.n1", "ibj", "vrefj", "xj.xamp.ssr", "xj.xamp.ssx", "xj.xamp.ssc", "xj.xamp.ssen",
          "xj.xamp.tail", "xj.xamp.n1")
 SOURCES = """Vin VIN 0 dc 3.63
 Ven EN 0 0

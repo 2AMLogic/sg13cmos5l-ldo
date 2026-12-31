@@ -15,8 +15,11 @@ v {xschem version=3.4.7 file_version=1.3
 *  - Mssclamp holds SSR about one |Vsg| above INN.
 *  - Rsstop/Rssbot give Mssreset a gate of about 0.8 x ENB, not ENB. They
 *    draw about 0.23 uA while disabled and nothing while enabled.
-*  - Msscas (gate INN) isolates Msscharge's drain SSX from SSR. Cssx lifts
-*    SSX with VDD at power-up.
+*  - Msscas (gate SSEN) and the long PMOS diode Mssd sit in series between
+*    Msscharge's drain SSX and SSR. Disabled, Msscas is off. Enabled, Mssd
+*    keeps SSX at least one |Vsg| above SSR, also when the reference on INN
+*    is unpowered, so SSX is not low when XMbdis lifts IBIAS to VDD. Neither
+*    depends on INN. Cssx lifts SSX with VDD at power-up.
 *  - Mssxhold, a long diode from SSEN, holds SSX up while disabled, so that
 *    leakage does not set Msscharge's gate-to-drain voltage. Off when enabled.
 *
@@ -458,9 +461,9 @@ C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3300 200 0 0 {name=Msscas model=sg13_hv_pmos 
 N 3320 110 3320 170 {}
 C {lab_pin.sym} 3320 110 0 0 {name=l61 lab=SSX}
 N 3320 230 3320 290 {}
-C {lab_pin.sym} 3320 290 0 0 {name=l62 lab=SSR}
+C {lab_pin.sym} 3320 290 0 0 {name=l62 lab=SSC}
 N 3240 200 3280 200 {}
-C {lab_pin.sym} 3240 200 0 0 {name=l63 lab=INN}
+C {lab_pin.sym} 3240 200 0 0 {name=l63 lab=SSEN}
 N 3320 200 3400 200 {}
 C {lab_pin.sym} 3400 200 0 0 {name=l64 lab=SSX}
 C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3300 600 0 0 {name=Mssclamp model=sg13_hv_pmos w=1u l=1u ng=1 m=1}
@@ -496,3 +499,12 @@ N 3840 600 3880 600 {}
 C {lab_pin.sym} 3840 600 0 0 {name=l77 lab=SSEN}
 N 3920 600 4000 600 {}
 C {lab_pin.sym} 4000 600 0 0 {name=l78 lab=VSS}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3900 200 0 0 {name=Mssd model=sg13_hv_pmos w=0.5u l=8u ng=1 m=1}
+N 3920 110 3920 170 {}
+C {lab_pin.sym} 3920 110 0 0 {name=l79 lab=SSC}
+N 3920 230 3920 290 {}
+C {lab_pin.sym} 3920 290 0 0 {name=l80 lab=SSR}
+N 3840 200 3880 200 {}
+C {lab_pin.sym} 3840 200 0 0 {name=l81 lab=SSR}
+N 3920 200 4000 200 {}
+C {lab_pin.sym} 4000 200 0 0 {name=l82 lab=SSC}

@@ -32,6 +32,31 @@ class GateStress(unittest.TestCase):
             text = gate_stress.deck(gate_stress.units(mode)[0], PDK, mode)
             self.assertIn(".options gmin=1e-18\n.control", text)
 
+    def test_late_only_trace_is_rejected(self):
+        text = "Vin VIN 0 PWL(0 0 100u 0 110u 3.63)\nVen EN 0 PWL(0 0 600u 0 601u 3.63)\n"
+        end = gate_stress.TSTOP_US / 1e6
+        late = {"time": [end], "v(vin)": [3.63], "v(en)": [3.63]}
+        with self.assertRaisesRegex(ValueError, "short"):
+            gate_stress.check_coverage(late, text, "stress")
+        n = gate_stress.TSTOP_US
+        time = [k * 1e-6 for k in range(n + 1)]
+        full = {"time": time,
+                "v(vin)": [3.63 * min(1, max(0, (k - 100) / 10)) for k in range(n + 1)],
+                "v(en)": [3.63 if k >= 601 else 0.0 for k in range(n + 1)]}
+        gate_stress.check_coverage(full, text, "stress")
+        with self.assertRaisesRegex(ValueError, "expected"):
+            gate_stress.check_coverage({**full, "v(en)": [0.0] * (n + 1)}, text, "stress")
+        with self.assertRaisesRegex(ValueError, "gap"):
+            gate_stress.check_coverage({k: v[:1] + v[50:] for k, v in full.items()},
+                                       text, "stress")
+
+    def test_reference_off_decks(self):
+        units = gate_stress.units("refoff")
+        self.assertEqual(len(units), 135)
+        text = gate_stress.deck(units[0], PDK, "refoff")
+        self.assertIn("Xbg BGRAIL BGOUT 0", text)
+        self.assertEqual(set(gate_stress.stimuli(text)), set(gate_stress.SOURCES))
+
     def test_hold_grids(self):
         self.assertEqual(len(gate_stress.units()), 90)
         self.assertEqual(len(gate_stress.units("hold")), 45)
