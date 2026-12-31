@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import gate_settled
@@ -19,6 +21,17 @@ class GateStress(unittest.TestCase):
         self.assertAlmostEqual(worst["Mssreset"], 3.63)
         self.assertAlmostEqual(worst["Mssin"], 0.0)
 
+    def test_nonfinite_sample_is_rejected(self):
+        data = {"time": [0.0], "v(vin)": [3.63], "v(ibi)": [float("nan")], "v(vrefi)": [1.2]}
+        data.update({f"v(xi.xamp.{n})": [0.0] for n in gate_stress.INTERNAL})
+        with self.assertRaisesRegex(ValueError, "nonfinite"):
+            gate_stress.stresses(data, "i")
+
+    def test_transients_lower_gmin(self):
+        for mode in gate_stress.MODES:
+            text = gate_stress.deck(gate_stress.units(mode)[0], PDK, mode)
+            self.assertIn(".options gmin=1e-18\n.control", text)
+
     def test_hold_grids(self):
         self.assertEqual(len(gate_stress.units()), 90)
         self.assertEqual(len(gate_stress.units("hold")), 45)
@@ -30,6 +43,25 @@ class GateStress(unittest.TestCase):
 
 
 class GateSettled(unittest.TestCase):
+    def read(self, *lines):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "draws.txt"
+            path.write_text("".join(f"{line}\n" for line in lines))
+            return gate_settled.read_draws(path, len(lines))
+
+    def test_failed_or_nonfinite_solves_are_not_draws(self):
+        good = "1 " + " ".join(["3.63"] * len(gate_settled.NODES))
+        self.assertEqual(len(self.read(good, good)), 2)
+        with self.assertRaisesRegex(ValueError, "1 failed"):
+            self.read(good, "1")
+        with self.assertRaisesRegex(ValueError, "nonfinite"):
+            self.read(good, good[:-4] + "nan")
+
+    def test_solver_options_survive_reset(self):
+        text = gate_settled.deck(gate_settled.units()[0], PDK, mm=True)
+        self.assertLess(text.index(gate_settled.SOLVER), text.index(".control"))
+        self.assertNotIn("\noption reltol", text)
+
     def test_every_corner_draws_with_mismatch_sections(self):
         units = gate_settled.units()
         self.assertEqual(len({u["seed"] for u in units}), 45)

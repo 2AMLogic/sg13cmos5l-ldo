@@ -15,8 +15,10 @@ v {xschem version=3.4.7 file_version=1.3
 *  - Mssclamp holds SSR about one |Vsg| above INN.
 *  - Rsstop/Rssbot give Mssreset a gate of about 0.8 x ENB, not ENB. They
 *    draw about 0.23 uA while disabled and nothing while enabled.
-*  - Msscas (gate INN) keeps Msscharge's drain SSX off ground while SSR is
-*    held there. Cssx lifts SSX with VDD at power-up, before leakage can.
+*  - Msscas (gate INN) isolates Msscharge's drain SSX from SSR. Cssx lifts
+*    SSX with VDD at power-up.
+*  - Mssxhold, a long diode from SSEN, holds SSX up while disabled, so that
+*    leakage does not set Msscharge's gate-to-drain voltage. Off when enabled.
 *
 * THE RATIFIED TOPOLOGY THIS CELL IMPLEMENTS is
 * spec/decision-records/DR-0002-sg13cmos5l-device-topology.md (PR #23),
@@ -485,3 +487,12 @@ N 3600 710 3600 770 {}
 C {lab_pin.sym} 3600 710 0 0 {name=l73 lab=SSEN}
 N 3600 830 3600 890 {}
 C {lab_pin.sym} 3600 890 0 0 {name=l74 lab=VSS}
+C {sg13cmos5l_pr/sg13_hv_nmos.sym} 3900 600 0 0 {name=Mssxhold model=sg13_hv_nmos w=0.5u l=10u ng=1 m=1}
+N 3920 510 3920 570 {}
+C {lab_pin.sym} 3920 510 0 0 {name=l75 lab=SSEN}
+N 3920 630 3920 690 {}
+C {lab_pin.sym} 3920 690 0 0 {name=l76 lab=SSX}
+N 3840 600 3880 600 {}
+C {lab_pin.sym} 3840 600 0 0 {name=l77 lab=SSEN}
+N 3920 600 4000 600 {}
+C {lab_pin.sym} 4000 600 0 0 {name=l78 lab=VSS}

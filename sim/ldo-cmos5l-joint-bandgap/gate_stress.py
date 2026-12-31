@@ -11,6 +11,7 @@ With --long, they use the 30 cold and room-temperature corners held for 100 s wi
 
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 
@@ -65,6 +66,11 @@ def deck(unit, pdk, mode: str = "stress") -> str:
         text, n = re.subn(pattern, repl, text, flags=re.M)
         if n != 1:
             raise SystemExit(f"{unit['id']}: deck line not found: {pattern}")
+    # The default gmin (1e-12 S) adds current to leakage-biased nodes and hides
+    # gate stress. Tolerances stay at their defaults.
+    text, n = re.subn(r"(?m)^\.control$", ".options gmin=1e-18\n.control", text)
+    if n != 1:
+        raise SystemExit(f"{unit['id']}: deck has no .control block")
     return text
 
 
@@ -84,6 +90,8 @@ def stage(work: Path, mode: str = "stress") -> None:
 def stresses(data: dict, core: str) -> dict[str, float]:
     """device -> largest |V(gate) - V(drain|source|body)| over the whole trace."""
     bias, ref = CORES[core]
+    if not all(math.isfinite(x) for column in data.values() for x in column):
+        raise ValueError("nonfinite sample")
     zero = [0.0] * len(data["time"])
     node = {"vdd": data["v(vin)"], "vss": zero, "ibias": data[bias], "inn": data[ref],
             **{n: data[f"v(x{core}.xamp.{n})"] for n in INTERNAL}}

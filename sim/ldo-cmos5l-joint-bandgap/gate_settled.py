@@ -10,6 +10,7 @@ The first row of each deck has mismatch off. Devices and limit are gate_stress.p
 
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 
@@ -19,6 +20,9 @@ import run
 
 DRAWS = 500
 SEED = 20261231
+#: A netlist card, because `reset` restores the defaults of a `.control` `option`.
+#: abstol below 1e-15 made some mismatch solves fail.
+SOLVER = ".options reltol=1e-5 abstol=1e-15 gmin=1e-18 itl1=500"
 NODES = ("vin", "ibi", "vrefi", "xi.xamp.ssr", "xi.xamp.ssx", "xi.xamp.ssen", "xi.xamp.tail",
          "xi.xamp.n1", "ibj", "vrefj", "xj.xamp.ssr", "xj.xamp.ssx", "xj.xamp.ssen",
          "xj.xamp.tail", "xj.xamp.n1")
@@ -48,14 +52,16 @@ def deck(unit, pdk, mm: bool) -> str:
     if mm:
         unit = {**unit, "mos": f"{unit['mos']}_mismatch", "res": f"{unit['res']}_mismatch"}
     lets = "".join(f"  let p{i} = v({n})\n  set p{i} = $&p{i}\n" for i, n in enumerate(NODES))
+    # A failed solve must not leave the previous draw's values behind.
+    unsets = "".join(f"  unset p{i}\n" for i in range(len(NODES)))
     values = " ".join(f"$p{i}" for i in range(len(NODES)))
-    control = (".control\nset num_threads=1\nset numdgt=7\n"
+    control = (SOLVER + "\n.control\nset num_threads=1\nset numdgt=7\n"
                + "".join(f"pre_osdi osdi/{p.name}\n" for p in pdk.osdi)
-               + "option reltol=1e-5 abstol=1e-18 gmin=1e-18\n"
                + f"setseed {unit['seed']}\nlet n = 0\nwhile n < {DRAWS if mm else 1}\n"
-               + "  reset\n  op\n" + lets
+               + "  reset\n" + unsets + "  op\n" + lets
                + f"  echo {int(mm)} {values} >> {'draws' if mm else 'nominal'}.txt\n"
-               + "  destroy all\n  let const.n = const.n + 1\nend\n.endc\n.end\n")
+               + "  destroy all\n  let const.n = const.n + 1\nend\n"
+               + "option\n.endc\n.end\n")
     head, n = re.subn(r"(?ms)^\* Order.*\Z", lambda _: SOURCES + control, text)
     swaps = ((r'^(\.lib "models/cornerMOShv\.lib") \S+$', rf"\1 {unit['mos']}"),
              (r'^(\.lib "models/cornerRES\.lib") \S+$', rf"\1 {unit['res']}"))
@@ -95,15 +101,26 @@ def stresses(values: list[float], core: str) -> dict[str, float]:
     return gate_stress.stresses(data, core)
 
 
+def read_draws(path: Path, count: int) -> list[list[float]]:
+    """One row per successful solve. A failed solve writes only the flag, and is rejected."""
+    rows = [line.split()[1:] for line in path.read_text().splitlines()]
+    failed = sum(len(r) != len(NODES) for r in rows)
+    if len(rows) != count or failed:
+        raise ValueError(f"{path}: expected {count} solves, got {len(rows)} with {failed} failed")
+    draws = [[float(x) for x in r] for r in rows]
+    if not all(math.isfinite(x) for d in draws for x in d):
+        raise ValueError(f"{path}: nonfinite value")
+    if any(abs(d[0] - gate_stress.VIN) > 1e-4 for d in draws):
+        raise ValueError(f"{path}: not at {gate_stress.VIN} V")
+    return draws
+
+
 def campaign(work: Path, record: Path) -> bool:
     rows, passed, total = [], 0, 0
     for unit in units():
         for suffix, name, count in (("nom", "nominal", 1), ("mm", "draws", DRAWS)):
             path = work / "results" / f"{unit['id']}-{suffix}" / f"{name}.txt"
-            draws = [[float(x) for x in line.split()[1:]]
-                     for line in path.read_text().splitlines()]
-            if len(draws) != count or any(abs(d[0] - gate_stress.VIN) > 1e-4 for d in draws):
-                raise ValueError(f"{path}: expected {count} draws at {gate_stress.VIN} V")
+            draws = read_draws(path, count)
             for core, label in (("i", "ideal"), ("j", "bandgap")):
                 all_stress = [stresses(d, core) for d in draws]
                 worst = {dev: max(s[dev] for s in all_stress) for dev in gate_stress.DEVICES}
