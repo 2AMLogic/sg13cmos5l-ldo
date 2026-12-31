@@ -44,8 +44,8 @@ from harness import pdk as pdk_mod  # noqa: E402
 from harness import toolchain  # noqa: E402
 
 VREF = 1.2
-PER_DECADE, F_LO, F_HI = 50, 0.01, 1e8
-AC = f"ac dec {PER_DECADE} {F_LO} 100meg"
+PER_DECADE, F_LO, F_HI = 50, 0.01, 1e10
+AC = f"ac dec {PER_DECADE} {F_LO} 10g"
 N_FREQ = PER_DECADE * round(math.log10(F_HI / F_LO)) + 1
 SENSE_LINE = "XMsns S OUT VDD VDD "
 #: Regulating DC point: rows 2a's +-2 % window, on VOUT and on FB.
@@ -122,7 +122,15 @@ def render(bench: str, corner: tuple, netlist: str, pdk) -> tuple[str, list[str]
     return deck, outputs
 
 
+def require_fresh(work: Path) -> None:
+    """Outputs are found by corner name alone, so a reused directory could grade
+    an earlier netlist's results under the new stage's provenance."""
+    if work.exists() and any(work.iterdir()):
+        raise SystemExit(f"{work} is not empty: stage into a fresh directory")
+
+
 def stage(work: Path, cc: float) -> Path:
+    require_fresh(work)
     pdk = pdk_mod.find_pdk(SIM)
     pins = toolchain.load_pins(SIM)
     if pdk.version != pins["pdk_version"]:
@@ -223,8 +231,7 @@ def unit_log(unit: Path) -> str:
     return "".join(p.read_text(errors="replace") for p in sorted(unit.glob("stdout*")))
 
 
-def score(corner: tuple, n: int, outer: Path | None, inner: Path | None, ops: dict,
-          ceiling: float = F_HI) -> tuple[dict, tuple | None]:
+def score(corner: tuple, n: int, outer: Path | None, inner: Path | None, ops: dict) -> tuple[dict, tuple | None]:
     mos, res, temp, vin = corner
     load, cout, esr = points()[n]
     row = {"id": f"{corner_id(*corner)}-{n:02d}", "mos": mos, "res": res, "temp_c": temp,
@@ -236,8 +243,7 @@ def score(corner: tuple, n: int, outer: Path | None, inner: Path | None, ops: di
     except (KeyError, OSError, TypeError, ValueError) as exc:
         row.update(verdict="invalid", reasons=f"{type(exc).__name__}: {exc}"[:200])
         return row, None
-    kept = sum(freq <= ceiling * (1 + 1e-9) for freq in trace[0])
-    m = ac_metrics.classify_margins_trace(*(axis[:kept] for axis in trace))
+    m = ac_metrics.classify_margins_trace(*trace)
     row.update({k: f"{v:.6g}" for k, v in op.items()})
     row["op_ok"] = int(op_ok(op, vin, load))
     row["dc_gain_db"] = trace[1][0]
@@ -265,7 +271,7 @@ FIELDS = ["id", "mos", "res", "temp_c", "vin_v", "load_a", "cout_f", "esr_ohm", 
           "inner_max_db", "pm_verdict", "gm_verdict", "reasons", "verdict"]
 
 
-def summarize(rows: list[dict], ceiling: float = F_HI) -> str:
+def summarize(rows: list[dict]) -> str:
     valid = [r for r in rows if r["verdict"] != "invalid"]
     count = {v: sum(r["verdict"] == v for r in rows) for v in ("pass", "miss", "invalid")}
     out = [f"Points: {len(rows)} ({len({r['id'] for r in rows})} unique); "
@@ -294,7 +300,7 @@ def summarize(rows: list[dict], ceiling: float = F_HI) -> str:
                    f"{show(worst(group, 'inner_max_db', max))} |")
     vout = [float(r["vout"]) for r in valid]
     out += ["", f"V_OUT {min(vout):.4f} to {max(vout):.4f} V.",
-            f"Ceiling ({ceiling:g} Hz) loop gain at most {worst(valid, 'ceiling_gain_db', max):.1f} dB; "
+            f"Ceiling ({F_HI:g} Hz) loop gain at most {worst(valid, 'ceiling_gain_db', max):.1f} dB; "
             f"non-rising over the last decade at "
             f"{sum(r['ceiling_non_increasing'] for r in valid)} of {len(valid)} points.",
             f"Points with no critical-phase crossing: "
@@ -306,7 +312,7 @@ def summarize(rows: list[dict], ceiling: float = F_HI) -> str:
     return "\n".join(out) + "\n"
 
 
-def reduce(work: Path, record: str, traces: bool = True, ceiling: float = F_HI) -> int:
+def reduce(work: Path, record: str, traces: bool = True) -> int:
     records = HERE / "records"
     base = records / f"{record}.row14"
     if list(records.glob(f"{record}.row14.*")):
@@ -318,7 +324,7 @@ def reduce(work: Path, record: str, traces: bool = True, ceiling: float = F_HI) 
         inner = find_unit(work / "out", f"inner-{corner_id(*corner)}")
         ops = read_ops(unit_log(outer)) if outer else {}
         for n in range(len(points())):
-            row, trace = score(corner, n, outer, inner, ops, ceiling)
+            row, trace = score(corner, n, outer, inner, ops)
             rows.append(row)
             if trace:
                 lines.append(f"{row['id']} db " + " ".join(map(repr, trace[1])))
@@ -337,10 +343,10 @@ def reduce(work: Path, record: str, traces: bool = True, ceiling: float = F_HI) 
     note = (f"# Row 14 grid, record {record}\n\nSimulated, schematic level. XCc width x "
             f"{prov['cc_scale']}. PDK {prov['pdk_version']}, netlist sha256 "
             f"`{prov['netlist_sha256']}`. PM >= 45 deg and GM >= 10 dB over every crossing, "
-            f"{F_LO:g} Hz to {ceiling:g} Hz, {PER_DECADE} points per decade.\n\n")
-    Path(f"{base}.md").write_text(note + summarize(rows, ceiling))
+            f"{F_LO:g} Hz to {F_HI:g} Hz, {PER_DECADE} points per decade.\n\n")
+    Path(f"{base}.md").write_text(note + summarize(rows))
     Path(f"{base}.provenance.json").write_text(json.dumps(prov, indent=1) + "\n")
-    print(summarize(rows, ceiling))
+    print(summarize(rows))
     return sum(r["verdict"] != "pass" for r in rows)
 
 
@@ -352,15 +358,13 @@ def main() -> None:
     ap.add_argument("record", nargs="?")
     ap.add_argument("--cc", type=float, default=1.0, choices=(1.0, *run.CC_SCALES))
     ap.add_argument("--wait", type=int, default=600)
-    ap.add_argument("--ceiling-hz", type=float, default=F_HI,
-                    help="read each trace only up to this frequency (see ROW14.md)")
     ap.add_argument("--no-traces", action="store_true", help="do not archive the traces")
     opts = ap.parse_args()
     work = opts.dir.resolve()
     if opts.command == "reduce":
         if not opts.record:
             ap.error("reduce needs a record id")
-        sys.exit(1 if reduce(work, opts.record, not opts.no_traces, opts.ceiling_hz) else 0)
+        sys.exit(1 if reduce(work, opts.record, not opts.no_traces) else 0)
     request = stage(work, opts.cc)
     if opts.command == "run":
         sys.exit(submit(work, request, opts.wait))

@@ -243,6 +243,16 @@ def fill(template: str, fields: dict) -> str:
     return text
 
 
+def amp_nodes(netlist: Path) -> list[str]:
+    """Internal amplifier nodes to seed; the #27 amplifier renamed them."""
+    # The soft-start wrappers name their subcircuits differently but keep the
+    # old amplifier, so identify the new one by its compensation capacitor.
+    new = any(line.startswith("XCc X Y ") for line in netlist.read_text().splitlines())
+    names = (("tail", "nsnk", "nsrc", "mir", "x", "s", "z", "cl", "ym", "y") if new else
+             ("g1", "n1", "tail", "mz", "enb"))
+    return [f"xamp.{name}" for name in names]
+
+
 def divider_probe(core: str, netlist: Path) -> dict[str, str]:
     body = sweep.subckt_body(netlist, "ldo_core_cmos5l")
     original, = [line for line in body if line.startswith("XRtop VOUT FB ")]
@@ -342,8 +352,8 @@ print load_a wrapped_load_a fraction"""
         **sweep.esr_fields(unit["esr"]),
     })
     if unit["kind"] == "matched_return":
-        nodes = ["vout", "fb", "fbm", "eaout", "ibias", "xamp.g1", "xamp.n1",
-                 "xamp.tail", "xamp.mz", "xamp.enb"]
+        nodes = ["vout", "fb", "fbm", "eaout", "ibias",
+                 *amp_nodes(work / fields["NETLIST"])]
         if unit["core"] in ("s6", "s7"):
             nodes += ["ssr", "ssrbias", "kdrv", "renb", "eni", "xamp.zs", "xamp.zsm"]
         if unit["core"] == "s7":
@@ -421,7 +431,7 @@ def copy_staged(work: Path, dest: Path, files: dict[str, str]) -> None:
             raise SystemExit(f"{name}: staged file changed while copying")
 
 
-def stage(work: Path, campaigns: list[str]) -> None:
+def stage(work: Path, campaigns: list[str], *, row9_netlist: Path | None = None) -> None:
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"{work} is not empty: a staged run is never overwritten")
     work.mkdir(parents=True, exist_ok=True)
@@ -456,7 +466,8 @@ def stage(work: Path, campaigns: list[str]) -> None:
         shutil.copyfile(gen_softstart.NETLIST, work / CORES["c"])
     row9_control = ROW9_MIXED_CONTROL if generators else CORES["c"]
     if "row9" in campaigns:
-        control = sweep.PRE_ROW14.read_text()
+        # The live design. A historical record is replayed only on request.
+        control = (row9_netlist or sweep.NETLIST).read_text()
         for cc in ROW9_CC:
             name = netlist_name({"cc": cc}, row9_control=row9_control)
             (work / name).write_text(sweep.scale_cc_width(control, cc))
@@ -598,12 +609,17 @@ def main() -> None:
     ap.add_argument("--wait", type=int, default=600, help="seconds to wait for fleet capacity")
     ap.add_argument("--local", action="store_true",
                     help="use only local KLT campaign receipts (submit or reduce)")
+    ap.add_argument("--row9-pre-row14", action="store_true",
+                    help="stage row9 on the frozen core from before #27 (historical replay)")
     opts = ap.parse_args()
+    if opts.row9_pre_row14 and opts.command != "stage":
+        ap.error("--row9-pre-row14 is for stage")
     if opts.local and opts.command not in ("submit", "reduce"):
         ap.error("--local is for submit and reduce")
     work = opts.work.resolve()
     if opts.command == "stage":
-        stage(work, opts.args)
+        stage(work, opts.args,
+              row9_netlist=sweep.PRE_ROW14 if opts.row9_pre_row14 else None)
     elif opts.command == "probe":
         sys.exit(probe(work, opts.args[0]))
     elif opts.command == "submit":

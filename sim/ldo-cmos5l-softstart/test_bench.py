@@ -377,7 +377,7 @@ class Row9(unittest.TestCase):
                         name = nominal if u["cc"] == 1.0 else f"control_cc{u['cc']:g}.spice"
                         netlists.append(name)
                         self.assertEqual((work / name).read_text(),
-                                         run.sweep.scale_cc_width(run.sweep.PRE_ROW14.read_text(), u["cc"]))
+                                         run.sweep.scale_cc_width(run.sweep.NETLIST.read_text(), u["cc"]))
                         deck = (work / f"{u['id']}.spice").read_text()
                         self.assertIn(f'.include "{name}"', deck)
                         stdout = work / "out" / u["id"] / "stdout.log"
@@ -391,6 +391,25 @@ class Row9(unittest.TestCase):
                     with tarfile.open(archive) as raw:
                         for name in netlists:
                             self.assertEqual(raw.extractfile(name).read(), (work / name).read_bytes())
+
+    def test_live_and_historical_row9_seed_their_own_amplifier_nodes(self):
+        pdk = mock.Mock(version="test-pin", osdi=[])
+        pdk.model_closure.return_value = []
+        pdk.file_hashes.return_value = {}
+        u = unit("row9")
+        with (mock.patch.object(run.pdk_mod, "find_pdk", return_value=pdk),
+              mock.patch.object(run.toolchain, "load_pins", return_value={"pdk_version": pdk.version}),
+              mock.patch.object(run, "units", return_value=[u])):
+            for netlist, expected, node in ((None, run.sweep.NETLIST, "xamp.nsnk"),
+                                            (run.sweep.PRE_ROW14, run.sweep.PRE_ROW14, "xamp.g1")):
+                with self.subTest(node=node), tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp) / "work"
+                    with QUIET(io.StringIO()):
+                        run.stage(work, ["row9"], row9_netlist=netlist)
+                    name = run.netlist_name(u)
+                    self.assertEqual((work / name).read_text(),
+                                     run.sweep.scale_cc_width(expected.read_text(), u["cc"]))
+                    self.assertIn(f"v({node})", (work / f"{u['id']}.spice").read_text())
 
     def test_strict_psrr_thresholds_and_verified_ac_point(self):
         u = unit("row9")

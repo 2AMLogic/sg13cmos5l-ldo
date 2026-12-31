@@ -80,6 +80,7 @@ def render(core: str, corner: tuple, pdk) -> str:
 
 
 def stage(work: Path) -> Path:
+    row14.require_fresh(work)
     pdk = pdk_mod.find_pdk(row14.SIM)
     for sub, files in (("models", pdk.model_closure()), ("osdi", pdk.osdi)):
         (work / sub).mkdir(parents=True, exist_ok=True)

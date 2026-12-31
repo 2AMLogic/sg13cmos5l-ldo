@@ -64,7 +64,9 @@ to be reduced. `reduce` refuses a record id already used in `records/`.
 ## Regulator-only PSRR (row 9)
 
 The `row9` campaign uses the current bare design core in the matched divider-return
-bench. Standalone runs retain the recorded `control.spice` filename.
+bench. To replay a record made before issue #27, add `--row9-pre-row14` to
+`stage`; that selects the frozen `../ldo-cmos5l-pvt-sweep/fixtures/pre-row14/`
+core. Standalone runs retain the recorded `control.spice` filename.
 Mixed stages use `row9_control.spice` for nominal row 9 and `control.spice`
 for the historical soft-start control. At each operating point the bench
 measures two loop injections, sets both injections to zero, then applies
@@ -75,11 +77,12 @@ draws the entire preload. The reducer compares the load and VOUT of all three
 AC operating points with the completed DC load sweep. It requires VOUT in
 1.764–1.836 V and agreement within 1 mV.
 
-Each compensation width (136, 170 and 204 µm, at 24 µm length) has 2,430
+Each compensation width (136, 170 and 204 µm; three 29 µm long plates on the
+live core, one 24 µm plate on the pre-#27 core) has 2,430
 points covering 5 MOS corners × 3 resistor corners × −40/27/125 °C ×
 2.97/3.30/3.63 V × 0/1/50 mA × 0.33/1/4.7 µF × 0/0.5 Ω ESR. Sweeping
 the drawn width varies the modeled MoM capacitance. At 27 °C the three
-isolated devices measure 3.489, 4.384 and 5.256 pF respectively at 1 kHz
+isolated pre-#27 devices measure 3.489, 4.384 and 5.256 pF respectively at 1 kHz
 with MINUS grounded (susceptance at PLUS divided by 2πf). The CSV grades
 `−20 log10 |VOUT/VIN|` at 1 and 100 kHz before display rounding. The two
 return-ratio injections include loading on both sides of the break. The
