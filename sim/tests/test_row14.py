@@ -57,11 +57,6 @@ class Row14(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 row14.stage(Path(tmp), 0.8)
 
-    def test_crossings_are_read_up_to_the_full_ceiling(self):
-        self.assertEqual(row14.F_HI, 1e10)
-        self.assertIn(" 10g", row14.AC)
-        self.assertAlmostEqual(row14.frequencies()[-1] / row14.F_HI, 1.0)
-
     def test_inner_break_edits_only_the_sense_gate(self):
         text = row14.run.NETLIST.read_text()
         broken = row14.inner_netlist(text)

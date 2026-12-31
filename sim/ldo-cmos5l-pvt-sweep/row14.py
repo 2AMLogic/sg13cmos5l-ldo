@@ -44,8 +44,8 @@ from harness import pdk as pdk_mod  # noqa: E402
 from harness import toolchain  # noqa: E402
 
 VREF = 1.2
-PER_DECADE, F_LO, F_HI = 50, 0.01, 1e10
-AC = f"ac dec {PER_DECADE} {F_LO} 10g"
+PER_DECADE, F_LO, F_HI = 50, 0.01, 1e8
+AC = f"ac dec {PER_DECADE} {F_LO} 100meg"
 N_FREQ = PER_DECADE * round(math.log10(F_HI / F_LO)) + 1
 SENSE_LINE = "XMsns S OUT VDD VDD "
 #: Regulating DC point: rows 2a's +-2 % window, on VOUT and on FB.

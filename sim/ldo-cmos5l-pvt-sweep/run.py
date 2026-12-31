@@ -30,7 +30,7 @@ from harness import toolchain  # noqa: E402
 NETLIST = REPO / "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice"
 INHERITED = HERE / "inherited/ldo_core_cmos5l.spice"
 #: The 1.2 V core before issue #27 replaced its amplifier. The zero screen (#4)
-#: and the row 9 campaign (#29) edit or probe that amplifier's internal nodes.
+#: edits that amplifier; row 9 (#29) replays it only on request.
 PRE_ROW14 = HERE / "fixtures/pre-row14/ldo_core_cmos5l.spice"
 
 MOS = ("tt", "ff", "ss", "sf", "fs")
