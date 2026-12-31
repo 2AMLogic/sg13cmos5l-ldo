@@ -1,6 +1,6 @@
 # ldo-cmos5l-softstart
 
-Two test-only soft starts around the unmodified 1.2 V core (issue #5,
+Six test-only soft starts around the unmodified 1.2 V core (issue #5,
 [DR-0004](../../spec/decision-records/DR-0004-soft-start.md) and
 [DR-0005](../../spec/decision-records/DR-0005-soft-start-slow-bias-kick.md)).
 `design/` is not changed. Every figure is **simulated**, at schematic level.
@@ -9,9 +9,13 @@ Two test-only soft starts around the unmodified 1.2 V core (issue #5,
 |---|---|
 | `gen_softstart.py`, `softstart_core.spice` | Candidate 1: committed core plus one amplifier input and six devices |
 | `softstart2_core.spice` | Candidate 2: candidate 1 with a slow-start bias and an enable kick (nine devices) |
+| `softstart3_core.spice` | Candidate 3: candidate 2 with a load-following compensation zero (four devices, [DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)) |
+| `softstart4_core.spice` | Candidate 4: candidate 3 with a larger enable kick `XCk` ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md)) |
+| `softstart5_core.spice` | Candidate 5 uses an NMOS-only reset and a smaller ramp capacitor ([DR-0009](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)) |
+| `softstart6_core.spice` | Candidate 6 buffers the shutdown clamps and switches the kick capacitor to the residual output voltage ([DR-0010](../../spec/decision-records/DR-0010-soft-start-output-kick.md)) |
 | `LIMITS.md` | Pass limits, committed before the candidate was simulated |
 | `run.py`, `testbench/`, `reduce.py` | Decks, fleet submission, records |
-| `startup_eval.py` | The source's startup evaluator, unchanged |
+| `startup_eval.py` | The source's startup evaluator, changed to grade each window through the falling EN crossing (DR-0009) |
 | `records/` | Append-only results |
 
 ```bash
@@ -32,7 +36,7 @@ load. The `lg2` comparison uses the `ldo-cmos5l-pvt-sweep` control rows
 from PR #13.
 A work directory is staged once: `stage` writes `manifest.json` over every
 deck, netlist and model, and `submit`, `probe` and `reduce` refuse changed
-files. Each `submit` snapshots its staged inputs and writes its KLT logs,
+files. Each fleet `submit` snapshots its staged inputs and writes its KLT logs,
 member reports and receipt to a fresh directory under `out/fleet/`. The
 receipt binds those reports to the staging manifest. `reduce` keeps the
 verified results from partial attempts and lists each unusable output with
@@ -57,15 +61,137 @@ python3 run.py submit /tmp/ss-dc2 dc2
 python3 run.py reduce /tmp/ss-dc2 "$record-dc2" dc2
 ```
 
-All nine point-6 decks use 36 Ω, 0.33 µF, zero ESR, tt/typ, 27 °C and 3.63 V.
+Candidate 3 has `seven3`, `quick3` (both with their controls), `css3`,
+`dc3` and `lg3`. Candidate 4 has `seven4` and `quick4` (both with their
+controls).
+
+`inner2` and `inner3` measure the loop inside the amplifier (broken in the
+gate lead of `XMn3`, outer loop opened at AC) without and with the
+load-following zero: 45 corners, four loads and two capacitors, 360 units
+each. The verdict is the number of encirclements of -1, because this loop has
+no DC gain.
+
+All fifteen point-6 decks use 36 Ω, 0.33 µF, zero ESR, tt/typ, 27 °C and 3.63 V.
 `p6start` (2 ms off) and `p6quick` (5 µs off) each run the bare core (`c`),
-candidate 1 (`ss`) and candidate 2 (`s2`). Their CSVs include late output
+candidate 1 (`ss`), candidate 2 (`s2`), candidate 3 (`s3`) and
+candidate 4 (`s4`). Their CSVs include late output
 ripple in each enable window. `p6loop` holds EN high, measures feedback loop
 gain and applies a 1 µA load pulse to the closed loop. Its resistor-loaded AC
 results have their own control. The startup verdicts use the original limits.
 
+## Candidate 5 campaigns
+
+Candidate 5 uses `s5` in every deck ID. `seven5` and `quick5` also stage the bare
+control (`c`). Use `grid5` and `ext5` for its wider startup sweeps after both
+profiles pass. The unsuffixed `grid` and `ext` stage candidate 1.
+
+Run from this directory after sourcing `sim/env.sh` at the repository root.
+Submit campaign groups to the batch fleet. Each group gets a fresh staging
+directory and record. The submit command waits up to 600 seconds for capacity.
+If submission fails, report the failure with the log at `out/fleet/<attempt>/klt.log`.
+
+```bash
+record=$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)
+run_group() {
+    group=$1
+    shift
+    work="../build/$record-$group"
+    python3 run.py stage "$work" "$@" &&
+        python3 run.py submit "$work" "$@" --wait 600 &&
+        python3 run.py reduce "$work" "$record-$group" "$@"
+}
+run_group primary seven5 quick5 p6loop5 css5
+run_group settled dc5 p6return5
+run_group inner inner5
+run_group lg lg5
+```
+
+Once `seven5` and `quick5` each pass 7/7 on `s5`, run the wider fleet sweeps.
+
+```bash
+run_group wide grid5 ext5
+```
+
+For a small local reproduction, add `--local` to both `submit` and `reduce`
+and identify the local backend in the record. KLT runs up to two workers.
+The bench writes receipts under `out/klt-local/`. The local reducer reads those receipts
+and verifies stdout and data files against the SHA-256 digests in the KLT report.
+
+`p6loop5` repeats the voltage-injection test at the amplifier input.
+`p6return5` measures the return ratio at the divider top with voltage and
+current injection. Both run the same closed-loop load pulse and bare-core
+control. `inner5` measures all 360 amplifier-loop points. `dc5` compares the
+two cores at matched loads reached by DC continuation. `lg5` uses the PR #13
+control rows at 3.30 V. `css5` scales candidate 5's nominal 58 µm capacitor
+side by the square root of each area factor.
+
+## Candidate 6 and 7 campaigns
+
+From this bench directory, use the `run_group` function above. The commands
+below stage candidate 7. Set `candidate=6` to reproduce the rejected option.
+For local KLT, add `--local` to both `submit` and `reduce`. The nominal profiles
+include fresh matched bare controls.
+
+```bash
+candidate=7
+record="$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)-c$candidate"
+run_group primary "seven$candidate" "quick$candidate" "css$candidate" "p6loop$candidate" "p6return$candidate"
+# After both nominal profiles pass
+run_group wide "grid$candidate" "ext$candidate"
+run_group settled "dc$candidate"
+run_group lg "lg$candidate"
+run_group inner "inner$candidate"
+run_group returns "return$candidate"
+```
+
+`lg7` repeats the historical amplifier-input measurement against the PR #13
+control rows. `return7` measures both circuits at the same 810 current-sink
+conditions. It uses the point-6 divider break with voltage and current injection,
+including every branch sensing VOUT. Each deck sweeps the load from zero and
+uses the resulting node voltages as initial guesses for the AC solves. The
+reducer checks the final load, both AC operating points and the full frequency
+grid before comparing margins. The CSV gives the voltage of each operating point
+and the reason for each ambiguous verdict. The candidate 6 campaigns use the
+same conditions and procedure.
+
+`grid7` uses a tighter transient truncation-error tolerance at all 135 points.
+`dc7` varies each load from the resistor sized for the requested current at
+1.8 V to an ideal constant-current sink. The reducer checks the final sweep
+parameter and independently measured currents on the control and wrapper.
+
 ## Result so far
 
+- **Candidate 7 is selected for the test-only soft start.** Both seven-point
+  profiles, all 14 ramp-capacitor variants, all 159 wider startup cases and
+  all 270 matched settled cases pass. At point 6 quick re-enable draws
+  61.29 mA against 66.96 mA. Divider PM / GM are 51.43° / 13.10 dB.
+  Across 810 matched pairs the regulator has zero new numerical misses,
+  168 removed and 272 inherited. All 360 inner-loop winding verdicts are stable.
+  [Decision, measurements and coverage limits](../../spec/decision-records/DR-0011-soft-start-limited-kick.md)
+- **Candidate 6 passes the startup campaigns.** Both seven-point profiles,
+  both capacitor-area factors, all 135 grid points and all 24 extensions pass.
+  Four hot no-load extensions exceeded the off-state limit, and the divider
+  comparison found 22 new numerical regulator-loop misses.
+  [Decision and measured limits](../../spec/decision-records/DR-0010-soft-start-output-kick.md)
+- **Candidate 5: not passed.** 7 of 7 points with 5 us off, 6 of 7 with 2 ms
+  off: point 6 leaves the regulation band before EN falls. Point 6 quick
+  re-enable now draws 65.26 mA against 67.07 mA. All 270 settled comparisons meet the IQ and
+  output-shift limits. The wider startup sweeps pass 80/135 grid points and
+  17/24 extension cases.
+  [Decision, evidence and remaining gates](../../spec/decision-records/DR-0009-soft-start-nmos-reset.md)
+- **Candidate 4: not passed**
+  ([DR-0008](../../spec/decision-records/DR-0008-soft-start-inner-loop-and-kick.md),
+  [record](records/20261230-043144-e80970b-c4.summary.md)). 7 of 7 points with 2 ms off, 6 of 7 with 5 us off:
+  point 6 quick re-enable draws 71.1 mA against 66.14 mA. The loop inside the
+  amplifier, measured on candidate 3, is stable in all 360 units but falls to
+  30 deg / 7.4 dB (5 mA, 0.33 uF, ESR 0, ff/wcs/-40 C).
+- **Candidate 3: not passed**
+  ([DR-0007](../../spec/decision-records/DR-0007-soft-start-load-following-zero.md)).
+  Point 6 no longer rings. It passes 4 of 7 points with 2 ms off and 6 of 7
+  with 5 us off: a re-enable excursion about 0.1 mV over at the three 1 mA
+  points, and 69.2 mA against 66.14 mA on quick re-enable at point 6. The
+  loop inside the amplifier is not yet measured, and the loop-gain comparison
+  has 48 new misses against 106 removed.
 - **Candidate 1: not passed**: see
   [records/20261229-091333-884724a.status.md](records/20261229-091333-884724a.status.md).
   It misses the start-up peak current at point 1 (15.0 mA against 10.3 mA).
@@ -84,7 +210,7 @@ results have their own control. The startup verdicts use the original limits.
   at 13.6 mA, at x 1.2 the tt and ff re-enable drop 1.1 to 1.3 mV. The new
   point-6 probes find ripple with EN held high on the bare core and both
   wrappers. Candidate 2 meets the settled limits in 270 local DC comparisons.
-  Fleet certification of these new runs is pending. [Measurements and decision
+  The fleet has since certified point 6 and the 270 comparisons (DR-0007). [Measurements and decision
   (DR-0006)](../../spec/decision-records/DR-0006-soft-start-point-six.md).
 
 ## How it works

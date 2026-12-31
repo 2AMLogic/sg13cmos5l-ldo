@@ -1,0 +1,48 @@
+* Loop inside the error amplifier, unit @@ID@@
+* Outer loop: closed at DC (1 GH), amplifier input AC-grounded (1 F). Inner
+* loop broken in XMn3's gate lead (Vbr, Vsn in the netlist). Two-injection
+* (voltage, then current), then a 1 uA kick into the gate node with the inner
+* loop closed again. Same resistor load and output network as startup.
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" cap_typ
+.options temp=@@TEMP@@ tnom=27 method=gear maxord=2
+.include "@@NETLIST@@"
+
+Vin VIN 0 dc @@VIN@@
+Vref VREF 0 dc 1.2
+Ibias IBIAS 0 dc 2u
+Ven EN VIN dc 0
+Vgnd VSS 0 dc 0
+@@RLOAD@@
+Cout VOUT @@COUT_BOTTOM@@ @@COUT@@
+@@ESR_LINE@@
+Iinj 0 xamp.g1x dc 0 ac 0 pulse(0 1u 5u 10n 10n 1u 1m)
+@@CORE_BODY@@
+
+.control
+set num_threads=1
+set numdgt=15
+@@OSDI@@
+op
+print v(vout)
+alter @v.xamp.vbr[acmag] = 1
+@@AC@@
+let dr = real(v(xamp.g1))
+let di = imag(v(xamp.g1))
+let gr = real(v(xamp.g1g))
+let gi = imag(v(xamp.g1g))
+wrdata v.dat dr di gr gi
+alter @v.xamp.vbr[acmag] = 0
+alter @iinj[acmag] = 1
+@@AC@@
+let mr = real(i(v.xamp.vbr))
+let mi = imag(i(v.xamp.vbr))
+let xr = real(i(v.xamp.vsn))
+let xi = imag(i(v.xamp.vsn))
+wrdata i.dat mr mi xr xi
+tran 10n 120u 0 10n
+set wr_singlescale
+wrdata kick.dat v(eaout) v(vout)
+.endc
+.end

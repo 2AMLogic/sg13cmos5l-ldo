@@ -15,6 +15,9 @@ plus a Config. Output: a flat dict of metrics and a verdict in
 non-finite trace, a missing EN edge, or an observation window shorter than
 the contract is "insufficient", and "insufficient" is never a pass.
 
+Each case is graded from its rising crossing to its end (the falling crossing,
+or the end of the trace), with every series linearly interpolated at both ends.
+
 Time zero of each case is the EN = VIN/2 crossing (linear interpolation).
 Cases: "start" (first rising crossing) and "reen" (the rising crossing that
 follows a falling one). The off state is the interval before the first
@@ -211,6 +214,20 @@ def evaluate_case(tr, cfg, t0, t_end, prefix):
     v0 = _interp(t, vout, t0)
     ts = [0.0] + ts
     vs = [v0] + vs
+    # ... and close it at the interpolated end. ``t_end`` is the falling EN
+    # crossing for a first window, and the solver rarely samples it: stopping
+    # at the previous sample would make the verdict depend on step placement.
+    closed = t[b - 1] < t_end <= t[-1]
+
+    # Peak and stress channels likewise take their interpolated values at both
+    # ends: a sample just before the rising crossing carries part of the edge.
+    def windowed(y):
+        return [_interp(t, y, t0)] + y[a:b] + ([_interp(t, y, t_end)] if closed else [])
+
+    if closed:
+        ts.append(observed)
+        vs.append(_interp(t, vout, t_end))
+    out_v = windowed(vout)
     m[p + "vout_at_enable_v"] = v0
     peak = max(vs)
     m[p + "peak_vout_v"] = peak
@@ -272,14 +289,15 @@ def evaluate_case(tr, cfg, t0, t_end, prefix):
         fails.append(f"{p}downward excursion {exc * 1e3:.4f} mV > {cfg.monotonic_tol_v * 1e3:g} mV")
     # stress over the window
     if tr.get("eaout") is not None:
-        vsg = [tr["vin"][i] - tr["eaout"][i] for i in range(a, b)]
-        vgd = [tr["eaout"][i] - vout[i] for i in range(a, b)]
+        eaout = windowed(tr["eaout"])
+        vsg = [v - e for v, e in zip(windowed(tr["vin"]), eaout)]
+        vgd = [e - v for e, v in zip(eaout, out_v)]
         m[p + "max_vsg_pass_v"] = max(vsg)
         m[p + "max_vgd_pass_v"] = max(vgd)
-        m[p + "min_eaout_v"] = min(tr["eaout"][a:b])
-    m[p + "max_vds_pass_v"] = max(tr["vin"][i] - vout[i] for i in range(a, b))
+        m[p + "min_eaout_v"] = min(eaout)
+    m[p + "max_vds_pass_v"] = max(v - o for v, o in zip(windowed(tr["vin"]), out_v))
     if tr.get("ivin") is not None:
-        m[p + "peak_supply_current_a"] = max(-x for x in tr["ivin"][a:b])
+        m[p + "peak_supply_current_a"] = max(-x for x in windowed(tr["ivin"]))
     return m, fails, insuff
 
 

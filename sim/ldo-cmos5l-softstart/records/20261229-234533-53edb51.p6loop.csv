@@ -1,0 +1,5 @@
+core,mos,res,temp,vin,rload_ohm,cout_uf,esr_ohm,vout_op_v,crossings_0db,first_ugf_hz,pm_first_deg,pm_min_deg,gm_db,pm_verdict,gm_verdict,nyquist,before_pulse_pp_v,after_pulse_pp_v
+c,tt,typ,27,3.63,36,0.33,0,1.800145,2,1707342,-17.61727,-140.5758,-3.267212,fail,fail,undetermined,4.231e-07,0.06830206
+ss,tt,typ,27,3.63,36,0.33,0,1.800144,2,1706986,-18.03355,-134.5074,-3.33155,fail,fail,undetermined,0,0.06899589
+s2,tt,typ,27,3.63,36,0.33,0,1.800144,2,1705719,-17.96688,-134.4828,-3.325002,fail,fail,undetermined,2e-10,0.06907592
+s3,tt,typ,27,3.63,36,0.33,0,1.800144,2,555745.7,57.54991,57.54991,15.27066,ambiguous,ambiguous,undetermined,1e-10,0

@@ -34,7 +34,7 @@ def trace(u, step=None, profile=None, ramp_at=None):
     starts = ramp_at or [times[1], times[-2]]
 
     def ssr(x):
-        if points[3][0] < x < starts[-1]:  # disabled: output discharged
+        if points[4][0] < x < starts[-1]:  # disabled: output discharged
             return 0.0
         done = [s for s in starts if x >= s]
         return min(1.2, (x - done[-1]) * 1.2 / 300e-6) if done else 0.0
@@ -115,7 +115,7 @@ class Grading(unittest.TestCase):
         self.assertEqual(u["dt"], "0.5u")
         self.rejected(u, trace(u, step=1e-6), "sample gap")
 
-    def test_committed_point_one_is_unchanged(self):
+    def test_committed_point_one_regrades_to_the_crossing(self):
         records = run.HERE / "records"
         stem = "20261229-091333-884724a.probe"
         want = (records / f"{stem}.csv").read_text().splitlines()[1:]
@@ -126,7 +126,16 @@ class Grading(unittest.TestCase):
                 path, out = Path(d) / "wave.dat", Path(d) / "row.csv"
                 path.write_bytes(gzip.decompress(wave.read_bytes()))
                 reduce.write_csv(out, [reduce.startup_row(u, reduce.read_trace(path))])
-                self.assertEqual(out.read_text().splitlines()[1], line)
+                got = out.read_text().splitlines()[1].split(",")
+                old = line.split(",")
+                # The record predates grading through the falling edge. Only
+                # the soft-start row's last first-window VOUT moves with it.
+                header = (records / f"{stem}.csv").read_text().split("\n")[0].split(",")
+                moved = [k for k, a, b in zip(header, got, old) if a != b]
+                self.assertLessEqual(set(moved), {"start_final_vout_v"})
+                for k in moved:
+                    i = header.index(k)
+                    self.assertAlmostEqual(float(got[i]), float(old[i]), delta=1e-4)
 
 
 def report_path(attempt, request, layout=""):
@@ -234,6 +243,124 @@ class Candidate2(unittest.TestCase):
         self.assertIn("- 9 paired conditions", "\n".join(reduce.lg_summary(rows, "lg2")))
 
 
+class Candidate5(unittest.TestCase):
+    def test_profiles_and_wide_sweeps_use_candidate_five(self):
+        for name in ("seven", "quick", "grid", "ext"):
+            with self.subTest(name=name):
+                expected = run.units(name)
+                actual = run.units(name + "5")
+                self.assertEqual(len(actual), len(expected))
+                for old, new in zip(expected, actual):
+                    self.assertEqual(run.point_id(new), run.point_id(old))
+                    self.assertEqual((new["profile"], new["dt"]), (old["profile"], old["dt"]))
+                    self.assertEqual(new["core"], "c" if old["core"] == "c" else "s5")
+                    self.assertEqual(run.netlist_name(new), run.CORES[new["core"]])
+
+    def test_dc_rejects_a_truncated_load_sweep(self):
+        heavy = unit("dc5", 1)
+        self.assertEqual(heavy["load"], 0.05)
+        with self.assertRaisesRegex(ValueError, "DC sweep ended at"):
+            reduce.dc_row(heavy, dc_text(24e-6) + "load_a = 0.049\n")
+
+    def test_divider_probe_keeps_amplifier_feedback_connected(self):
+        for u in run.units("p6return5"):
+            with tempfile.TemporaryDirectory() as root:
+                work = Path(root)
+                netlist = run.gen_softstart.NETLIST if u["core"] == "c" else run.HERE / run.netlist_name(u)
+                shutil.copyfile(netlist, work / run.netlist_name(u))
+                deck, outputs = run.render(u, work, mock.Mock(osdi=[]))
+                self.assertIn("Xamp FB VREF", deck)
+                self.assertIn("XRtop DIVIN FB", deck)
+                self.assertIn("Vbreak VOUT PROBE 0 ac 1", deck)
+                self.assertIn("Vsense PROBE DIVIN 0", deck)
+                self.assertEqual(deck.count(run.sweep.LG_AC), 2)
+                self.assertEqual(outputs, ["loopgain.dat", "pulse.dat"])
+
+
+class Candidate6(unittest.TestCase):
+    def test_campaigns_measure_same_conditions_as_candidate_five(self):
+        for campaign in (c[:-1] + "6" for c in run.CAMPAIGNS if c.endswith("5")):
+            with self.subTest(campaign=campaign):
+                new = run.units(campaign)
+                old = run.units(campaign[:-1] + "5")
+                self.assertEqual(len(new), len(old))
+                for before, after in zip(old, new):
+                    self.assertEqual(after, dict(
+                        before, core=before["core"].replace("s5", "s6"),
+                        id=before["id"].replace(campaign[:-1] + "5-", campaign + "-")
+                                       .replace("-s5-", "-s6-")))
+
+    def test_return_ratio_pairs_both_circuits_at_the_current_sink_points(self):
+        units = run.units("return6")
+        self.assertEqual(len(units), 1620)
+        self.assertEqual(len({u["id"] for u in units}), 1620)
+        candidate = {run.point_id(u) for u in units if u["core"] == "s6"}
+        self.assertEqual(len(candidate), 810)
+        self.assertEqual(candidate, {run.point_id(u) for u in units if u["core"] == "c"})
+
+    def test_return_ratio_requires_regulation_for_both_injections(self):
+        values = "dc_load = 0\nv_load = 0\ni_load = 0\ndc_vout = 1.8\nv_out = 1.8\ni_out = -0.1\n"
+        with tempfile.TemporaryDirectory() as root:
+            stdout = Path(root) / "stdout"
+            stdout.write_text(values)
+            with self.assertRaisesRegex(ValueError, "i_out outside"):
+                reduce.matched_return_row(unit("return6"), stdout)
+
+    def test_loop_breaks_include_output_coupled_kick(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            netlist = run.gen_softstart.generate6()
+            (work / run.CORES["s6"]).write_text(netlist)
+            (work / run.inner_netlist("s6")).write_text(run.inner_break(netlist))
+            outer, _ = run.render(unit("p6return6", 1), work, mock.Mock(osdi=[]))
+            for line in ("XMpass VOUT EAOUT ", "XRtop DIVIN FB ", "XCff DIVIN FB ",
+                         "XMt KDRV ENI DIVIN ", "Rload VOUT 0 36"):
+                self.assertIn(line, outer)
+            inner, _ = run.render(unit("inner6"), work, mock.Mock(osdi=[]))
+            for line in ("Xamp FBAMP VREF SSRAMP ", "Lopen FB FBAMP", "Lramp SSR SSRAMP"):
+                self.assertIn(line, inner)
+
+
+class Candidate7(unittest.TestCase):
+    def test_matches_candidate_six_conditions(self):
+        for old_name in (c for c in run.CAMPAIGNS if c.endswith("6")):
+            new_name = old_name[:-1] + "7"
+            pairs = zip(run.units(old_name), run.units(new_name), strict=True)
+            for old, new in pairs:
+                if new_name == "grid7":
+                    old = dict(old, trtol=3)
+                self.assertEqual(new, dict(old, core=old["core"].replace("s6", "s7"),
+                                           id=old["id"].replace(old_name + "-", new_name + "-")
+                                                       .replace("-s6-", "-s7-")))
+
+    def test_dc_continuation_reaches_ideal_current_on_both_circuits(self):
+        heavy = unit("dc7", 1)
+        values = dc_text(24e-6) + "load_a = 0.05\n"
+        result = reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.05\n")
+        self.assertEqual((result["control_load_a"], result["wrapped_load_a"], result["fraction"]),
+                         (0.05, 0.05, 1.0))
+        with self.assertRaisesRegex(ValueError, "ideal current sink"):
+            reduce.dc_row(heavy, values + "fraction = 0.9\nwrapped_load_a = 0.05\n")
+        with self.assertRaisesRegex(ValueError, "wrapped load"):
+            reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.049\n")
+
+    def test_return_break_routes_kick_sensor_but_keeps_output_bleeder_attached(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            netlist = run.gen_softstart.generate7()
+            (work / run.CORES["s7"]).write_text(netlist)
+            for campaign in ("p6return7", "return7"):
+                deck, _ = run.render(unit(campaign, 1), work, mock.Mock(osdi=[]))
+                for line in ("XMcaplim KCL VREF DIVIN ", "XMt KDRV ENI KCL ",
+                             "XCff DIVIN FB ", "XRtop DIVIN FB ", "XMoff VOUT RENB ",
+                             "XMpass VOUT EAOUT "):
+                    self.assertIn(line, deck)
+            (work / run.inner_netlist("s7")).write_text(run.inner_break(netlist))
+            deck, _ = run.render(unit("inner7"), work, mock.Mock(osdi=[]))
+            self.assertIn("Xamp FBAMP VREF SSRAMP ", deck)
+            self.assertIn("Lramp SSR SSRAMP", deck)
+
+
 class PointSix(unittest.TestCase):
     def test_matched_decks_use_the_startup_output_network(self):
         pdk = mock.Mock(osdi=[])
@@ -244,7 +371,7 @@ class PointSix(unittest.TestCase):
                 shutil.copyfile(run.HERE / run.CORES[core], work / run.CORES[core])
             for campaign in ("p6start", "p6quick", "p6loop"):
                 units = run.units(campaign)
-                self.assertEqual([u["core"] for u in units], ["c", "ss", "s2"])
+                self.assertEqual([u["core"] for u in units], ["c", "ss", "s2", "s3", "s4"])
                 for u in units:
                     deck, outputs = run.render(u, work, pdk)
                     self.assertIn(f'.include "{run.CORES[u["core"]]}"', deck)
@@ -271,6 +398,39 @@ class PointSix(unittest.TestCase):
             row = reduce.startup_row(u, tr)
             self.assertAlmostEqual(row["start_late_vout_pp_v"], 0.07)
             self.assertAlmostEqual(row["reen_late_vout_pp_v"], 0.08)
+
+
+class InnerLoop(unittest.TestCase):
+    """The loop inside the amplifier: break, points and the winding verdict."""
+
+    def test_break_is_in_the_output_stage_gate_only(self):
+        text = run.gen_softstart.generate3()
+        broken = run.inner_break(text)
+        self.assertIn("Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G ", broken)
+        self.assertEqual(len(broken.splitlines()), len(text.splitlines()) + 2)
+        with self.assertRaises(SystemExit):
+            run.inner_break(broken)
+
+    def test_matched_points_hold_startup_points_6_and_7(self):
+        two, three = run.units("inner2"), run.units("inner3")
+        self.assertEqual(len(three), 360)
+        for a, b in zip(two, three):
+            self.assertEqual({k: v for k, v in a.items() if k not in ("id", "core")},
+                             {k: v for k, v in b.items() if k not in ("id", "core")})
+        have = {run.point_id(u) for u in three}
+        self.assertTrue({run.point_id(p) for p in run.seven_points()[5:]} <= have)
+
+    def test_winding_separates_stable_from_unstable(self):
+        freqs = [10 ** (i / 20) for i in range(221)]
+
+        def loop(gain):  # band-pass with three high poles; no DC gain
+            s = [1j * f / 1e6 for f in freqs]
+            return [gain * (x / 1e-3) / (1 + x / 1e-3) / (1 + x) ** 3 for x in s]
+
+        low, high = reduce.inner_margins(freqs, loop(4)), reduce.inner_margins(freqs, loop(20))
+        self.assertEqual((low["verdict"], low["encirclements"]), ("stable", 0))
+        self.assertEqual((high["verdict"], abs(high["encirclements"])), ("unstable", 2))
+        self.assertEqual(reduce.inner_margins(freqs, [2 + 0j] * 221)["verdict"], "unresolved")
 
 
 class Staged(unittest.TestCase):
@@ -348,6 +508,71 @@ class Staged(unittest.TestCase):
     def csv_rows(self, campaign, record="r1"):
         with open(self.here / "records" / f"{record}.{campaign}.csv") as f:
             return list(csv.DictReader(f))
+
+    def test_local_receipts_do_not_mix_with_fleet_receipts(self):
+        def launch(cmd, stdout, stderr):
+            dest = Path(cmd[cmd.index("-o") + 1])
+            self.assertEqual(cmd[cmd.index("--backend") + 1], "local-parallel")
+            self.assertEqual(cmd[cmd.index("--max-workers") + 1], "2")
+            request = json.loads(Path(cmd[2]).read_text())
+            uid = request["decks"][0]["id"]
+            (dest / uid).mkdir()
+            (dest / uid / "stdout.bin").write_text(dc_text(25e-6))
+            json.dump({"backend": "local-parallel", "environment": {"engine_version": "47"},
+                       "units": [{"id": uid, "stdout": uid + "/stdout.bin", "exit_code": 0,
+                                  "stdout_sha256": run.sha256(dest / uid / "stdout.bin")}]}, stdout)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(run.subprocess, "run", launch), QUIET(io.StringIO()):
+            self.assertEqual(run.submit(self.work, ["dc"], 0, local=True), 0)
+            reduce.reduce(self.work, "local", ["dc"], local=True)
+        summary = (self.here / "records/local.summary.md").read_text()
+        self.assertIn("local KLT reports", summary)
+        self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc", "local")], ["25", "25"])
+        self.reduce()
+        self.assertEqual([r["iq_with_ua"] for r in self.csv_rows("dc")], ["21"])
+
+    def test_local_output_must_match_the_report_digest(self):
+        def launch(cmd, stdout, stderr):
+            dest = Path(cmd[cmd.index("-o") + 1])
+            uid = json.loads(Path(cmd[2]).read_text())["decks"][0]["id"]
+            (dest / uid).mkdir()
+            path = dest / uid / "stdout.bin"
+            path.write_text(dc_text(25e-6))
+            unit = {"id": uid, "stdout": uid + "/stdout.bin", "exit_code": 0}
+            if digest:
+                unit["stdout_sha256"] = run.sha256(path)
+            json.dump({"backend": "local-parallel", "environment": {"engine_version": "47"},
+                       "units": [unit]}, stdout)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        for record, digest, reason in (("nodigest", False, "report has no sha256"),
+                                       ("swapped", True, "sha256 differs from the report")):
+            with self.subTest(record=record):
+                with mock.patch.object(run.subprocess, "run", launch), QUIET(io.StringIO()):
+                    self.assertEqual(run.submit(self.work, ["dc"], 0, local=True), 0)
+                if digest:
+                    newest = max((self.work / run.LOCAL_KLT).glob(f"*/{run.RECEIPT}"),
+                                 key=lambda p: p.stat().st_mtime_ns)
+                    for path in newest.parent.glob("results/*/*/stdout.bin"):
+                        path.write_text(dc_text(21e-6))  # another run's output
+                with QUIET(io.StringIO()):
+                    reduce.reduce(self.work, record, ["dc"], local=True)
+                summary = (self.here / f"records/{record}.summary.md").read_text()
+                self.assertIn(f"stdout.bin: {reason}", summary)
+                self.assertFalse((self.here / f"records/{record}.dc.csv").exists())
+
+    def test_swapped_data_file_is_a_digest_problem(self):
+        out = self.work / "swap"
+        out.mkdir()
+        (out / "stdout.bin").write_text("log")
+        (out / "loopgain.dat").write_text("candidate")
+        unit = {"stdout_sha256": run.sha256(out / "stdout.bin"),
+                "output_sha256": {"loopgain.dat": run.sha256(out / "loopgain.dat")}}
+        check = lambda: reduce.digest_problems(unit, out / "stdout.bin", ["loopgain.dat"])
+        self.assertEqual(check(), [])
+        (out / "loopgain.dat").write_text("control")
+        self.assertEqual(check(), ["loopgain.dat: sha256 differs from the report"])
 
     def test_changed_staged_netlist_is_refused(self):
         (self.work / "softstart_core.spice").write_text("* other\n")

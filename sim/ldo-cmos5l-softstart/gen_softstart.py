@@ -5,7 +5,7 @@ The result keeps the core's subckt name and six ports, so any bench that
 instantiates the core takes it unchanged. It fails if the core changed shape.
 ``design/`` is never written.
 
-    gen_softstart.py            # rewrite softstart_core.spice and softstart2_core.spice
+    gen_softstart.py            # rewrite the softstart*_core.spice files
 
 Candidate 1 (``softstart_core.spice``, DR-0004) charges the ramp node with a
 mirror of ``IBIAS`` from the first moment. Candidate 2 (``softstart2_core.spice``)
@@ -19,6 +19,11 @@ is candidate 1 plus two things, found on the bench:
 - ``XCk`` (about 17 fF as modelled) from ``EN`` to ``SSR``: the enable edge
   lifts the reference by about 15 mV over the edge, which is what turns the
   pass device on within 2 us of a re-enable onto a charged output.
+
+Candidate 3 (``softstart3_core.spice``, DR-0007) is candidate 2 plus a
+load-following zero in the amplifier, for the enabled loop at startup point 6.
+Candidate 4 (``softstart4_core.spice``, DR-0008) is candidate 3 with a larger
+``XCk``.
 
 ``design/`` is never written.
 """
@@ -103,7 +108,100 @@ def generate2(css_side: float = CSS_SIDE) -> str:
         + text[start + len(cell):]
 
 
+#: Candidate 3 (DR-0007): the load-following zero of DR-0003 across the
+#: unchanged XRz, with the load sense shortened less (l 1.4 um, diodes 5.6 um)
+#: to take less current. It goes inside the error amplifier.
+ZERO = """\
+* ---- test-only load-following zero (decision record 0007) ----
+XMz MZ ZS G1 VSS sg13_hv_nmos w=0.5u l=30u ng=1 m=1 mm_ok=1
+XMsns ZS OUT VDD VDD sg13_hv_pmos w=0.5u l=1.4u ng=1 m=1 mm_ok=1
+XMzd1 ZS ZS ZSM VSS sg13_hv_nmos w=1u l=5.6u ng=1 m=1 mm_ok=1
+XMzd2 ZSM ZSM VSS VSS sg13_hv_nmos w=1u l=5.6u ng=1 m=1 mm_ok=1
+* ---- end load-following zero ----
+"""
+
+
+def generate3(css_side: float = CSS_SIDE) -> str:
+    """Candidate 3: candidate 2 with the load-following zero added to the amplifier."""
+    text = generate2(css_side)
+    start = text.index(".subckt ldo_erramp_ss_cmos5l ")
+    end = text.index(".ends", start)
+    return text[:end] + ZERO + text[end:]
+
+
+#: Candidate 4 (DR-0008): candidate 3 with a larger enable-kick capacitor side.
+KICK_SIDE4 = 4.7e-6
+
+
+def generate4(css_side: float = CSS_SIDE) -> str:
+    """Candidate 4: candidate 3 with only XCk enlarged."""
+    side = lambda value: f"XCk EN SSR cap_cmomi w={value:.6g} l={value:.6g} "
+    return once(generate3(css_side), side(KICK_SIDE), side(KICK_SIDE4))
+
+
+# Candidate 5 tracks the disabled output using the NMOS half of the switch.
+# A smaller ramp capacitor reduces the tracking lag during a fast discharge.
+CSS_SIDE5 = 58e-6
+
+
+def generate5(css_side: float = CSS_SIDE5) -> str:
+    """Candidate 4 with an NMOS-only reset and a 58 um nominal ramp capacitor."""
+    reset_pmos = "XMssswp FB EN SSR VIN sg13_hv_pmos w=5u l=0.5u ng=1 m=1 mm_ok=1\n"
+    return once(generate4(css_side), reset_pmos, "")
+
+
+def generate6(css_side: float = CSS_SIDE5) -> str:
+    """Buffer the shutdown clamps and kick SSR in proportion to residual VOUT."""
+    core = generate5(css_side)
+    core = once(core, "XMen EAOUT EN ", "XMen EAOUT ENI ")
+    core = once(core, "XMbdis IBIAS EN ", "XMbdis IBIAS ENI ")
+    core = once(core, "XMssswn FB", """\
+XMssbufp ENI RENB VIN VIN sg13_hv_pmos w=2u l=0.5u ng=1 m=1 mm_ok=1
+XMssbufn ENI RENB VSS VSS sg13_hv_nmos w=2u l=0.5u ng=1 m=1 mm_ok=1
+XMssswn FB""")
+    # Switch the kick capacitor's bottom plate from ground to the output.
+    # A discharged output gets almost no kick, a charged output wakes the pass FET.
+    core = once(core, "XCk EN SSR cap_cmomi w=4.7e-06 l=4.7e-06", """\
+XMt KDRV ENI VOUT VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XMg KDRV RENB VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XCk KDRV SSR cap_cmomi w=12u l=12u""")
+    core = once(core, "XCsb SSRBIAS VIN cap_cmomi w=3.05175e-05 l=3.05175e-05",
+                "XCsb SSRBIAS VIN cap_cmomi w=53u l=53u")
+    return once(core, "XRtop VOUT FB", """\
+XCff VOUT FB cap_cmomi w=100u l=100u mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XRtop VOUT FB""")
+
+
+CSS_SIDE7 = 40e-6
+
+
+def generate7(css_side: float = CSS_SIDE7) -> str:
+    """Limit the residual-output kick, drain off-state leakage and retune compensation."""
+    core = generate6(css_side)
+    # Resize the ramp and its mirror together so the disabled ramp tracks FB
+    # faster while the charging current still gives the intended start time.
+    core = once(core, "XMssi SSR SSRBIAS VIN VIN sg13_hv_pmos w=0.5u l=20u",
+                "XMssi SSR SSRBIAS VIN VIN sg13_hv_pmos w=0.5u l=44u")
+    core = once(core, "XCk KDRV SSR cap_cmomi w=12u l=12u",
+                "XCk KDRV SSR cap_cmomi w=8u l=8u")
+    core = once(core, "XMt KDRV ENI VOUT ", """\
+XMcaplim KCL VREF VOUT VSS sg13_hv_nmos w=5u l=0.5u ng=1 m=1 mm_ok=1
+XMt KDRV ENI KCL """)
+    core = once(core, "XRtop VOUT FB ", """\
+XMoff VOUT RENB VSS VSS sg13_hv_nmos w=0.5u l=20u ng=1 m=1 mm_ok=1
+XRtop VOUT FB """)
+    core = once(core, "XCff VOUT FB cap_cmomi w=100u l=100u",
+                "XCff VOUT FB cap_cmomi w=20u l=20u")
+    return once(core, "XMsns ZS OUT VDD VDD sg13_hv_pmos w=0.5u l=1.4u",
+                "XMsns ZS OUT VDD VDD sg13_hv_pmos w=0.5u l=4.7u")
+
+
 if __name__ == "__main__":
     (HERE / "softstart_core.spice").write_text(generate())
     (HERE / "softstart2_core.spice").write_text(generate2())
+    (HERE / "softstart3_core.spice").write_text(generate3())
+    (HERE / "softstart4_core.spice").write_text(generate4())
+    (HERE / "softstart5_core.spice").write_text(generate5())
+    (HERE / "softstart6_core.spice").write_text(generate6())
+    (HERE / "softstart7_core.spice").write_text(generate7())
     sys.exit(0)

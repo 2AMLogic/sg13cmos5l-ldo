@@ -37,7 +37,13 @@ change, so a pin alone cannot work.
 | `ldo_core_cmos5l.sch` | `Rtop` length; `Rbot` replaced by `Rbot1` + `Rbot2` through node `FBM`; a header note. The inherited header text below the note is unchanged and describes the 0.90 V circuit |
 | `netlist/*.spice` | Regenerated with `klt netlist --relative-paths`. The pinned PDK's symbols add `mm_ok=1` to each device; it has no effect outside the mismatch corners |
 | `tb_{dcsweep,loopgain,psrr}_cmos5l.spice.tmpl` | Model paths made relative to the staged copies; supply, reference and netlist parameterised; the flattened core in the loop-gain bench and the divider replica are now generated from the netlist instead of copied by hand |
-| `ac_metrics.py`, `dc_metrics.py`, `ldo_core_cmos5l.sym`, `ldo_erramp_cmos5l.{sch,sym}`, `xschemrc` | byte-identical |
+| `ac_metrics.py`, `dc_metrics.py`, `ldo_core_cmos5l.sym`, `ldo_erramp_cmos5l.{sch,sym}`, `xschemrc` | byte-identical (`dc_metrics.py`: at migration only, see the note below) |
+
+Note (issue #14): `dc_metrics.py` was trimmed after the migration and is no
+longer byte-identical to the source. The uncalled `dc_metrics()` function, the
+constants and import only it used, and the old docstring were removed, and the
+`read_wrdata()` docstring was rewritten. The code of `read_wrdata()` is
+unchanged.
 
 Not migrated: the source's `design/netlist.py` (this repo netlists with
 `klt netlist`), its `run_sweep.sh` and batch backend (replaced by
