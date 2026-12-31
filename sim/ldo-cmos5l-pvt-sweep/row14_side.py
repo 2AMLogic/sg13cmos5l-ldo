@@ -2,7 +2,7 @@
 """What the issue #27 amplifier does to other rows, before and after.
 
     row14_side.py run <dir> [--wait 600]      # stage, then klt sim on the batch fleet
-    row14_side.py reduce <dir> <record-id>    # records/<record-id>.row14-side.*
+    row14_side.py reduce <dir> <record-id>    # records/<record-id>.row14-side/
 
 By default, both cores run at the same 135 PVT/supply corners. ``pre`` is the
 frozen inherited core, and ``new`` is the live core. Use ``--replacement-amp``
@@ -25,6 +25,8 @@ import csv
 import hashlib
 import io
 import json
+import lzma
+import math
 import sys
 from pathlib import Path
 
@@ -147,36 +149,66 @@ def stage(work: Path, replacement: bool = False, vin: float | None = None) -> Pa
     return request
 
 
-def read_rows(log: str) -> list[list[str]]:
-    return [line.split()[1:] for line in log.splitlines() if line.startswith("ROW ")]
+def measurements(log: str, esr: float, probes: list[str]) -> list[list[str]]:
+    """Validate the identities and field counts emitted by one corner/ESR deck."""
+    expected = {}
+    for j, (_, cap_esr) in enumerate(CAPS):
+        if cap_esr == esr:
+            expected[("step", str(j))] = 5
+            for i in range(len(run.LOADS)):
+                expected[("psrr", str(i), str(j))] = 2
+    if esr == 0:
+        expected.update({("off",): 1, ("en",): 2})
+        expected.update({("gate", state, name): 1 for name in probes for state in ("off", "edges")})
+
+    rows = []
+    for line in log.splitlines():
+        words = line.split()
+        if words[:1] == ["GATE"]:
+            fields = ["gate", *words[1:]]
+        elif words[:1] == ["ROW"]:
+            fields = words[1:]
+            if fields[:1] == ["gate"]:
+                raise ValueError(f"unexpected ROW gate: {line}")
+        else:
+            continue
+        nkey = {"psrr": 3, "step": 2, "gate": 3}.get(fields[0] if fields else "", 1)
+        key = tuple(fields[:nkey])
+        count = expected.pop(key, None)
+        if count is None:
+            raise ValueError(f"unexpected or duplicate measurement: {line}")
+        values = fields[nkey:]
+        if len(values) != count or not all(math.isfinite(float(v)) for v in values):
+            raise ValueError(f"incomplete or non-finite measurement: {line}")
+        rows.append(fields)
+    if expected:
+        raise ValueError(f"missing measurement: {next(iter(expected))}")
+    return rows
 
 
 def reduce(work: Path, record: str) -> int:
-    records = HERE / "records"
-    if list(records.glob(f"{record}.row14-side.*")):
-        raise SystemExit("record exists; records are append-only")
     prov = json.loads((work / "provenance.json").read_text())
     if prov.get("exact_esr") is not True:
         raise SystemExit("this run predates exact ESR staging; replay it with its original revision")
     units = row14.index_units(work / "out")
     supplies = prov["vin_v"]
+    if not supplies or len(set(supplies)) != len(supplies) or not set(supplies) <= set(run.VINS):
+        raise ValueError(f"invalid supply axis: {supplies}")
     corners = [corner for corner in row14.corners() if corner[3] in supplies]
     out, missing = [], 0
     for core in CORES:
         probe_names = [name for name, _ in gate_probes(work / f"{core}.spice")]
-        expected_pairs = {(state, name) for state in ("off", "edges") for name in probe_names}
         for corner in corners:
             for esr in run.ESRS:
-                unit = units.get(row14.deck_id(core, corner, esr))
-                log = row14.unit_log(unit) if unit else ""
-                rows = read_rows(log)
-                gate = [line.split() for line in log.splitlines() if line.startswith("GATE ")]
-                pairs = expected_pairs if esr == 0 else set()
-                if (len(rows) != (14 if esr == 0 else 12) or len(gate) != len(pairs)
-                        or {tuple(r[1:3]) for r in gate} != pairs):
+                uid = row14.deck_id(core, corner, esr)
+                unit = units.get(uid)
+                try:
+                    rows = measurements(row14.unit_log(unit) if unit else "", esr, probe_names)
+                except ValueError as exc:
+                    print(f"{uid}: {exc}", file=sys.stderr)
                     missing += 1
                     continue
-                for words in rows + [["gate", *r[1:]] for r in gate]:
+                for words in rows:
                     out.append([core, row14.corner_id(*corner), corner[3], *words])
     if missing:
         print(f"{missing} corner/ESR decks missing or incomplete")
@@ -225,11 +257,11 @@ def reduce(work: Path, record: str) -> int:
                 excess = sum(float(r[6]) > 3.3 for r in gate)
                 lines.append(f"- {core}, {state}: {excess}/{len(gate)} terminal pairs above 3.3 V. "
                              f"Worst {worst[5]} = {float(worst[6]):.3f} V at {worst[1]}.")
-    import lzma
-    (records / f"{record}.row14-side.csv.xz").write_bytes(lzma.compress(text.getvalue().encode()))
-    (records / f"{record}.row14-side.md").write_text("\n".join(lines) + "\n")
-    (records / f"{record}.row14-side.provenance.json").write_text(
-        (work / "provenance.json").read_text())
+    with row14.record_bundle(HERE / "records", record, "row14-side") as bundle:
+        base = bundle / f"{record}.row14-side"
+        Path(f"{base}.csv.xz").write_bytes(lzma.compress(text.getvalue().encode()))
+        Path(f"{base}.md").write_text("\n".join(lines) + "\n")
+        Path(f"{base}.provenance.json").write_text(json.dumps(prov, indent=1) + "\n")
     print("\n".join(lines))
     return missing
 

@@ -247,9 +247,12 @@ def amp_nodes(netlist: Path) -> list[str]:
     """Internal amplifier nodes to seed; the #27 amplifier renamed them."""
     # The soft-start wrappers name their subcircuits differently but keep the
     # old amplifier, so identify the new one by its compensation capacitor.
-    new = any(line.startswith("XCc X Y ") for line in netlist.read_text().splitlines())
+    cards = netlist.read_text().splitlines()
+    new = any(line.startswith("XCc X Y ") for line in cards)
     names = (("tail", "nsnk", "nsrc", "mir", "x", "s", "z", "cl", "ym", "y") if new else
              ("g1", "n1", "tail", "mz", "enb"))
+    if any(line.startswith("XRlocal OUT G1 ") for line in cards):
+        names += ("bref", "mf")
     return [f"xamp.{name}" for name in names]
 
 

@@ -17,17 +17,23 @@ XMbdis IBIAS EN VIN VIN sg13_hv_pmos w=5u l=0.5u ng=1 m=1 mm_ok=1
 .subckt ldo_erramp_cmos5l INP INN OUT VDD VSS IBIAS EN
 *.PININFO INP:I INN:I OUT:O VDD:B VSS:B IBIAS:B EN:I
 XMb0 IBIAS IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=1 mm_ok=1
-XMtail TAIL IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=3 mm_ok=1
-XMload2 OUT IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=6 mm_ok=1
+XMtail TAIL IBIAS VDD VDD sg13_hv_pmos w=5.0u l=2u ng=1 m=3 mm_ok=1
+XMload2 OUT IBIAS VDD VDD sg13_hv_pmos w=4.1u l=2u ng=1 m=6 mm_ok=1
 XMinp G1 INP TAIL TAIL sg13_hv_pmos w=20u l=1u ng=1 m=1 mm_ok=1
 XMinn N1 INN TAIL TAIL sg13_hv_pmos w=20u l=1u ng=1 m=1 mm_ok=1
 XMn2 G1 N1 VSS VSS sg13_hv_nmos w=5u l=1u ng=1 m=1 mm_ok=1
 XMn1 N1 N1 VSS VSS sg13_hv_nmos w=5u l=1u ng=1 m=1 mm_ok=1
-XMn3 OUT G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1
-XCc OUT MZ cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
-XRz MZ G1 VSS rhigh w=1e-6 l=28.81e-6 m=1 b=39 mm_ok=1
+XMn3 OUT G1 VSS VSS sg13_hv_nmos w=21u l=1u ng=1 m=1 mm_ok=1
+XCc OUT MZ cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=8 mm_ok=1
+XRz MZ G1 VSS rhigh w=1e-6 l=4.93e-6 m=1 b=39 mm_ok=1
 XMinvp ENB EN VDD VDD sg13_hv_pmos w=1u l=1u ng=1 m=1 mm_ok=1
 XMinvn ENB EN VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
 XMpd G1 ENB VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XRlocal OUT G1 VSS rhigh w=1e-6 l=24.4e-6 m=1 b=39 mm_ok=1
+XRmatch BREF N1 VSS rhigh w=1e-6 l=19.4e-6 m=1 b=39 mm_ok=1
+XMbref BREF BREF VDD VDD sg13_hv_pmos w=2u l=2u ng=1 m=1 mm_ok=1
+XCf VDD MF cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=8 mm_ok=1
+XRf MF N1 VSS rhigh w=1e-6 l=4.93e-6 m=1 b=39 mm_ok=1
+XRpull VDD OUT VSS rhigh w=1e-6 l=69e-6 m=1 b=7 mm_ok=1
 .ends
 

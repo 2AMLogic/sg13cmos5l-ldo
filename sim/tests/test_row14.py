@@ -5,7 +5,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
-from threading import Barrier
+from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
@@ -56,6 +56,28 @@ class Row14(unittest.TestCase):
             write_trace(unit / "outer_00.dat", gain, phase, rows=row14.N_FREQ - 1)
             self.assertEqual(row14.score(corner, 0, unit, unit, ops, "sense")[0]["verdict"], "invalid")
 
+    def test_local_resistive_feedback_requires_dc_phase_and_matched_operating_point(self):
+        import math
+        corner = ("tt", "typ", 27, 3.3)
+        with tempfile.TemporaryDirectory() as tmp:
+            unit = Path(tmp)
+            gain = lambda f: 40 - 10 * math.log10(1 + (f / 100) ** 2)
+            phase = lambda f: -math.degrees(math.atan(f / 100))
+            write_trace(unit / "outer_00.dat", gain, phase)
+            path = unit / "inner_00.dat"
+            write_trace(path, gain, phase)
+            swept = path.read_text()
+            prefix = "".join(f"{f} {gain(f)} {f} {phase(f)}\n"
+                             for f in (row14.F_LO * i / 10 for i in range(11)))
+            path.write_text(prefix + swept)
+            ops = {0: dict(GOOD_OP, iload=0)}
+            def scored(local_ops):
+                return row14.score(corner, 0, unit, unit, ops, "resistive-miller", local_ops)[0]
+            self.assertEqual(scored(ops)["verdict"], "pass")
+            self.assertEqual(scored({0: dict(ops[0], vout=1.81)})["verdict"], "invalid")
+            path.write_text("0 40 0 180\n" + (prefix + swept).split("\n", 1)[1])
+            self.assertEqual(scored(ops)["inner_ok"], 0)
+
     def test_stage_refuses_a_used_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "out").mkdir()
@@ -98,6 +120,80 @@ class Row14(unittest.TestCase):
             self.assertEqual((work / "inner.spice").read_text(),
                              row14.inner_netlist(expected, "miller"))
 
+    def test_shared_record_publication_is_atomic_and_append_only(self):
+        for kind in ("row14", "row14-side"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                records = Path(tmp)
+                dest = records / f"trial.{kind}"
+                started, finish = Event(), Event()
+
+                def first_writer():
+                    with row14.record_bundle(records, "trial", kind) as bundle:
+                        (bundle / "csv").write_text("first")
+                        started.set()
+                        self.assertTrue(finish.wait(5))
+                        (bundle / "provenance").write_text("first")
+
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    active = executor.submit(first_writer)
+                    try:
+                        self.assertTrue(started.wait(5))
+                        self.assertFalse(dest.exists())
+                        with self.assertRaisesRegex(SystemExit, "being published"):
+                            with row14.record_bundle(records, "trial", kind):
+                                self.fail("two simultaneous publishers")
+                    finally:
+                        finish.set()
+                    active.result()
+                self.assertEqual({p.name: p.read_text() for p in dest.iterdir()},
+                                 {"csv": "first", "provenance": "first"})
+                with self.assertRaisesRegex(SystemExit, "append-only"):
+                    with row14.record_bundle(records, "trial", kind):
+                        self.fail("reused ID")
+
+    def test_publication_failure_allows_retry_and_preserves_legacy_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            records = Path(tmp)
+            with self.assertRaises(OSError):
+                with row14.record_bundle(records, "retry", "row14") as bundle:
+                    (bundle / "partial").touch()
+                    raise OSError("compression failed")
+            self.assertFalse((records / "retry.row14").exists())
+            with row14.record_bundle(records, "retry", "row14") as bundle:
+                self.assertEqual(list(bundle.iterdir()), [])
+                (bundle / "complete").touch()
+            self.assertTrue((records / "retry.row14" / "complete").is_file())
+            (records / "old.row14.csv").touch()
+            with self.assertRaisesRegex(SystemExit, "append-only"):
+                with row14.record_bundle(records, "old", "row14"):
+                    self.fail("overwrote historical flat record")
+
+    def test_side_measurements_match_the_deck_and_are_finite(self):
+        for esr in row14.run.ESRS:
+            rows = []
+            for j, (_, cap_esr) in enumerate(row14_side.CAPS):
+                if esr == cap_esr:
+                    rows.append(f"ROW step {j} 1 2 3 4 5")
+                    rows.extend(f"ROW psrr {i} {j} 10 20" for i in range(3))
+            if esr == 0:
+                rows += ["ROW off 0", "ROW en 1 2", "GATE off x.gs 0", "GATE edges x.gs 3.63"]
+            log = "\n".join(rows)
+            self.assertEqual(len(row14_side.measurements(log, esr, ["x.gs"])), len(rows))
+            for bad in (log.replace(rows[1], rows[2]), log.replace(rows[0], ""),
+                        log.replace(rows[0], rows[0] + " 6"),
+                        log.replace(rows[0], "ROW unknown 0"),
+                        log.replace(rows[1], rows[1].replace("10 20", "inf 20")),
+                        log.replace(rows[2], rows[2].replace("10 20", "10 --"))):
+                with self.assertRaises(ValueError):
+                    row14_side.measurements(bad, esr, ["x.gs"])
+            if esr == 0:
+                for original in ("GATE off x.gs 0", "GATE edges x.gs 3.63",
+                                 "ROW off 0", "ROW en 1 2"):
+                    for invalid in ("nan", "-inf", "1e999"):
+                        bad = log.replace(original, original.rsplit(" ", 1)[0] + " " + invalid)
+                        with self.assertRaises(ValueError):
+                            row14_side.measurements(bad, esr, ["x.gs"])
+
     def test_review_points_are_extra_and_have_exact_zero_esr(self):
         pdk = SimpleNamespace(osdi=[])
         for corner, point in row14.REVIEW_POINTS.items():
@@ -126,7 +222,8 @@ class Row14(unittest.TestCase):
 
     def test_inner_break_edits_only_the_sense_gate(self):
         for netlist, method, hook in (
-            (row14.run.NETLIST, "miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
+            (row14.run.PRE_ROW14, "miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
+            (row14.run.NETLIST, "resistive-miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
             (row14.run.REPLACEMENT_AMP, "sense", "Vsg OUT SG 0 ac 1\nXMsns S SG VDD VDD "),
         ):
             with self.subTest(method=method):
@@ -135,7 +232,20 @@ class Row14(unittest.TestCase):
                 broken = row14.inner_netlist(text, method)
                 self.assertIn(hook, broken)
                 self.assertEqual(len(broken.splitlines()),
-                                 len(text.splitlines()) + (2 if method == "miller" else 1))
+                                 len(text.splitlines()) + (1 if method == "sense" else 2))
+
+    def test_resistive_local_loop_includes_dc_and_both_compensation_caps(self):
+        core = row14.run.NETLIST
+        deck, _ = row14.render("inner", ("tt", "typ", 27, 3.30), core,
+                               SimpleNamespace(osdi=[]), 0.0, row14.inner_method(core.read_text()))
+        self.assertIn("ac lin 11 0 0.01", deck)
+        self.assertIn("Ehold FBAMP 0 xdc.fb 0 1", deck)
+        self.assertIn("Fload REPOUT 0 Vload 1", deck)
+        self.assertNotIn("Lopen ", deck)
+        scaled = row14.run.scale_cc_width(core.read_text(), 0.8)
+        caps = [s for s in scaled.splitlines() if s.startswith(("XCc ", "XCf "))]
+        self.assertEqual(len(caps), 2)
+        self.assertTrue(all("w=0.000136 " in s for s in caps))
 
     def test_operating_point_log_rejects_malformed_and_duplicate_points(self):
         log = ("OP 0 1.8 1.2 2.6 0 2e-5\n"

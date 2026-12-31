@@ -106,3 +106,6 @@ sim/pdk.local.json
 
 # Repo Skills Codex-side machine-local install metadata (never committed)
 .agents/skills/repo/.install-local.json
+
+# Local locks and temporary bundles for row 14 record publication
+/sim/ldo-cmos5l-pvt-sweep/records/.row14-work/

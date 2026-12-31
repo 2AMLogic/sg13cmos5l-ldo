@@ -208,11 +208,15 @@ def scale_cc_width(text: str, factor: float) -> str:
     """Sweep only the compensation capacitor's width, keeping its PDK model."""
     if factor == 1.0:
         return text
-    scaled, n = re.subn(r"(?m)^(XCc .*? w=)170e-6 ",
-                        rf"\g<1>{CC_NOMINAL * factor:.4g} ", text)
-    if n != 1:
-        raise ValueError("expected one XCc with w=170e-6")
-    return scaled
+    caps = ["XCc"]
+    if re.search(r"(?m)^XCf ", text):
+        caps.append("XCf")
+    for name in caps:
+        text, n = re.subn(rf"(?m)^({name} .*? w=)170e-6 ",
+                          rf"\g<1>{CC_NOMINAL * factor:.4g} ", text)
+        if n != 1:
+            raise ValueError(f"expected one {name} with w=170e-6")
+    return text
 
 
 def stage(campaign: str, work: Path) -> Path:
