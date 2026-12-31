@@ -91,6 +91,18 @@ class Row14(unittest.TestCase):
             path.write_text("0 40 0 180\n" + (prefix + swept).split("\n", 1)[1])
             self.assertEqual(scored(ops)["inner_ok"], 0)
 
+    def test_inner_loop_preserves_the_clamp_resistor_and_drain(self):
+        source = row14.run.NETLIST.read_text()
+        self.assertEqual(row14.inner_method(source), "clamped-miller")
+        transformed = row14.inner_netlist(source, "clamped-miller")
+        self.assertIn("XMn3 N3D G1G VSS VSS sg13_hv_nmos", transformed)
+        self.assertEqual(transformed.replace(
+            "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 N3D G1G ", "XMn3 N3D G1 "), source)
+        deck, _ = row14.render("inner", ("tt", "typ", 27, 3.3), row14.run.NETLIST,
+                               SimpleNamespace(osdi=[]), 0.0, "clamped-miller")
+        self.assertIn("Ehold FBAMP 0 xdc.fb 0 1", deck)
+        self.assertIn("let iq = -i(vin) - i(vload)", deck)
+
     def test_stage_refuses_a_used_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "out").mkdir()
@@ -131,7 +143,7 @@ class Row14(unittest.TestCase):
             expected = row14.run.scale_cc_width(row14.run.NETLIST.read_text(), completed[0])
             self.assertEqual((work / "outer.spice").read_text(), expected)
             self.assertEqual((work / "inner.spice").read_text(),
-                             row14.inner_netlist(expected, "miller"))
+                             row14.inner_netlist(expected, row14.inner_method(expected)))
 
     def test_shared_record_publication_is_atomic_and_append_only(self):
         for kind in ("row14", "row14-side"):
@@ -217,6 +229,16 @@ class Row14(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             row14_side.measurements(bad, esr, ["x.gs"])
 
+    def test_load_step_violations_check_peak_and_the_entire_recovery_window(self):
+        self.assertEqual(row14_side.step_violations(
+            1.8, 1.65, 1.95, 1.782, 1.818, 1.8), (False, False))
+        self.assertEqual(row14_side.step_violations(
+            1.8, 1.59163, 1.9, 1.75385, 1.88762), (True, True))
+        self.assertEqual(row14_side.step_violations(
+            1.8, 1.7, 1.95, 1.8, 1.8, 1.819), (False, True))
+        self.assertEqual(row14_side.step_violations(
+            1.8, 1.7, 1.951, 1.8, 1.8, 1.8), (True, False))
+
     def test_review_points_are_extra_and_have_exact_zero_esr(self):
         pdk = SimpleNamespace(osdi=[])
         for corner, point in row14.REVIEW_POINTS.items():
@@ -255,7 +277,7 @@ class Row14(unittest.TestCase):
     def test_inner_break_edits_only_the_sense_gate(self):
         for netlist, method, hook in (
             (row14.run.PRE_ROW14, "miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
-            (row14.run.NETLIST, "resistive-miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
+            (row14.RESISTIVE_AMP, "resistive-miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
             (row14.AC_DAMPED_AMP, "ac-damped-miller", "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS "),
             (row14.run.REPLACEMENT_AMP, "sense", "Vsg OUT SG 0 ac 1\nXMsns S SG VDD VDD "),
         ):
@@ -268,7 +290,7 @@ class Row14(unittest.TestCase):
                                  len(text.splitlines()) + (1 if method == "sense" else 2))
 
     def test_resistive_local_loop_includes_dc_and_both_compensation_caps(self):
-        core = row14.run.NETLIST
+        core = row14.RESISTIVE_AMP
         deck, _ = row14.render("inner", ("tt", "typ", 27, 3.30), core,
                                SimpleNamespace(osdi=[]), 0.0, row14.inner_method(core.read_text()))
         self.assertIn("ac lin 11 0 0.01", deck)
@@ -287,6 +309,13 @@ class Row14(unittest.TestCase):
                 for line in scaled if line.startswith(("XCc ", "XChp"))}
         self.assertEqual(caps, {"XCc": 136e-6, "XChp": 84e-6, "XChp2": 168e-6,
                                 "XChp3": 84e-6, "XChp4": 168e-6})
+
+    def test_clamped_trial_scales_the_divider_feedforward_capacitor(self):
+        source = row14.CLAMPED_AC_TRIAL.read_text()
+        self.assertEqual(row14.inner_method(source), "ac-damped-miller")
+        scaled = row14.run.scale_cc_width(source, 1.2)
+        self.assertIn("XCdiv VOUT FB cap_cmomi w=0.000204 ", scaled)
+        self.assertIn("XMn3 N3D G1G VSS VSS ", row14.inner_netlist(source, "ac-damped-miller"))
 
     def test_operating_point_log_rejects_malformed_and_duplicate_points(self):
         log = ("OP 0 1.8 1.2 2.6 0 2e-5\n"

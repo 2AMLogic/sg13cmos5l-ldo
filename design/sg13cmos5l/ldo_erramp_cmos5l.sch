@@ -1,11 +1,4 @@
 v {xschem version=3.4.7 file_version=1.3
-* SG13CMOS5L two-stage error amplifier for the 1.2 V-reference LDO.
-* Rlocal returns the pass-gate voltage to the first-stage drain. Rmatch
-* biases the opposite mirror leg from a supply-tracking reference. The
-* paired MoM/series-resistor branches shape the local loop and supply
-* feedthrough. See sim/ldo-cmos5l-pvt-sweep/ROW14.md for the measurements.
-*
-* Historical notes below describe the inherited amplifier before the row 14 repair.
 * Issue #29: the 1.2 V core uses a 170 x 24 um compensation capacitor.
 * The 170 x 30 um tuning below describes the inherited amplifier.
 *
@@ -289,6 +282,12 @@ v {xschem version=3.4.7 file_version=1.3
 *    from the enable alone, and the flattened core copies (loop-gain bench,
 *    LVS reference) only gain one pin on Xamp.
 *
+* CHANGED IN 2AMLogic/sg13cmos5l-ldo (issue #31): XMn3's drain reaches
+* OUT through Rclamp (rhigh w=1u l=7u, about 10.5 kOhm). It bounds the current
+* XMn3 can pull from OUT when the loop saturates, so the core's VIN-referred
+* clamp (Mcl1..3 in ldo_core_cmos5l) can hold the pass gate within 3.3 V of
+* VIN. "drain OUT" for Mn3 elsewhere in this header means through Rclamp.
+*
 * NO CURRENT LIMIT, NO SOFT START, NO START-UP CIRCUIT. Same scope boundary
 * the SG13G2 branch drew; phases 3/4 and later increments own those.
 * DR-0001's carried-forward |Vsg| <= 3.3 V constraint binds whatever
@@ -308,7 +307,7 @@ N 180 200 140 200 {}
 C {lab_pin.sym} 140 200 0 0 {name=l3 lab=IBIAS}
 N 220 200 270 200 {}
 C {lab_pin.sym} 270 200 0 0 {name=l4 lab=VDD}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 500 200 0 0 {name=Mtail model=sg13_hv_pmos w=5.0u l=2u ng=1 m=3}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 500 200 0 0 {name=Mtail model=sg13_hv_pmos w=5u l=2u ng=1 m=3}
 N 520 170 520 110 {}
 C {lab_pin.sym} 520 110 0 0 {name=l5 lab=VDD}
 N 520 230 520 290 {}
@@ -317,7 +316,7 @@ N 480 200 440 200 {}
 C {lab_pin.sym} 440 200 0 0 {name=l7 lab=IBIAS}
 N 520 200 570 200 {}
 C {lab_pin.sym} 570 200 0 0 {name=l8 lab=VDD}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 1400 200 0 0 {name=Mload2 model=sg13_hv_pmos w=4.1u l=2u ng=1 m=6}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 1400 200 0 0 {name=Mload2 model=sg13_hv_pmos w=5u l=2u ng=1 m=6}
 N 1420 170 1420 110 {}
 C {lab_pin.sym} 1420 110 0 0 {name=l9 lab=VDD}
 N 1420 230 1420 290 {}
@@ -362,21 +361,26 @@ N 1080 1000 1040 1000 {}
 C {lab_pin.sym} 1040 1000 0 0 {name=l27 lab=N1}
 N 1120 1000 1170 1000 {}
 C {lab_pin.sym} 1170 1000 0 0 {name=l28 lab=VSS}
-C {sg13cmos5l_pr/sg13_hv_nmos.sym} 1400 1000 0 0 {name=Mn3 model=sg13_hv_nmos w=21u l=1u ng=1 m=1}
+C {sg13cmos5l_pr/sg13_hv_nmos.sym} 1400 1000 0 0 {name=Mn3 model=sg13_hv_nmos w=20u l=1u ng=1 m=1}
 N 1420 970 1420 910 {}
-C {lab_pin.sym} 1420 910 0 0 {name=l29 lab=OUT}
+C {lab_pin.sym} 1420 910 0 0 {name=l29 lab=N3D}
 N 1420 1030 1420 1090 {}
 C {lab_pin.sym} 1420 1090 0 0 {name=l30 lab=VSS}
 N 1380 1000 1340 1000 {}
 C {lab_pin.sym} 1340 1000 0 0 {name=l31 lab=G1}
 N 1420 1000 1470 1000 {}
 C {lab_pin.sym} 1470 1000 0 0 {name=l32 lab=VSS}
-C {sg13cmos5l_pr/cap_cmomi.sym} 1700 600 0 0 {name=Cc model=cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=8 mm_ok=1}
+C {sg13cmos5l_pr/rhigh.sym} 1550 850 0 0 {name=Rclamp model=rhigh body=VSS w=1e-6 l=7e-6 b=0 m=1}
+N 1550 820 1550 760 {}
+C {lab_pin.sym} 1550 760 0 0 {name=l49 lab=OUT}
+N 1550 880 1550 940 {}
+C {lab_pin.sym} 1550 940 0 0 {name=l50 lab=N3D}
+C {sg13cmos5l_pr/cap_cmomi.sym} 1700 600 0 0 {name=Cc model=cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
 N 1700 570 1700 510 {}
 C {lab_pin.sym} 1700 510 0 0 {name=l33 lab=OUT}
 N 1700 630 1700 690 {}
 C {lab_pin.sym} 1700 690 0 0 {name=l34 lab=MZ}
-C {sg13cmos5l_pr/rhigh.sym} 1700 1000 0 0 {name=Rz model=rhigh body=VSS w=1e-6 l=4.93e-6 b=39 m=1}
+C {sg13cmos5l_pr/rhigh.sym} 1700 1000 0 0 {name=Rz model=rhigh body=VSS w=1e-6 l=28.81e-6 b=39 m=1}
 N 1700 970 1700 910 {}
 C {lab_pin.sym} 1700 910 0 0 {name=l35 lab=MZ}
 N 1700 1030 1700 1090 {}
@@ -415,37 +419,3 @@ C {iopin.sym} -400 400 0 0 {name=p4 lab=VDD}
 C {iopin.sym} -400 500 0 0 {name=p5 lab=VSS}
 C {iopin.sym} -400 600 0 0 {name=p6 lab=IBIAS}
 C {ipin.sym} -400 700 0 0 {name=p7 lab=EN}
-C {sg13cmos5l_pr/rhigh.sym} 2400 200 0 0 {name=Rlocal model=rhigh body=VSS w=1e-6 l=24.4e-6 b=39 m=1}
-N 2400 170 2400 110 {}
-C {lab_pin.sym} 2400 110 0 0 {name=lRlocal0 lab=OUT}
-N 2400 230 2400 290 {}
-C {lab_pin.sym} 2400 290 0 0 {name=lRlocal1 lab=G1}
-C {sg13cmos5l_pr/rhigh.sym} 2400 600 0 0 {name=Rmatch model=rhigh body=VSS w=1e-6 l=19.4e-6 b=39 m=1}
-N 2400 570 2400 510 {}
-C {lab_pin.sym} 2400 510 0 0 {name=lRmatch0 lab=BREF}
-N 2400 630 2400 690 {}
-C {lab_pin.sym} 2400 690 0 0 {name=lRmatch1 lab=N1}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 2400 1000 0 0 {name=Mbref model=sg13_hv_pmos w=2u l=2u ng=1 m=1}
-N 2420 970 2420 910 {}
-C {lab_pin.sym} 2420 910 0 0 {name=lMbref0 lab=VDD}
-N 2420 1030 2420 1090 {}
-C {lab_pin.sym} 2420 1090 0 0 {name=lMbref1 lab=BREF}
-N 2380 1000 2340 1000 {}
-C {lab_pin.sym} 2340 1000 0 0 {name=lMbref2 lab=BREF}
-N 2420 1000 2470 1000 {}
-C {lab_pin.sym} 2470 1000 0 0 {name=lMbref3 lab=VDD}
-C {sg13cmos5l_pr/cap_cmomi.sym} 2750 200 0 0 {name=Cf model=cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=8 mm_ok=1}
-N 2750 170 2750 110 {}
-C {lab_pin.sym} 2750 110 0 0 {name=lCf0 lab=VDD}
-N 2750 230 2750 290 {}
-C {lab_pin.sym} 2750 290 0 0 {name=lCf1 lab=MF}
-C {sg13cmos5l_pr/rhigh.sym} 2750 600 0 0 {name=Rf model=rhigh body=VSS w=1e-6 l=4.93e-6 b=39 m=1}
-N 2750 570 2750 510 {}
-C {lab_pin.sym} 2750 510 0 0 {name=lRf0 lab=MF}
-N 2750 630 2750 690 {}
-C {lab_pin.sym} 2750 690 0 0 {name=lRf1 lab=N1}
-C {sg13cmos5l_pr/rhigh.sym} 2750 1000 0 0 {name=Rpull model=rhigh body=VSS w=1e-6 l=69e-6 b=7 m=1}
-N 2750 970 2750 910 {}
-C {lab_pin.sym} 2750 910 0 0 {name=lRpull0 lab=VDD}
-N 2750 1030 2750 1090 {}
-C {lab_pin.sym} 2750 1090 0 0 {name=lRpull1 lab=OUT}

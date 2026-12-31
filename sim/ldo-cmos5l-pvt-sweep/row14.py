@@ -55,9 +55,12 @@ PER_DECADE, F_LO, F_HI = 50, 0.01, 1e8
 AC = f"ac dec {PER_DECADE} {F_LO} 100meg"
 N_FREQ = PER_DECADE * round(math.log10(F_HI / F_LO)) + 1
 SENSE_GATE = "XMsns S OUT VDD VDD "
-MILLER_GATE = "XMn3 OUT G1 VSS VSS "
-MATCHED_LOCAL_OP = ("resistive-miller", "ac-damped-miller")
+MILLER_GATE = re.compile(r"(?m)^XMn3 (OUT|N3D) G1 VSS VSS (?=sg13_hv_nmos\b)")
+REPLICA_LOCAL_OP = ("resistive-miller", "clamped-miller")
+MATCHED_LOCAL_OP = (*REPLICA_LOCAL_OP, "ac-damped-miller")
+RESISTIVE_AMP = HERE / "fixtures" / "row14-resistive" / "ldo_core_cmos5l.spice"
 AC_DAMPED_AMP = HERE / "fixtures" / "row14-ac-damped" / "ldo_core_cmos5l.spice"
+CLAMPED_AC_TRIAL = HERE / "fixtures" / "row14-clamped-ac" / "ldo_core_cmos5l.spice"
 #: Regulating DC point: rows 2a's +-2 % window, on VOUT and on FB.
 REGULATION = 0.02
 LOAD_TOL_A = 1e-9
@@ -82,20 +85,22 @@ def corner_id(mos: str, res: str, temp: int, vin: float) -> str:
 
 
 def inner_method(text: str) -> str:
-    sense, miller = text.count(SENSE_GATE), text.count(MILLER_GATE)
-    if sense + miller != 1:
+    sense, miller = text.count(SENSE_GATE), MILLER_GATE.findall(text)
+    if sense + len(miller) != 1:
         raise SystemExit("expected one known local loop in the amplifier")
     if miller and "XRlocal OUT G1 VSS rhigh " in text:
         return "resistive-miller"
     if miller and "XChp OUT HPG cap_cmomi " in text:
         return "ac-damped-miller"
+    if miller == ["N3D"]:
+        return "clamped-miller"
     return "sense" if sense else "miller"
 
 
 def inner_netlist(text: str, method: str) -> str:
     if method == "sense":
         return text.replace(SENSE_GATE, "Vsg OUT SG 0 ac 1\nXMsns S SG VDD VDD ")
-    return text.replace(MILLER_GATE, "Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 OUT G1G VSS VSS ")
+    return MILLER_GATE.sub(r"Vbr G1 G1X 0\nVsn G1X G1G 0\nXMn3 \g<1> G1G VSS VSS ", text)
 
 
 def double_injection(vsrc: str, isrc: str, before: str, after: str,
@@ -131,7 +136,7 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
         body[at] = "Vbreak FB FBAMP 0 ac 1\nVsense FBAMP FBG 0\nIinj 0 FBAMP dc 0 ac 0"
         body = [line.replace("Xamp FBAMP ", "Xamp FBG ") for line in body]
     else:
-        if method == "resistive-miller":
+        if method in REPLICA_LOCAL_OP:
             # A closed, unexcited copy supplies the DC feedback voltage. The
             # local return-ratio break is then meaningful all the way to DC.
             body.extend([".nodeset v(repout)=1.8 v(xdc.fb)=1.2 v(vout)=1.8",
@@ -180,7 +185,9 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
         control += ["let lg_db = db(lg)", "let lg_deg = ph(lg)*180/3.14159265358979",
                     f"wrdata {name} lg_db lg_deg", "destroy all", "unset appendwrite"]
     bottom = run.esr_fields(esr)
-    tolerances = ".options reltol=1e-6 vntol=1e-9 abstol=1e-14" if method == "resistive-miller" else ""
+    # The isolated replica and measured core must agree to 100 uV at their
+    # operating points, including at the high-impedance pass-gate node.
+    tolerances = ".options reltol=1e-6 vntol=1e-9 abstol=1e-14" if method in REPLICA_LOCAL_OP else ""
     deck = "\n".join([
         f"* row 14 {bench}: {corner_id(*corner)}; rendered by row14.py",
         f'.lib "models/cornerMOShv.lib" mos_{mos}',
@@ -548,6 +555,10 @@ def main() -> None:
                         help="stage the experimental amplifier reviewed at adc9118")
     design.add_argument("--ac-damped-amp", dest="core", action="store_const", const=AC_DAMPED_AMP,
                         help="stage the test-only AC-damped two-stage amplifier")
+    design.add_argument("--resistive-amp", dest="core", action="store_const", const=RESISTIVE_AMP,
+                        help="replay the historical resistive-feedback amplifier")
+    design.add_argument("--clamped-ac-trial", dest="core", action="store_const", const=CLAMPED_AC_TRIAL,
+                        help="replay the clamped AC-damped amplifier experiment")
     ap.set_defaults(core=run.NETLIST)
     ap.add_argument("--no-traces", action="store_true", help="do not archive the traces")
     opts = ap.parse_args()

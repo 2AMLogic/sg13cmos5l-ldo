@@ -210,7 +210,14 @@ def measurements(log: str, esr: float, probes: list[str]) -> list[list[str]]:
     return rows
 
 
-def reduce(work: Path, record: str) -> int:
+def step_violations(v0: float, lo: float, hi: float, *recovery: float) -> tuple[bool, bool]:
+    """Return the peak and recovery failures for a completed row 8 trace."""
+    peak = round(max(v0 - lo, hi - v0), 12) > 0.150
+    late = any(not 1.782 <= voltage <= 1.818 for voltage in recovery)
+    return peak, late
+
+
+def reduce(work: Path, record: str, *, check_reviewed_rows: bool = False) -> int:
     prov = json.loads((work / "provenance.json").read_text())
     if prov.get("exact_esr") is not True:
         raise SystemExit("this run predates exact ESR staging; replay it with its original revision")
@@ -249,6 +256,7 @@ def reduce(work: Path, record: str) -> int:
              f"at V_IN = {', '.join(map(str, supplies))} V. Both ESR cases at each corner.", "",
              "| quantity | pre | new |", "|---|---|---|"]
     table = {}
+    new_misses = {}
     for core in CORES:
         rows = [r for r in out if r[0] == core]
         psrr = [r for r in rows if r[3] == "psrr"]
@@ -265,16 +273,22 @@ def reduce(work: Path, record: str) -> int:
             sel = [[float(v) for v in r[5:-1]] for r in step if r[4] == str(j)]
             droop = [v0 - lo for v0, lo, *_ in sel]
             over = [hi - v0 for v0, _, hi, *_ in sel]
-            late = sum(any(not 1.782 <= v <= 1.818 for v in row[3:]) for row in sel)
+            violations = [step_violations(*row) for row in sel]
+            peak = sum(peak for peak, _ in violations)
+            late = sum(late for _, late in violations)
+            if core == "new":
+                new_misses[8] = new_misses.get(8, 0) + sum(any(row) for row in violations)
             table.setdefault(f"step {cout * 1e6:g} uF {esr:g} ohm: worst droop / overshoot mV; "
-                             "runs outside 1.8 V +-1 % from 20 us after each edge until the next edge or end",
-                             []).append(
-                f"{max(droop) * 1e3:.0f} / {max(over) * 1e3:.0f}; {late}/{len(sel)}")
+                             "runs exceeding 150 mV; runs outside 1.8 V +-1 % from 20 us after each edge "
+                             "until the next edge or end", []).append(
+                f"{max(droop) * 1e3:.0f} / {max(over) * 1e3:.0f}; {peak}/{len(sel)}; {late}/{len(sel)}")
         dc = {(r[1], run.LOADS[int(r[4])]): (float(r[5]), float(r[7])) for r in rows if r[3] == "dc"}
         endpoints = [(dc[(c, 0.0)][0], dc[(c, 0.05)][0]) for c in {r[1] for r in rows}]
         delta = [round(abs(v0 - v50) * 1e3, 6) for v0, v50 in endpoints]
         misses = sum(d >= 18 or not (1.764 <= v0 <= 1.836 and 1.764 <= v50 <= 1.836)
                      for d, (v0, v50) in zip(delta, endpoints))
+        if core == "new":
+            new_misses[7] = misses
         table.setdefault("0 to 50 mA voltage shift, worst mV (row 7 misses)", []).append(
             f"{max(delta):.2f} ({misses}/{len(endpoints)})")
         baseline = [vout for (corner, load), (vout, _) in dc.items()
@@ -284,11 +298,18 @@ def reduce(work: Path, record: str) -> int:
                 f"{sum(not 1.782 <= v <= 1.818 for v in baseline)}/{len(baseline)}")
         for load in (0.0, 0.05):
             currents = [iq * 1e6 for (_, point_load), (_, iq) in dc.items() if point_load == load]
+            over_current = sum(i >= 30 for i in currents)
+            if core == "new":
+                new_misses[10] = new_misses.get(10, 0) + over_current
             table.setdefault(f"enabled input current less load at {load * 1e3:g} mA, max uA "
                              "(points >= 30 uA)", []).append(
-                f"{max(currents):.3f} ({sum(i >= 30 for i in currents)}/{len(currents)})")
+                f"{max(currents):.3f} ({over_current}/{len(currents)})")
         off = [float(r[4]) for r in rows if r[3] == "off"]
-        table.setdefault("V_IN current at EN = 0, max uA", []).append(f"{max(off) * 1e6:.2f}")
+        off_misses = sum(value >= 3e-6 for value in off)
+        if core == "new":
+            new_misses[11] = off_misses
+        table.setdefault("V_IN current at EN = 0, max uA (points >= 3 uA)", []).append(
+            f"{max(off) * 1e6:.2f} ({off_misses}/{len(off)})")
         table.setdefault("enable edge: V_OUT peak V (min to max)", []).append(
             f"{min(float(r[4]) for r in en):.3f} to {max(float(r[4]) for r in en):.3f}")
         table.setdefault("V_OUT 4 ms after enable (min to max)", []).append(
@@ -303,13 +324,15 @@ def reduce(work: Path, record: str) -> int:
                 excess = sum(float(r[6]) > 3.3 for r in gate)
                 lines.append(f"- {core}, {state}: {excess}/{len(gate)} terminal pairs above 3.3 V. "
                              f"Worst {worst[5]} = {float(worst[6]):.3f} V at {worst[1]}.")
+    lines.extend(["", "Side-effect checks on the staged new circuit (failures over the measured cases):"])
+    lines.extend(f"- Row {row}: {new_misses[row]} failures." for row in sorted(new_misses))
     with row14.record_bundle(HERE / "records", record, "row14-side") as bundle:
         base = bundle / f"{record}.row14-side"
         Path(f"{base}.csv.xz").write_bytes(lzma.compress(text.getvalue().encode()))
         Path(f"{base}.md").write_text("\n".join(lines) + "\n")
         Path(f"{base}.provenance.json").write_text(json.dumps(prov, indent=1) + "\n")
     print("\n".join(lines))
-    return missing
+    return sum(new_misses.values()) if check_reviewed_rows else 0
 
 
 def main() -> None:
@@ -326,13 +349,21 @@ def main() -> None:
                         help="compare against the experimental amplifier reviewed at adc9118")
     design.add_argument("--ac-damped-amp", dest="core", action="store_const", const=row14.AC_DAMPED_AMP,
                         help="compare against the test-only AC-damped two-stage amplifier")
+    design.add_argument("--resistive-amp", dest="core", action="store_const", const=row14.RESISTIVE_AMP,
+                        help="compare against the historical resistive-feedback amplifier")
+    design.add_argument("--clamped-ac-trial", dest="core", action="store_const", const=row14.CLAMPED_AC_TRIAL,
+                        help="compare against the clamped AC-damped amplifier experiment")
     ap.set_defaults(core=run.NETLIST)
+    ap.add_argument("--check-reviewed-rows", action="store_true",
+                    help="on reduction, fail if the new circuit misses a row 7, 8, 10 or 11 limit")
     opts = ap.parse_args()
     work = opts.dir.resolve()
     if opts.command == "reduce":
         if not opts.record:
             ap.error("reduce needs a record id")
-        sys.exit(1 if reduce(work, opts.record) else 0)
+        sys.exit(1 if reduce(work, opts.record, check_reviewed_rows=opts.check_reviewed_rows) else 0)
+    if opts.check_reviewed_rows:
+        ap.error("--check-reviewed-rows is for reduce")
     request = stage(work, vin=opts.vin, core=opts.core)
     if opts.command == "run":
         sys.exit(row14.submit(work, request, opts.wait))

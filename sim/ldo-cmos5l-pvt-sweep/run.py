@@ -101,6 +101,9 @@ def esr_fields(esr: float) -> dict[str, str]:
 def analyses(bench: str) -> tuple[str, list[str]]:
     """The .control analyses of a bench and the files they write."""
     text, outputs = [], []
+    if bench == "dropout":
+        # DR-0002 row 5: the first crossing on a continuous downward supply scan.
+        return "set numdgt=17\nalter iload dc = 0.05\ndc Vin 3.30 1.70 -0.005\nwrdata dropout.dat v(vout)", ["dropout.dat"]
     if bench == "dcsweep":
         # A fine sweep around the dropout knee, then the three supplies.
         for n, load in enumerate(LOADS):
@@ -146,6 +149,8 @@ def render(bench: str, netlist_name: str, netlist: Path, pdk, *, mos: str, res: 
     }
     if bench == "loopgain":
         fields["CORE_BODY"] = core_body(netlist)
+    if bench == "dropout":
+        bench = "dcsweep"
     if bench == "dcsweep":
         fields["REPLICA"] = replica(netlist)
     text = (HERE / f"testbench/tb_{bench}_cmos5l.spice.tmpl").read_text()
@@ -208,7 +213,7 @@ def scale_cc_width(text: str, factor: float) -> str:
     """Sweep only the compensation capacitor's width, keeping its PDK model."""
     if factor == 1.0:
         return text
-    caps = ["XCc", *re.findall(r"(?m)^(XCf|XChp[234]?) ", text)]
+    caps = ["XCc", *re.findall(r"(?m)^(XCf|XCdiv|XChp[234]?) ", text)]
     for name in caps:
         text, n = re.subn(rf"(?m)^({name} .*? w=)(\S+) ",
                           lambda m: f"{m[1]}{float(m[2]) * factor:.4g} ", text)
