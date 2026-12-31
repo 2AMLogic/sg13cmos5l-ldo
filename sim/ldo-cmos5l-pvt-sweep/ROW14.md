@@ -1,11 +1,62 @@
 # Row 14 stability evidence (issue #27)
 
-All results are schematic-level simulations with an ideal 1.200 V reference
-and 2 µA bias sink. The production design uses the inherited two-stage Miller
-amplifier. **Issue #27 remains open.** The production core misses row 14 and the
-replacement amplifier introduced gate stress and regressions in other rows.
+The simulations use the pinned SG13CMOS5L PDK, ngspice 47, an ideal
+1.200 V reference and a 2 µA bias sink. The pass device, output divider and
+two-stage amplifier topology are inherited. The production schematic now
+uses resistive local feedback around the second stage. Rlocal limits the
+gain from the first-stage drain to the pass gate. Rmatch biases the opposite
+mirror leg through a diode-connected PMOS. The two series RC paths shape the
+local feedback and couple supply changes into the opposite leg. Both MoM
+arrays use eight parallel plates each. Rpull connects the pass gate to VIN.
 
-## Exact-zero-ESR replay
+### Production results
+
+The [nominal record](records/20261231-doctor38-local-feedback.row14/20261231-doctor38-local-feedback.row14.md)
+reports **2,430 passes from 2,430 unique points**. Every operating point
+regulated at the requested current. The worst PM was 46.71° and the worst
+GM was 14.10 dB. Every trace was non-increasing over 10–100 MHz and the
+largest gain at 100 MHz was −89.78 dB. The 15 and 22 mA regressions passed
+at 63.76° and 50.18° respectively. The CSV and both loops' traces accompany
+the report in the same directory.
+
+The [3.63 V side screen](records/20261231-doctor38-local-feedback.row14-side/20261231-doctor38-local-feedback.row14-side.md)
+found regressions outside row 14. With 0.33 µF and zero ESR, the worst
+1→50 mA droop increased from 33 to 208 mV against the 150 mV limit. All
+45 corners missed the sampled recovery window. Settled shutdown current
+reached 8.81 µA, up from 2.26 µA. Enabled supply current less load reached
+30.35 µA on the nominal grid, against a limit of 30 µA. At 3.63 V, all
+810 PSRR readings cleared both frequency limits. Existing gate-stress and
+startup failures remain. No layout, parasitic or mismatch qualification
+was performed.
+
+### Local-loop and transient checks
+
+Rlocal gives the local loop negative feedback at DC. The inner bench breaks
+the second-stage gate and drives FBAMP from the divider of an unexcited
+closed-loop copy at the same load, voltage and bias. This holds the outer
+loop open for AC down to DC. The reducer compares the two benches' output,
+feedback and pass-gate voltages to within 100 µV and checks the requested
+current. It evaluates the double-injection expression in cross-multiplied
+form so a zero DC gate current is allowed. The local archive starts with
+11 linearly spaced samples from DC to 0.01 Hz, followed by the 501-point
+log sweep, including its starting point. The low-frequency samples must
+lie in the right half of the return-ratio plane. All local unity crossings
+must have positive bracketed margin, all critical crossings must remain below
+unity, and the last decade must bound the local gain. The regulator-loop
+margin criteria and 100 MHz ceiling are the same as in the preceding review.
+
+The [closed-loop transient regression](row14_kick.py) raises the load from
+49.95 to 50 mA in 100 ns at 10 µs, at TT/Typ, 27 °C, 3.30 V, 0.33 µF and
+0 Ω. At maximum timesteps of 5 and 2.5 ns the inherited circuit ranged from
+1.77279 to 1.83620 V over 80–100 µs. The repaired circuit held at 1.78242 V
+to the simulator's printed precision at both timesteps. The regression
+checks regulation and a late peak-to-peak excursion below 1 mV.
+
+The tables below record earlier designs. Their source revision is
+`1962a25` for the exact-ESR comparison and `adc9118` for the earlier
+replacement experiment.
+
+## Historical exact-zero-ESR replay
 
 | Amplifier | Pass | Margin miss | Unresolved | Invalid | Bounded at 100 MHz |
 |---|---:|---:|---:|---:|---:|
@@ -61,7 +112,7 @@ intermediate-load points appear separately from the 2,430 nominal grid points.
 The regulator loop uses Middlebrook double injection at FB, from 0.01 Hz to
 100 MHz at 50 samples per decade. The reducer checks every crossing and applies
 the PM ≥ 45° and GM ≥ 10 dB limits and the non-increasing last-decade bound.
-The inherited amplifier's local Miller loop uses double injection at the
+The earlier inherited amplifier's local Miller loop uses double injection at the
 second-stage NMOS gate. The replacement's local loop is broken at the sense
 gate and must stay below unity. The operating-point checks cover output and
 feedback voltage, pass-gate voltage and load current. The CSV records the
@@ -74,8 +125,9 @@ with [the simulation setup](../README.md):
 ```bash
 source sim/env.sh
 cd sim/ldo-cmos5l-pvt-sweep
-python3 row14.py local /tmp/row14-inherited
-python3 row14.py reduce /tmp/row14-inherited <record-id>
+python3 row14.py local /tmp/row14-production
+python3 row14_kick.py /tmp/row14-production
+python3 row14.py reduce /tmp/row14-production <record-id>
 python3 row14.py local /tmp/row14-replacement --replacement-amp
 python3 row14.py reduce /tmp/row14-replacement <record-id>
 ```
@@ -83,11 +135,13 @@ python3 row14.py reduce /tmp/row14-replacement <record-id>
 `run` submits the same decks to the batch fleet. Each stage needs a fresh
 directory. Reduction exits 1 if any point misses a margin, is unresolved, or
 has invalid evidence. `--cc 0.8` and `--cc 1.2` scale the MoM compensation
-width explicitly. The local runs in the exact-zero-ESR table use nominal
+width of both arrays together on the repaired circuit. Use a fresh stage per scale.
+New reductions publish all files in one directory under `records/<record-id>.row14/`
+or `records/<record-id>.row14-side/`. The local runs in the exact-zero-ESR table use nominal
 width and ngspice 47.
 
 ```bash
-python3 row14_side.py run /tmp/row14-side-363 --replacement-amp --vin 3.63
+python3 row14_side.py run /tmp/row14-side-363 --vin 3.63
 python3 row14_side.py reduce /tmp/row14-side-363 <record-id>
 ```
 
