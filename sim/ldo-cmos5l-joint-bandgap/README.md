@@ -24,16 +24,11 @@ python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 
 ## First-start replay for issue #30
 
-The current circuit (soft-start geometries inside the model range) passes all
-90 ideal-reference, supply-first, no-load cases: peak 1.8070 V, longest
-settling 61.23 µs. A 200 ms disabled hold at 3.63 V stays within 3.3 V (90/90).
-The other gate-stress and comparison sweeps have not been rerun on it.
-[Geometry fix record](records/20261231-geometry-first-start/README.md)
-
-The figures in [the previous record](records/20261231-4f6aab8-first-start/README.md)
-(peak 1.8010 V, settling 263.82 µs) are for a 44 µm `Msscharge`, which
-is outside the PMOS model range. The replay steps below now stage the current
-circuit.
+With the 4 × 4 µm VIN-to-SSX capacitor, all 90 ideal-reference, supply-first,
+no-load cases pass at 3.30 V, 1 µF and zero ESR. The highest peak is 1.80750 V
+and the longest settling time is 58.64 µs. The
+[line-step record](records/20261231-line-step/README.md) gives the gate-stress
+results for this circuit and identifies the sweeps that remain open.
 
 From the repo root, install the pinned PDK and compiled models using the
 [simulation setup](../README.md#from-a-clean-checkout). The local deck runner
@@ -64,13 +59,36 @@ python3 sim/ldo-cmos5l-joint-bandgap/first_start.py sim/build/first-start \
   sim/build/first-start/record
 ```
 
-The gate-stress sweep stages with `gate_stress.py stage <work> [--hold]` into
-an empty directory, runs the same `klt sim` command on the request there, and
-grades with `gate_stress.py reduce <work> <record> [--hold]`. `--long` in place
-of `--hold` holds the cold and room-temperature corners for 100 s, and
-`--refoff` switches the reference supplies off before or during the EN edge.
-`gate_settled.py stage <work>` and `gate_settled.py reduce <work> <record>` do
-the same for the DC settled state with mismatch draws.
+Use a separate work directory for each gate-stress campaign. Stage it with
+`gate_stress.py stage <work> [mode]`, run KLT on its `startup0.request.json`
+as above, then run `gate_stress.py reduce <work> <record> [mode]`.
+
+| Mode | Gate-stress stimulus |
+|---|---|
+| default | Enable and disable at 3.63 V |
+| `--line` | Start in regulation at 2.97 V with EN tied to VIN, then raise VIN to 3.63 V in 5 ns |
+| `--hold` | Hold disabled at 3.63 V for 200 ms |
+| `--long` | Hold disabled for 100 s at cold and room temperatures |
+| `--refoff` | Switch off the reference supplies before or during disable |
+
+For settled disabled operating points with mismatch use
+`gate_settled.py stage <work>` and `gate_settled.py reduce <work> <record>`.
+Both reducers require each KLT `results/<case>/unit.json`, its output, and the
+original staged inputs. Keep the whole work directory until reduction. A
+single-case solver retry can replace the failed unit in a batch result. For
+example, from the bench directory with `$work` pointing to a staged hold
+campaign and `$case` to its failed case ID, run the following commands.
+
+```bash
+python3 gate_stress.py retry-gear "$work" "$case" --hold
+klt sim "$work/$case.gear.request.json" --backend local -o "$work/results" \
+  --format json > "$work/$case.gear.report.json"
+python3 gate_stress.py reduce "$work" "$work/record" --hold
+```
+
+KLT writes the retry receipt under the original case ID. The CSV identifies
+the effective deck and its digest for each trace. Reduction retains each Gear
+deck under the record alongside that CSV.
 
 ## Historical result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
 

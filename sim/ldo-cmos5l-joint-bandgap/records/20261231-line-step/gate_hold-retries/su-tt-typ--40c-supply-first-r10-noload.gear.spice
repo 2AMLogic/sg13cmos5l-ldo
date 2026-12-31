@@ -1,0 +1,49 @@
+* joint regulator + bandgap, bench startup, unit su-tt-typ--40c-supply-first-r10-noload
+* Rendered by ../run.py; do not edit a rendered deck.
+* mos=mos_tt res=res_typ pnp=typ temp=-40C vin=3.63V
+
+.lib "models/cornerMOShv.lib" mos_tt
+.lib "models/cornerRES.lib" res_typ
+.lib "models/cornerCAP.lib" cap_typ
+.lib "models/cornerPNP.lib" typ
+
+.options temp=-40 tnom=27
+
+* bandgap_wrapped.spice is the pinned netlist with a generated .subckt wrapper.
+.include "bandgap_wrapped.spice"
+.include "ldo.spice"
+.global sub!
+Vsub sub! 0 dc 0
+* Order "supply-first", supply ramp 10 us from 100 us; EN: 1 us edge at 410 us.
+Vin VIN 0 PWL(0 0 100u 0 110u 3.63)
+Ven EN 0 0
+Xbg VIN BGOUT 0 sg13cmos5l_bandgap_top
+Vpin BGOUT VREFJ 0
+Vareg VIN VREG 0
+Xj VREG VOUTJ 0 VREFJ IBJ EN ldo_core_cmos5l
+* Compliant bias sink: 2 uA once the node is above 0.2 V, 0 at 0 V, so the sink
+* draws nothing from an unpowered node.
+Bibj IBJ 0 I = 2u*max(0, min(1, v(ibj)/0.2))
+Cj VOUTJ 0 1u
+* no load
+Vrefi VREFI 0 dc 1.2
+Xi VIN VOUTI 0 VREFI IBI EN ldo_core_cmos5l
+Bibi IBI 0 I = 2u*max(0, min(1, v(ibi)/0.2))
+Ci VOUTI 0 1u
+* no load
+
+.options gmin=1e-18 method=gear
+.control
+set num_threads=1
+set numdgt=7
+set wr_singlescale
+set wr_vecnames
+pre_osdi osdi/psp103.osdi
+pre_osdi osdi/psp103_nqs.osdi
+pre_osdi osdi/r3_cmc.osdi
+pre_osdi osdi/cap_cmomi.osdi
+tran 100u 200000u 0 100u
+let ivin = -i(vareg)
+wrdata wave.dat v(vin) v(en) v(vrefj) v(voutj) v(vouti) ivin v(ibi) v(vrefi) v(xi.xamp.ssr) v(xi.xamp.ssx) v(xi.xamp.ssc) v(xi.xamp.ssen) v(xi.xamp.tail) v(xi.xamp.n1) v(ibj) v(vrefj) v(xj.xamp.ssr) v(xj.xamp.ssx) v(xj.xamp.ssc) v(xj.xamp.ssen) v(xj.xamp.tail) v(xj.xamp.n1)
+.endc
+.end
