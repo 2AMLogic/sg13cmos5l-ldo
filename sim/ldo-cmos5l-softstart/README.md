@@ -77,8 +77,7 @@ draws the entire preload. The reducer compares the load and VOUT of all three
 AC operating points with the completed DC load sweep. It requires VOUT in
 1.764–1.836 V and agreement within 1 mV.
 
-Each compensation width (136, 170 and 204 µm; three 29 µm long plates on the
-live core, one 24 µm plate on the pre-#27 core) has 2,430
+Each compensation width (136, 170 and 204 µm with a 24 µm plate length) has 2,430
 points covering 5 MOS corners × 3 resistor corners × −40/27/125 °C ×
 2.97/3.30/3.63 V × 0/1/50 mA × 0.33/1/4.7 µF × 0/0.5 Ω ESR. Sweeping
 the drawn width varies the modeled MoM capacitance. At 27 °C the three

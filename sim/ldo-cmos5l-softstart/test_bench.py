@@ -400,9 +400,12 @@ class Row9(unittest.TestCase):
         with (mock.patch.object(run.pdk_mod, "find_pdk", return_value=pdk),
               mock.patch.object(run.toolchain, "load_pins", return_value={"pdk_version": pdk.version}),
               mock.patch.object(run, "units", return_value=[u])):
-            for netlist, expected, node in ((None, run.sweep.NETLIST, "xamp.nsnk"),
-                                            (run.sweep.PRE_ROW14, run.sweep.PRE_ROW14, "xamp.g1")):
-                with self.subTest(node=node), tempfile.TemporaryDirectory() as tmp:
+            for netlist, expected, node in (
+                (None, run.sweep.NETLIST, "xamp.g1"),
+                (run.sweep.PRE_ROW14, run.sweep.PRE_ROW14, "xamp.g1"),
+                (run.sweep.REPLACEMENT_AMP, run.sweep.REPLACEMENT_AMP, "xamp.nsnk"),
+            ):
+                with self.subTest(netlist=netlist), tempfile.TemporaryDirectory() as tmp:
                     work = Path(tmp) / "work"
                     with QUIET(io.StringIO()):
                         run.stage(work, ["row9"], row9_netlist=netlist)
