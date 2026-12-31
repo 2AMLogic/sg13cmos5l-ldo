@@ -1,0 +1,15 @@
+* Vbreak is already AC-quiet after the current injection. Close both probes
+* and put the sole 1 V AC stimulus on VIN. The reference stays at DC 1.200 V.
+alter @iinj[acmag] = 0
+alter @vin[acmag] = 1
+set numdgt=17
+ac dec 1 1k 100k
+let rejection = -db(v(vout)/v(vin))
+let psrr_1khz_db = rejection[0]
+let psrr_100khz_db = rejection[2]
+let f1_hz = real(frequency[0])
+let f2_hz = real(frequency[2])
+let psrr_vout = op3.v(vout)
+let psrr_load = op3.v(loadset)
+let iq_a = -op3.i(vin) - psrr_load
+print f1_hz f2_hz psrr_1khz_db psrr_100khz_db psrr_vout psrr_load iq_a

@@ -1,4 +1,7 @@
 v {xschem version=3.4.7 file_version=1.3
+* Issue #29: the 1.2 V core uses a 170 x 24 um compensation capacitor.
+* The 170 x 30 um tuning below describes the inherited amplifier.
+*
 * ldo_erramp_cmos5l -- SG13CMOS5L error amplifier for ldo_core_cmos5l
 * (issue #20, phase 2/4 of the SG13CMOS5L port tracked by #12).
 *
@@ -373,7 +376,7 @@ N 1380 1000 1340 1000 {}
 C {lab_pin.sym} 1340 1000 0 0 {name=l31 lab=G1}
 N 1420 1000 1470 1000 {}
 C {lab_pin.sym} 1470 1000 0 0 {name=l32 lab=VSS}
-C {sg13cmos5l_pr/cap_cmomi.sym} 1700 600 0 0 {name=Cc model=cap_cmomi w=170e-6 l=30e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
+C {sg13cmos5l_pr/cap_cmomi.sym} 1700 600 0 0 {name=Cc model=cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
 N 1700 570 1700 510 {}
 C {lab_pin.sym} 1700 510 0 0 {name=l33 lab=OUT}
 N 1700 630 1700 690 {}

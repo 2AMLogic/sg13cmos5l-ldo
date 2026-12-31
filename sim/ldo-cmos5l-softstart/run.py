@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Soft-start bench around the unmodified 1.2 V core (issue #5).
+"""Soft-start qualification and bare-core row 9 benches (issues #5 and #29).
 
     run.py stage  <work> <campaign ...>  # render decks and klt requests
     run.py probe  <work> <unit-id>       # one staged unit, local ngspice
@@ -46,7 +46,8 @@ def _load(name: str, path: Path):
 sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
-CAMPAIGNS = ("return6", "return7", "seven", "quick", "css", "grid", "ext", "dc", "lg",
+ROW9_CC = (1.0, 0.8, 1.2)
+CAMPAIGNS = ("row9", "return6", "return7", "seven", "quick", "css", "grid", "ext", "dc", "lg",
             "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop",
              "seven3", "quick3", "css3", "dc3", "lg3", "inner2", "inner3", "seven4", "quick4",
              *(f"{name}{n}" for n in (5, 6, 7) for name in
@@ -54,6 +55,9 @@ CAMPAIGNS = ("return6", "return7", "seven", "quick", "css", "grid", "ext", "dc",
 CORES = {"ss": "softstart_core.spice", "c": "control.spice", "s2": "softstart2_core.spice",
          "s3": "softstart3_core.spice", "s4": "softstart4_core.spice", "s5": "softstart5_core.spice",
          "s6": "softstart6_core.spice", "s7": "softstart7_core.spice"}
+# Use a distinct nominal row 9 netlist in a mixed stage. Row 9-only and
+# soft-start-only stages retain their recorded filenames.
+ROW9_MIXED_CONTROL = "row9_control.spice"
 #: Candidate cores keep the ramp node ``SSR`` in their traces; the control does
 #: not. Their capacitor-sweep netlists are ``<stem>_css<percent>.spice``.
 RAMP_CORES = tuple(core for core in CORES if core != "c")
@@ -172,6 +176,12 @@ def units(campaign: str) -> list[dict]:
                                               f"i{int(round(load * 1e3))}",
                                         "kind": "dc", "mos": m, "res": r, "temp": t,
                                         "vin": v, "load": load, "core": "ss"})
+    elif campaign == "row9":
+        for cc, m, r, t, v, load, cout, esr in product(
+                ROW9_CC, MOS, RES, TEMPS, VINS, sweep.LOADS, sweep.COUTS, sweep.ESRS):
+            p = dict(mos=m, res=r, temp=t, vin=v, load=load, cout=cout, esr=esr)
+            out.append(dict(p, id=f"row9-cc{cc:g}-{point_id(p)}", core="c", cc=cc,
+                            kind="matched_return"))
     elif name == "return":
         conditions = product(MOS, RES, TEMPS, sweep.LOADS, sweep.COUTS, sweep.ESRS)
         for mos, res, temp, load, cout, esr in conditions:
@@ -211,7 +221,9 @@ def units(campaign: str) -> list[dict]:
     return out
 
 
-def netlist_name(unit: dict) -> str:
+def netlist_name(unit: dict, *, row9_control: str = CORES["c"]) -> str:
+    if "cc" in unit:
+        return row9_control if unit["cc"] == 1.0 else f"control_cc{unit['cc']:g}.spice"
     if unit["core"] == "c" or unit.get("css", 1.0) == 1.0:
         return CORES[unit["core"]]
     return f"{STEMS[unit['core']]}_css{int(round(unit['css'] * 100))}.spice"
@@ -255,7 +267,7 @@ let lg = (ac1.tv * ti - 1)/(ac1.tv + ti + 2)"""
     return {"CORE_BODY": "\n".join(body), "RETURN_RATIO": ratio}
 
 
-def render(unit: dict, work: Path, pdk) -> tuple[str, list[str]]:
+def render(unit: dict, work: Path, pdk, *, row9_control: str = CORES["c"]) -> tuple[str, list[str]]:
     if unit["kind"] == "lg":
         text, outputs = sweep.render(
             "loopgain", netlist_name(unit), work / netlist_name(unit), pdk,
@@ -324,7 +336,7 @@ print load_a wrapped_load_a fraction"""
         return fill("dc.spice.tmpl", fields), []
     load = unit["load"]
     fields.update({
-        "NETLIST": netlist_name(unit),
+        "NETLIST": netlist_name(unit, row9_control=row9_control),
         "RLOAD": f"Rload VOUT 0 {1.8 / load:.6g}" if load else "* no load",
         "COUT": repr(unit["cout"]),
         **sweep.esr_fields(unit["esr"]),
@@ -337,7 +349,8 @@ print load_a wrapped_load_a fraction"""
         if unit["core"] == "s7":
             nodes.append("kcl")
         fields.update(divider_probe(unit["core"], work / fields["NETLIST"]))
-        fields.update(LOAD=repr(load), AC=sweep.LG_AC,
+        psrr = (HERE / "testbench/row9_psrr.control").read_text() if "cc" in unit else ""
+        fields.update(LOAD=repr(load), AC=sweep.LG_AC, PSRR=psrr,
                       SEEDS="\n".join(f".param seed{i}=0\n.nodeset v({n})={{seed{i}}}"
                                       for i, n in enumerate(nodes)),
                       SET_SEEDS="\n".join(f"let seed = v({n})[last]\nalterparam seed{i} = $&seed"
@@ -422,7 +435,7 @@ def stage(work: Path, campaigns: list[str]) -> None:
     # Keep the historical manifests reproducible. Stage the two newer cores
     # independently so each run identifies its own wrapper and bare control.
     generators = {}
-    if any(not campaign.endswith(("6", "7")) for campaign in campaigns):
+    if any(campaign != "row9" and not campaign.endswith(("6", "7")) for campaign in campaigns):
         generators.update(ss=gen_softstart.generate, s2=gen_softstart.generate2,
                           s3=gen_softstart.generate3, s4=gen_softstart.generate4,
                           s5=gen_softstart.generate5)
@@ -439,7 +452,14 @@ def stage(work: Path, campaigns: list[str]) -> None:
         (work / renamed({"core": core})).write_text(committed.replace(
             ".subckt ldo_core_cmos5l ", ".subckt ldo_core_cmos5l_ss "))
         (work / inner_netlist(core)).write_text(inner_break(committed))
-    shutil.copyfile(gen_softstart.NETLIST, work / "control.spice")
+    if generators:
+        shutil.copyfile(gen_softstart.NETLIST, work / CORES["c"])
+    row9_control = ROW9_MIXED_CONTROL if generators else CORES["c"]
+    if "row9" in campaigns:
+        control = sweep.NETLIST.read_text()
+        for cc in ROW9_CC:
+            name = netlist_name({"cc": cc}, row9_control=row9_control)
+            (work / name).write_text(sweep.scale_cc_width(control, cc))
     for css in (0.8, 1.2):
         # Value sweep of the MoM capacitor: it has no corner models.
         for core, make in generators.items():
@@ -454,7 +474,7 @@ def stage(work: Path, campaigns: list[str]) -> None:
     name, decks = "-".join(campaigns), []
     for campaign in campaigns:
         for unit in units(campaign):
-            text, outputs = render(unit, work, pdk)
+            text, outputs = render(unit, work, pdk, row9_control=row9_control)
             (work / f"{unit['id']}.spice").write_text(text)
             deck = {"id": unit["id"], "deck": f"{unit['id']}.spice", "inputs": inputs,
                     "timeout_s": 1800}

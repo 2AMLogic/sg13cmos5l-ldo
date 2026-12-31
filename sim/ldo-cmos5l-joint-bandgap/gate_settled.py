@@ -1,0 +1,146 @@
+"""Settled disabled state at VIN = 3.63 V with transistor and resistor mismatch.
+
+    gate_settled.py stage  <work>           # 45 decks and the klt request
+    gate_settled.py reduce <work> <record>  # <work>/results -> record/gate_settled.csv
+
+Each draw is a DC operating point with EN low, which is the limit of a disabled hold
+of any length, including at cold where a transient is still drifting after 200 ms.
+The first row of each deck has mismatch off. Devices and limit are gate_stress.py's.
+"""
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+import gate_stress
+import reduce
+import run
+
+DRAWS = 500
+SEED = 20261231
+NODES = ("vin", "ibi", "vrefi", "xi.xamp.ssr", "xi.xamp.ssx", "xi.xamp.ssen", "xi.xamp.tail",
+         "xi.xamp.n1", "ibj", "vrefj", "xj.xamp.ssr", "xj.xamp.ssx", "xj.xamp.ssen",
+         "xj.xamp.tail", "xj.xamp.n1")
+SOURCES = """Vin VIN 0 dc 3.63
+Ven EN 0 0
+Xbg VIN VREFJ 0 sg13cmos5l_bandgap_top
+Xj VIN VOUTJ 0 VREFJ IBJ EN ldo_core_cmos5l
+Bibj IBJ 0 I = 2u*max(0, min(1, v(ibj)/0.2))
+Cj VOUTJ 0 1u
+Vrefi VREFI 0 dc 1.2
+Xi VIN VOUTI 0 VREFI IBI EN ldo_core_cmos5l
+Bibi IBI 0 I = 2u*max(0, min(1, v(ibi)/0.2))
+Ci VOUTI 0 1u
+
+"""
+
+
+def units() -> list[dict]:
+    corners = gate_stress.units("hold")
+    return [{**u, "id": f"settled-{u['mos'][4:]}-{u['pnp']}-{u['temp']}c", "seed": SEED + k}
+            for k, u in enumerate(corners)]
+
+
+def deck(unit, pdk, mm: bool) -> str:
+    """One deck with mismatch off (the reference row) or on (the draws)."""
+    text = run.render({**unit, "bench": "startup", "mm": 1}, pdk)
+    if mm:
+        unit = {**unit, "mos": f"{unit['mos']}_mismatch", "res": f"{unit['res']}_mismatch"}
+    lets = "".join(f"  let p{i} = v({n})\n  set p{i} = $&p{i}\n" for i, n in enumerate(NODES))
+    values = " ".join(f"$p{i}" for i in range(len(NODES)))
+    control = (".control\nset num_threads=1\nset numdgt=7\n"
+               + "".join(f"pre_osdi osdi/{p.name}\n" for p in pdk.osdi)
+               + "option reltol=1e-5 abstol=1e-18 gmin=1e-18\n"
+               + f"setseed {unit['seed']}\nlet n = 0\nwhile n < {DRAWS if mm else 1}\n"
+               + "  reset\n  op\n" + lets
+               + f"  echo {int(mm)} {values} >> {'draws' if mm else 'nominal'}.txt\n"
+               + "  destroy all\n  let const.n = const.n + 1\nend\n.endc\n.end\n")
+    head, n = re.subn(r"(?ms)^\* Order.*\Z", lambda _: SOURCES + control, text)
+    swaps = ((r'^(\.lib "models/cornerMOShv\.lib") \S+$', rf"\1 {unit['mos']}"),
+             (r'^(\.lib "models/cornerRES\.lib") \S+$', rf"\1 {unit['res']}"))
+    for pattern, repl in swaps:
+        head, m = re.subn(pattern, repl, head, flags=re.M)
+        n += m
+    if n != 3:
+        raise SystemExit(f"{unit['id']}: deck lines not found")
+    if mm:
+        head, m = re.subn(r'bandgap_wrapped\.spice"', 'bandgap_mm1.spice"', head)
+        if m != 1:
+            raise SystemExit(f"{unit['id']}: bandgap include not found")
+    return head
+
+
+def stage(work: Path) -> None:
+    run.stage(work, first_start=True)
+    pdk = run.pdk_mod.find_pdk(run.SIM)
+    path = work / "startup0.request.json"
+    request = json.loads(path.read_text())
+    inputs = request["decks"][0]["inputs"]
+    request["decks"] = []
+    for unit in units():
+        for mm in (False, True):
+            uid = f"{unit['id']}-{'mm' if mm else 'nom'}"
+            (work / f"{uid}.spice").write_text(deck(unit, pdk, mm))
+            request["decks"].append({"id": uid, "deck": f"{uid}.spice", "inputs": inputs,
+                                     "timeout_s": 900,
+                                     "outputs": ["draws.txt" if mm else "nominal.txt"]})
+    path.write_text(json.dumps(request, indent=1) + "\n")
+
+
+def stresses(values: list[float], core: str) -> dict[str, float]:
+    node = dict(zip(NODES, values, strict=True))
+    data = {"time": [0.0], "v(vin)": [node.pop("vin")]}
+    data.update({f"v({n})": [v] for n, v in node.items()})
+    return gate_stress.stresses(data, core)
+
+
+def campaign(work: Path, record: Path) -> bool:
+    rows, passed, total = [], 0, 0
+    for unit in units():
+        for suffix, name, count in (("nom", "nominal", 1), ("mm", "draws", DRAWS)):
+            path = work / "results" / f"{unit['id']}-{suffix}" / f"{name}.txt"
+            draws = [[float(x) for x in line.split()[1:]]
+                     for line in path.read_text().splitlines()]
+            if len(draws) != count or any(abs(d[0] - gate_stress.VIN) > 1e-4 for d in draws):
+                raise ValueError(f"{path}: expected {count} draws at {gate_stress.VIN} V")
+            for core, label in (("i", "ideal"), ("j", "bandgap")):
+                all_stress = [stresses(d, core) for d in draws]
+                worst = {dev: max(s[dev] for s in all_stress) for dev in gate_stress.DEVICES}
+                ssx = [d[NODES.index(f"x{core}.xamp.ssx")] for d in draws]
+                charge = [s["Msscharge"] for s in all_stress]
+                mean = sum(charge) / count
+                sigma = (sum((c - mean) ** 2 for c in charge) / max(1, count - 1)) ** 0.5
+                if suffix == "mm":
+                    total += count
+                    passed += sum(max(s.values()) <= gate_stress.LIMIT for s in all_stress)
+                    if sigma == 0:
+                        raise ValueError(f"{path}: zero spread, mismatch is not active")
+                rows.append({"case": unit["id"], "reference": label, "mismatch": suffix == "mm",
+                             "draws": count, "ssx_min": min(ssx), "Msscharge_mean": mean,
+                             "Msscharge_sigma": sigma, **worst,
+                             "verdict": "PASS" if max(worst.values()) <= gate_stress.LIMIT
+                             else "FAIL"})
+    record.mkdir(parents=True, exist_ok=True)
+    reduce.write_csv(record / "gate_settled.csv", rows, digits=6)
+    for dev in gate_stress.DEVICES:
+        worst = max(rows, key=lambda r: r[dev])
+        print(f"{dev}: {worst[dev]:.4f} V at {worst['case']} ({worst['reference']} reference)")
+    print(f"{passed}/{total} mismatch draws within {gate_stress.LIMIT} V")
+    return passed == total and all(r["verdict"] == "PASS" for r in rows)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=("stage", "reduce"))
+    parser.add_argument("work", type=Path)
+    parser.add_argument("record", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.command == "stage":
+        args.work.mkdir(parents=True, exist_ok=True)
+        stage(args.work.resolve())
+    elif args.record is None:
+        parser.error("reduce needs a record directory")
+    else:
+        raise SystemExit(0 if campaign(args.work, args.record) else 1)

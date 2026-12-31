@@ -1,6 +1,10 @@
 import unittest
+from types import SimpleNamespace
 
+import gate_settled
 import gate_stress
+
+PDK = SimpleNamespace(osdi=[])
 
 
 class GateStress(unittest.TestCase):
@@ -14,3 +18,30 @@ class GateStress(unittest.TestCase):
         self.assertAlmostEqual(worst["Msscharge"], 3.63)
         self.assertAlmostEqual(worst["Mssreset"], 3.63)
         self.assertAlmostEqual(worst["Mssin"], 0.0)
+
+    def test_hold_grids(self):
+        self.assertEqual(len(gate_stress.units()), 90)
+        self.assertEqual(len(gate_stress.units("hold")), 45)
+        long = gate_stress.units("long")
+        self.assertEqual(len(long), 30)
+        self.assertEqual({u["temp"] for u in long}, {-40, 27})
+        self.assertIn("tran 10m 100000000u 0 10m",
+                      gate_stress.deck(long[0], PDK, "long"))
+
+
+class GateSettled(unittest.TestCase):
+    def test_every_corner_draws_with_mismatch_sections(self):
+        units = gate_settled.units()
+        self.assertEqual(len({u["seed"] for u in units}), 45)
+        text = gate_settled.deck(units[0], PDK, mm=True)
+        self.assertIn('cornerMOShv.lib" mos_tt_mismatch', text)
+        self.assertIn('cornerRES.lib" res_typ_mismatch', text)
+        self.assertIn('bandgap_mm1.spice"', text)
+        self.assertNotIn("tran ", text)
+        self.assertNotIn("_mismatch", gate_settled.deck(units[0], PDK, mm=False))
+
+    def test_values_map_onto_the_device_terminals(self):
+        values = dict.fromkeys(gate_settled.NODES, 0.0)
+        values.update({"vin": 3.63, "ibi": 3.62, "xi.xamp.ssx": 0.36})
+        worst = gate_settled.stresses([values[n] for n in gate_settled.NODES], "i")
+        self.assertAlmostEqual(worst["Msscharge"], 3.26)
