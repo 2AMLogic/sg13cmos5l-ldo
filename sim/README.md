@@ -12,7 +12,7 @@ Every figure here is **simulated**.
 | `smoke/` | One `sg13_hv_pmos`, one `rhigh`, one `cap_cmomi` (DC point and a 1 MHz AC run) |
 | `ldo-cmos5l-pvt-sweep/` | The regulator core's DC, loop-gain, PSRR and input-range benches ([README](ldo-cmos5l-pvt-sweep/README.md)) |
 | `ldo-cmos5l-joint-bandgap/` | The regulator with the real bandgap as its reference: DC, PSRR, startup, load step, Monte Carlo ([README](ldo-cmos5l-joint-bandgap/README.md)) |
-| `ldo-cmos5l-softstart/` | A test-only soft start around the unmodified core: startup and re-enable, settled current, loop gain ([README](ldo-cmos5l-softstart/README.md)) |
+| `ldo-cmos5l-softstart/` | Test-only soft starts around the original core, and PSRR and loop gain on the current design ([README](ldo-cmos5l-softstart/README.md)) |
 | `ldo-cmos5l-gate-clamp/` | Pass-gate \|V_SG\| against 3.3 V: DC states, enable edges, load steps, output short ([README](ldo-cmos5l-gate-clamp/README.md)) |
 | `tests/` | The refusals, shown on throwaway PDK trees; no simulator needed |
 

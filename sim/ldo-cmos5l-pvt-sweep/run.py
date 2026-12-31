@@ -201,6 +201,17 @@ def units(campaign: str) -> list[dict]:
     return out
 
 
+def scale_cc_width(text: str, factor: float) -> str:
+    """Sweep only the compensation capacitor's width, keeping its PDK model."""
+    if factor == 1.0:
+        return text
+    scaled, n = re.subn(r"(?m)^(XCc .*? w=)170e-6 ",
+                        rf"\g<1>{CC_NOMINAL * factor:.4g} ", text)
+    if n != 1:
+        raise ValueError("expected one XCc with w=170e-6")
+    return scaled
+
+
 def stage(campaign: str, work: Path) -> Path:
     pdk = pdk_mod.find_pdk(SIM)
     pins = toolchain.load_pins(SIM)
@@ -215,12 +226,7 @@ def stage(campaign: str, work: Path) -> Path:
     for core, path in netlists.items():
         for cc in (1.0, *CC_SCALES):
             name = f"{core}_cc{int(round(cc * 100))}.spice"
-            text = path.read_text()
-            if cc != 1.0:
-                text, n = re.subn(r"(?m)^(XCc .*? w=)170e-6 ",
-                                  rf"\g<1>{CC_NOMINAL * cc:.4g} ", text)
-                if n != 1:
-                    raise SystemExit(f"{path}: XCc w=170e-6 not found")
+            text = scale_cc_width(path.read_text(), cc)
             (work / name).write_text(text)
             staged[core, cc] = work / name
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]

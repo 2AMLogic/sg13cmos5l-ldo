@@ -25,7 +25,7 @@ def stage():
     for sub,files in (('models',pdk.model_closure()),('osdi',pdk.osdi)):
         (work/sub).mkdir(exist_ok=True)
         for f in files: shutil.copyfile(f,work/sub/f.name)
-    nets={'new':run.NETLIST,'old':SIM/'ldo-cmos5l-softstart/baseline_core.spice'}
+    nets={'new':run.NETLIST,'old':SIM/'ldo-cmos5l-gate-clamp/pre_clamp_core.spice'}
     for k,p in nets.items(): shutil.copyfile(p,work/f'{k}.spice')
     inputs=[{'path':f'osdi/{p.name}','name':f'osdi/{p.name}'} for p in pdk.osdi]
     decks=[]

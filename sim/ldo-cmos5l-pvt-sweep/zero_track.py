@@ -51,7 +51,7 @@ PSRR_BAR = 50.0              # PM / GM bars: ac_metrics (DR-0014)
 
 RZ_LINE = "XRz MZ G1 VSS rhigh w=1e-6 l=28.81e-6 m=1 b=39 mm_ok=1"
 #: The screen (DR-0003) ran on the core before the gate clamp of issue #31.
-NETLIST = Path(__file__).resolve().parents[1] / "ldo-cmos5l-softstart/baseline_core.spice"
+NETLIST = Path(__file__).resolve().parents[1] / "ldo-cmos5l-softstart/fixtures/dr0011/ldo_core_cmos5l.spice"
 MN3_LINE = "XMn3 OUT G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1"
 
 # Load-current sense: a PMOS with the pass device's gate and source.

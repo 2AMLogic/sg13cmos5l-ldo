@@ -10,6 +10,7 @@ import json
 import math
 import re
 import sys
+import tarfile
 from pathlib import Path
 
 import run
@@ -347,12 +348,17 @@ def checked_margins(path: Path) -> dict:
 
 
 def matched_return_row(unit: dict, stdout: Path) -> dict:
-    bias = dc_values(stdout.read_text(errors="replace"),
-                     ("dc_load", "dc_vout", "v_load", "v_out", "i_load", "i_out"))
-    for key in ("dc_load", "v_load", "i_load"):
+    text = stdout.read_text(errors="replace")
+    loads, outputs = ("dc_load", "v_load", "i_load"), ("dc_vout", "v_out", "i_out")
+    bias = dc_values(text, ("dc_load", "dc_vout", "v_load", "v_out", "i_load", "i_out"))
+    if "cc" in unit:
+        bias.update(dc_values(text, ("psrr_load", "psrr_vout")))
+        loads += ("psrr_load",)
+        outputs += ("psrr_vout",)
+    for key in loads:
         if not math.isclose(bias[key], unit["load"], abs_tol=1e-12):
             raise ValueError(f"{key} is {bias[key]:g} A, expected {unit['load']:g} A")
-    for key in ("dc_vout", "v_out", "i_out"):
+    for key in outputs:
         if not startup_eval.BAND_LO <= bias[key] <= startup_eval.BAND_HI:
             raise ValueError(f"{key} outside the regulation band ({bias[key]:g} V)")
         if abs(bias[key] - bias["dc_vout"]) > PULSE_OP_TOL:
@@ -360,6 +366,19 @@ def matched_return_row(unit: dict, stdout: Path) -> dict:
 
     margins = checked_margins(stdout.parent / "loopgain.dat")
     pm, gm = margins["pm"], margins["gm"]
+    if "cc" in unit:
+        psrr = dc_values(text, ("f1_hz", "f2_hz", "psrr_1khz_db", "psrr_100khz_db", "iq_a"))
+        if not (math.isclose(psrr["f1_hz"], 1e3, rel_tol=1e-12)
+                and math.isclose(psrr["f2_hz"], 1e5, rel_tol=1e-12)):
+            raise ValueError("expected PSRR at 1 kHz and 100 kHz")
+        verdicts = (pm["verdict"], gm["verdict"])
+        stability = "fail" if "fail" in verdicts else (
+            "unresolved" if "ambiguous" in verdicts else "pass")
+        bias.update(psrr, cc=unit["cc"], psrr_1khz_pass=psrr["psrr_1khz_db"] > sweep_reduce.PSRR_1K,
+                    psrr_100khz_pass=psrr["psrr_100khz_db"] > sweep_reduce.PSRR_100K, stability=stability,
+                    critical_crossings=len(margins["critical_crossings"]),
+                    net_above_unity=margins["nyquist"]["in_band_net_crossings"],
+                    last_decade_non_increasing=margins["ceiling"]["last_decade_non_increasing"])
     return {**{k: unit[k] for k in ("core", "mos", "res", "temp", "vin", "esr")},
             "load": f"{unit['load'] * 1e3:g}mA", "cout": f"{unit['cout'] * 1e6:g}uF",
             **bias, "pm_min_deg": pm["value_deg"], "gm_db": gm["value_db"],
@@ -533,10 +552,13 @@ def reserve_record(out: Path, record: str) -> Path:
     return summary
 
 
-def write_csv(path: Path, rows: list[dict]) -> None:
+def write_csv(path: Path, rows: list[dict], *, full_precision: bool = False) -> None:
     with open(path, "x", newline="") as f:
         w = csv.DictWriter(f, list(rows[0]), lineterminator="\n")
         w.writeheader()
+        if full_precision:
+            w.writerows(rows)
+            return
         for row in rows:
             w.writerow({k: (f"{v:.7g}" if isinstance(v, float) else v) for k, v in row.items()})
 
@@ -686,6 +708,58 @@ def lg_summary(rows: list[dict], campaign: str = "lg", *, archived_control: bool
         f"- gain margin change {change('gm_db', 'dB')}", ""]
 
 
+def row9_summary(rows: list[dict]) -> list[str]:
+    md = ["## Supply rejection and stability", "",
+          "One row per operating point and compensation width. The ideal reference is AC-quiet.",
+          "Both PSRR thresholds are strict. Each minimum below uses the unrounded readings.", "",
+          "| Cc width | Frequency | Points | Misses | Minimum (dB) | MOS / resistor | °C | VIN (V) | Load | Cout | ESR (Ω) | Loop verdict / Nyquist class |",
+          "|---:|---:|---:|---:|---:|---|---:|---:|---|---|---:|---|"]
+    for cc in run.ROW9_CC:
+        group = [r for r in rows if r["cc"] == cc]
+        for f in ("1khz", "100khz"):
+            key = f"psrr_{f}_db"
+            worst = min(group, key=lambda r: r[key])
+            misses = sum(not r[f"psrr_{f}_pass"] for r in group)
+            md.append(f"| {cc:g}× | {f[:-3]} kHz | {len(group)} | {misses} | {worst[key]:.6f} "
+                      f"| {worst['mos']} / {worst['res']} | {worst['temp']} | {worst['vin']:.2f} "
+                      f"| {worst['load']} | {worst['cout']} | {worst['esr']:g} "
+                      f"| {worst['stability']} / {worst['nyquist']} |")
+    md += ["", "The loop verdict uses every crossing and the DR-0002 ceiling rules. "
+           "The CSV flags each PSRR reading with its loop verdict and Nyquist class. "
+           "Small-signal rejection at an unstable equilibrium cannot establish rejection in operation.", "",
+           "| Cc width | Margin pass | Fail | Unresolved | Nyquist unstable | Nyquist undetermined |",
+           "|---:|---:|---:|---:|---:|---:|"]
+    for cc in run.ROW9_CC:
+        group = [r for r in rows if r["cc"] == cc]
+        counts = [sum(r["stability"] == s for r in group) for s in ("pass", "fail", "unresolved")]
+        counts += [sum(r["nyquist"] == s for r in group) for s in ("unstable", "undetermined")]
+        md.append(f"| {cc:g}× | " + " | ".join(map(str, counts)) + " |")
+    return md + [""]
+
+
+def archive_row9(path: Path, work: Path, found: dict, staged: dict[str, str]) -> None:
+    """Keep the per-point ngspice logs and traces alongside the staged inputs' hashes."""
+    control = run.ROW9_MIXED_CONTROL if run.ROW9_MIXED_CONTROL in staged else run.CORES["c"]
+    with tarfile.open(path, "x:xz", preset=3) as archive:
+        for name in (run.MANIFEST, "provenance.json",
+                     *(run.netlist_name({"cc": cc}, row9_control=control) for cc in run.ROW9_CC)):
+            archive.add(work / name, name)
+        reports = set()
+        for unit in run.units("row9"):
+            uid = unit["id"]
+            stdout = found[uid][0]
+            archive.add(stdout, f"{uid}/stdout.log")
+            for name in ("stderr.bin", "stderr.log"):
+                stderr = stdout.with_name(name)
+                if stderr.is_file():
+                    archive.add(stderr, f"{uid}/stderr.log")
+                    break
+            archive.add(stdout.with_name("loopgain.dat"), f"{uid}/loopgain.dat")
+            reports.add(stdout.parent.parent / "report.json")
+        for report in sorted(reports):
+            archive.add(report, report.relative_to(work))
+
+
 def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -> None:
     manifest, staged = run.verify(work)
     found, jobs = found_units(work, manifest, staged, local)
@@ -695,6 +769,9 @@ def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -
           "Simulated, schematic level. Limits: [LIMITS.md](../LIMITS.md) (draft spec rows).",
           "Every point's Vsg is in the CSVs.", ""]
     missing, unusable, shas = [], [], []
+    if campaigns == ["row9"]:
+        md = [f"# Regulator-only PSRR record {record}", "",
+              "Schematic simulation with the enabled core, ideal 1.200 V reference and 2 µA bias sink.", ""]
     for campaign in campaigns:
         rows = []
         units = run.units(campaign)
@@ -733,10 +810,15 @@ def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -
                     unusable.append(f"{uid}: {exc}")
             except ValueError as exc:
                 unusable.append(f"{uid}: {exc}")
+        if campaign == "row9" and len(rows) != len(units):
+            raise ValueError(f"row9: graded {len(rows)} of {len(units)} operating points; "
+                             f"first missing or unusable: {(missing + unusable)[:10]}")
         if not rows:
             continue
         tables[campaign] = rows
-        if units[0]["kind"] == "startup":
+        if campaign == "row9":
+            md += row9_summary(rows)
+        elif units[0]["kind"] == "startup":
             md += startup_tables(campaign, rows)
         elif units[0]["kind"] == "dc":
             md += dc_summary(rows, campaign)
@@ -754,18 +836,25 @@ def reduce(work: Path, record: str, campaigns: list[str], local: bool = False) -
             md.append("")
         else:
             md += lg_summary(rows, campaign, archived_control=units[0]["kind"] != "matched_return")
+    job_info = ("- local KLT reports: " if local else "- fleet jobs: ") + "; ".join(jobs)
+    if campaigns == ["row9"] and local:
+        job_info = (f"- {len(jobs)} local KLT member reports with simulator versions and file "
+                    f"hashes in [the raw archive]({record}.row9.raw.tar.xz)")
     md += ["## Provenance", "", f"- PDK {json.loads((work / 'provenance.json').read_text())['pdk_version']}",
-           ("- local KLT reports: " if local else "- fleet jobs: ") + "; ".join(jobs),
+           job_info,
            f"- staged manifest (sha256): {manifest}",
            "- netlists (sha256): " + "; ".join(
-               f"{n} {staged[n]}" for n in run.CORES.values() if n in staged),
+               f"{n} {staged[n]}" for n in (*run.CORES.values(), run.ROW9_MIXED_CONTROL) if n in staged),
            f"- units not run: {len(missing)}" + (" (" + ", ".join(missing) + ")" if missing else ""),
            f"- units with unusable output: {len(unusable)}",
            *(f"  - {reason}" for reason in unusable), ""]
     summary = reserve_record(out, record)
     for campaign, rows in tables.items():
-        write_csv(out / f"{record}.{campaign}.csv", rows)
-    with open(out / f"{record}.waves.sha256", "x") as f:
-        f.write("\n".join(shas) + "\n")
+        write_csv(out / f"{record}.{campaign}.csv", rows, full_precision=campaign == "row9")
+    if "row9" in tables:
+        archive_row9(out / f"{record}.row9.raw.tar.xz", work, found, staged)
+    if campaigns != ["row9"]:
+        with open(out / f"{record}.waves.sha256", "x") as f:
+            f.write("\n".join(shas) + "\n")
     summary.write_text("\n".join(md))  # empty until reserved above
     print("\n".join(md))

@@ -36,7 +36,7 @@ from harness import pdk as pdk_mod  # noqa: E402
 from harness import toolchain  # noqa: E402
 
 NETLIST = REPO / "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice"
-CONTROL = SIM / "ldo-cmos5l-softstart/baseline_core.spice"
+CONTROL = SIM / "ldo-cmos5l-softstart/fixtures/dr0011/ldo_core_cmos5l.spice"
 RECORDS = HERE / "records"
 
 MOS, RES, TEMPS, VINS = ss.MOS, ss.RES, ss.TEMPS, ss.VINS
@@ -201,7 +201,8 @@ def render(u: dict, pdk) -> tuple[str, list[str]]:
     return fill("tran.spice.tmpl", fields), ["wave.dat"] if wave else []
 
 
-def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = ss.CHUNK) -> None:
+def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = ss.CHUNK,
+          vins: tuple[float, ...] = VINS) -> None:
     """``done``: earlier staged directories; units with a result there are left out."""
     skip = set()
     for other in done:
@@ -228,7 +229,7 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
     name, decks, staged_units = "-".join(campaigns), [], []
     for campaign in campaigns:
-        for u in (u for u in units(campaign) if u["id"] not in skip):
+        for u in (u for u in units(campaign) if u["id"] not in skip and u["vin"] in vins):
             deck_text, outputs = render(u, pdk)
             (work / f"{u['id']}.spice").write_text(deck_text)
             deck = {"id": u["id"], "deck": f"{u['id']}.spice", "inputs": inputs, "timeout_s": 1800}
@@ -483,13 +484,15 @@ def main() -> None:
     ap.add_argument("args", nargs="*")
     ap.add_argument("--local", action="store_true", help="submit: run a few units here, not on the fleet")
     ap.add_argument("--done", default="", help="stage: skip units with a result in these directories")
+    ap.add_argument("--vin", default="", help="stage: only these supplies, comma separated")
     ap.add_argument("--chunk", type=int, default=ss.CHUNK, help="stage: units per fleet job")
     ap.add_argument("--wait", type=int, default=600, help="seconds to wait for fleet capacity")
     opts = ap.parse_args()
     works = [Path(p).resolve() for p in str(opts.work).split(",")]
     work = works[0]
     if opts.command == "stage":
-        stage(work, opts.args, [Path(p).resolve() for p in opts.done.split(",") if p], opts.chunk)
+        stage(work, opts.args, [Path(p).resolve() for p in opts.done.split(",") if p], opts.chunk,
+              tuple(float(v) for v in opts.vin.split(",") if v) or VINS)
     elif opts.command == "probe":
         sys.exit(ss.probe(work, opts.args[0]))
     elif opts.command == "submit":
