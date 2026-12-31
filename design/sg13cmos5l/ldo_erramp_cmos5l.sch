@@ -2,11 +2,18 @@ v {xschem version=3.4.7 file_version=1.3
 * ldo_erramp_cmos5l -- SG13CMOS5L error amplifier for ldo_core_cmos5l
 * (issue #20, phase 2/4 of the SG13CMOS5L port tracked by #12).
 *
-* First-start ramp (#30): Msscharge mirrors IBIAS into Css. Mssreset
-* discharges SSR to VSS while disabled. Mssin
+* First-start ramp (#30): Msscharge mirrors IBIAS into Css through the
+* cascode Msscas. Mssreset discharges SSR to VSS while disabled. Mssin
 * shares Minn's drain and source, so the lower of SSR and INN sets
-* the target as the output charges. Once SSR approaches VDD, Minn
+* the target as the output charges. Once SSR is above INN, Minn
 * takes over. The seven amplifier pins retain their original order.
+*
+* Gate rating (DR-0002, 3.3 V with VDD up to 3.63 V):
+*  - Mssclamp holds SSR about one |Vsg| above INN.
+*  - Rsstop/Rssbot give Mssreset a gate of about 0.8 x ENB, not ENB. They
+*    draw about 0.23 uA while disabled and nothing while enabled.
+*  - Msscas (gate INN) keeps Msscharge's drain SSX off ground while SSR is
+*    held there. Cssx lifts SSX with VDD at power-up, before leakage can.
 *
 * THE RATIFIED TOPOLOGY THIS CELL IMPLEMENTS is
 * spec/decision-records/DR-0002-sg13cmos5l-device-topology.md (PR #23),
@@ -418,7 +425,8 @@ N 2340 200 2380 200 {}
 C {lab_pin.sym} 2340 200 0 0 {name=l50 lab=IBIAS}
 N 2420 200 2500 200 {}
 C {lab_pin.sym} 2500 200 0 0 {name=l51 lab=VDD}
-N 2420 230 2420 400 {}
+N 2420 230 2420 290 {}
+C {lab_pin.sym} 2420 290 0 0 {name=l60 lab=SSX}
 N 2420 400 2420 570 {}
 C {lab_pin.sym} 2420 400 0 0 {name=l52 lab=SSR}
 C {sg13cmos5l_pr/cap_cmomi.sym} 2420 600 0 0 {name=Css model=cap_cmomi w=40e-6 l=40e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
@@ -430,7 +438,7 @@ N 2720 400 2720 570 {}
 N 2720 630 2720 690 {}
 C {lab_pin.sym} 2720 690 0 0 {name=l54 lab=VSS}
 N 2640 600 2680 600 {}
-C {lab_pin.sym} 2640 600 0 0 {name=l55 lab=ENB}
+C {lab_pin.sym} 2640 600 0 0 {name=l55 lab=SSEN}
 N 2720 600 2800 600 {}
 C {lab_pin.sym} 2800 600 0 0 {name=l56 lab=VSS}
 C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3000 400 0 0 {name=Mssin model=sg13_hv_pmos w=20u l=1u ng=1 m=1}
@@ -441,3 +449,36 @@ N 3020 430 3020 490 {}
 C {lab_pin.sym} 3020 490 0 0 {name=l58 lab=N1}
 N 3020 400 3100 400 {}
 C {lab_pin.sym} 3100 400 0 0 {name=l59 lab=TAIL}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3300 200 0 0 {name=Msscas model=sg13_hv_pmos w=5u l=1u ng=1 m=1}
+N 3320 110 3320 170 {}
+C {lab_pin.sym} 3320 110 0 0 {name=l61 lab=SSX}
+N 3320 230 3320 290 {}
+C {lab_pin.sym} 3320 290 0 0 {name=l62 lab=SSR}
+N 3240 200 3280 200 {}
+C {lab_pin.sym} 3240 200 0 0 {name=l63 lab=INN}
+N 3320 200 3400 200 {}
+C {lab_pin.sym} 3400 200 0 0 {name=l64 lab=SSX}
+C {sg13cmos5l_pr/sg13_hv_pmos.sym} 3300 600 0 0 {name=Mssclamp model=sg13_hv_pmos w=1u l=1u ng=1 m=1}
+N 3320 510 3320 570 {}
+C {lab_pin.sym} 3320 510 0 0 {name=l65 lab=SSR}
+N 3320 630 3320 690 {}
+C {lab_pin.sym} 3320 690 0 0 {name=l66 lab=VSS}
+N 3240 600 3280 600 {}
+C {lab_pin.sym} 3240 600 0 0 {name=l67 lab=INN}
+N 3320 600 3400 600 {}
+C {lab_pin.sym} 3400 600 0 0 {name=l68 lab=SSR}
+C {sg13cmos5l_pr/cap_cmomi.sym} 3300 900 0 0 {name=Cssx model=cap_cmomi w=10e-6 l=10e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
+N 3300 810 3300 870 {}
+C {lab_pin.sym} 3300 810 0 0 {name=l69 lab=VDD}
+N 3300 930 3300 990 {}
+C {lab_pin.sym} 3300 990 0 0 {name=l70 lab=SSX}
+C {sg13cmos5l_pr/rhigh.sym} 3600 400 0 0 {name=Rsstop model=rhigh body=VSS w=0.5e-6 l=28.81e-6 b=39 m=1}
+N 3600 310 3600 370 {}
+C {lab_pin.sym} 3600 310 0 0 {name=l71 lab=ENB}
+N 3600 430 3600 490 {}
+C {lab_pin.sym} 3600 490 0 0 {name=l72 lab=SSEN}
+C {sg13cmos5l_pr/rhigh.sym} 3600 800 0 0 {name=Rssbot model=rhigh body=VSS w=0.5e-6 l=28.81e-6 b=159 m=1}
+N 3600 710 3600 770 {}
+C {lab_pin.sym} 3600 710 0 0 {name=l73 lab=SSEN}
+N 3600 830 3600 890 {}
+C {lab_pin.sym} 3600 890 0 0 {name=l74 lab=VSS}
