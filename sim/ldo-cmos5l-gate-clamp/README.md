@@ -87,6 +87,13 @@ The records name the netlist hash and PDK commit they were staged from.
 
 ## Results
 
+> **Outstanding.** The full records below were run before #33 changed the
+> divider and the Miller capacitor. On the merged netlist there are only
+> [five spot checks](records/20261231-154200.merged-spot-checks.md). The
+> campaign, the timestep check and the before/after comparisons still need to
+> be rerun on it. `XCc` is now 24 µm long, so `cc` sweeps ×0.8 and ×1.2 of the
+> new value. `--vin` on `stage` splits a campaign by supply.
+
 Record `20261231-150500` ([summary](records/20261231-150500.dc-en-step-cc-base.summary.md)):
 3,919 units, all with a valid result, 23,177 graded rows, none over 3.3 V. The
 worst peak is **2.949 V** (short application, ss / bcs / −40 °C, 3.63 V, no
