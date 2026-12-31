@@ -25,9 +25,9 @@ python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 ## First-start replay for issue #30
 
 The repaired core passes all 90 ideal-reference, supply-first, no-load cases.
-The peak is 1.8010827 V and the longest settling time is 253.06 µs.
+The peak is 1.8010825 V and the longest settling time is 249.19 µs.
 At 3.63 V the soft-start devices stay within the 3.3 V gate rating.
-[First-start and gate-stress measurements](records/20261231-82a721b-first-start/README.md)
+[First-start and gate-stress measurements](records/20261231-ffecf33-first-start/README.md)
 
 From the repo root, install the pinned PDK and compiled models using the
 [simulation setup](../README.md#from-a-clean-checkout). The local deck runner
