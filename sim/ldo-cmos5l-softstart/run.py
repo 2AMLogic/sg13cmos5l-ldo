@@ -46,7 +46,8 @@ def _load(name: str, path: Path):
 sweep = _load("pvt_run", SIM / "ldo-cmos5l-pvt-sweep/run.py")
 
 MOS, RES, TEMPS, VINS = sweep.MOS, sweep.RES, sweep.TEMPS, sweep.VINS
-CAMPAIGNS = ("return6", "return7", "seven", "quick", "css", "grid", "ext", "dc", "lg",
+ROW9_CC = (1.0, 0.8, 1.2)
+CAMPAIGNS = ("row9", "return6", "return7", "seven", "quick", "css", "grid", "ext", "dc", "lg",
             "seven2", "quick2", "css2", "dc2", "lg2", "p6start", "p6quick", "p6loop",
              "seven3", "quick3", "css3", "dc3", "lg3", "inner2", "inner3", "seven4", "quick4",
              *(f"{name}{n}" for n in (5, 6, 7) for name in
@@ -172,6 +173,12 @@ def units(campaign: str) -> list[dict]:
                                               f"i{int(round(load * 1e3))}",
                                         "kind": "dc", "mos": m, "res": r, "temp": t,
                                         "vin": v, "load": load, "core": "ss"})
+    elif campaign == "row9":
+        for cc, m, r, t, v, load, cout, esr in product(
+                ROW9_CC, MOS, RES, TEMPS, VINS, sweep.LOADS, sweep.COUTS, sweep.ESRS):
+            p = dict(mos=m, res=r, temp=t, vin=v, load=load, cout=cout, esr=esr)
+            out.append(dict(p, id=f"row9-cc{cc:g}-{point_id(p)}", core="c", cc=cc,
+                            kind="matched_return"))
     elif name == "return":
         conditions = product(MOS, RES, TEMPS, sweep.LOADS, sweep.COUTS, sweep.ESRS)
         for mos, res, temp, load, cout, esr in conditions:
@@ -212,6 +219,8 @@ def units(campaign: str) -> list[dict]:
 
 
 def netlist_name(unit: dict) -> str:
+    if unit.get("cc", 1.0) != 1.0:
+        return f"control_cc{unit['cc']:g}.spice"
     if unit["core"] == "c" or unit.get("css", 1.0) == 1.0:
         return CORES[unit["core"]]
     return f"{STEMS[unit['core']]}_css{int(round(unit['css'] * 100))}.spice"
@@ -337,7 +346,8 @@ print load_a wrapped_load_a fraction"""
         if unit["core"] == "s7":
             nodes.append("kcl")
         fields.update(divider_probe(unit["core"], work / fields["NETLIST"]))
-        fields.update(LOAD=repr(load), AC=sweep.LG_AC,
+        psrr = (HERE / "testbench/row9_psrr.control").read_text() if "cc" in unit else ""
+        fields.update(LOAD=repr(load), AC=sweep.LG_AC, PSRR=psrr,
                       SEEDS="\n".join(f".param seed{i}=0\n.nodeset v({n})={{seed{i}}}"
                                       for i, n in enumerate(nodes)),
                       SET_SEEDS="\n".join(f"let seed = v({n})[last]\nalterparam seed{i} = $&seed"
@@ -422,7 +432,7 @@ def stage(work: Path, campaigns: list[str]) -> None:
     # Keep the historical manifests reproducible. Stage the two newer cores
     # independently so each run identifies its own wrapper and bare control.
     generators = {}
-    if any(not campaign.endswith(("6", "7")) for campaign in campaigns):
+    if any(campaign != "row9" and not campaign.endswith(("6", "7")) for campaign in campaigns):
         generators.update(ss=gen_softstart.generate, s2=gen_softstart.generate2,
                           s3=gen_softstart.generate3, s4=gen_softstart.generate4,
                           s5=gen_softstart.generate5)
@@ -440,6 +450,11 @@ def stage(work: Path, campaigns: list[str]) -> None:
             ".subckt ldo_core_cmos5l ", ".subckt ldo_core_cmos5l_ss "))
         (work / inner_netlist(core)).write_text(inner_break(committed))
     shutil.copyfile(gen_softstart.NETLIST, work / "control.spice")
+    if "row9" in campaigns:
+        control = (work / "control.spice").read_text()
+        for cc in ROW9_CC:
+            if cc != 1.0:
+                (work / netlist_name({"cc": cc})).write_text(sweep.scale_cc_width(control, cc))
     for css in (0.8, 1.2):
         # Value sweep of the MoM capacitor: it has no corner models.
         for core, make in generators.items():

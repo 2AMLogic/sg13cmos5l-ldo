@@ -3,6 +3,7 @@ import contextlib
 import csv
 import gzip
 import io
+from itertools import product
 import json
 import shutil
 import subprocess
@@ -319,6 +320,43 @@ class Candidate6(unittest.TestCase):
             inner, _ = run.render(unit("inner6"), work, mock.Mock(osdi=[]))
             for line in ("Xamp FBAMP VREF SSRAMP ", "Lopen FB FBAMP", "Lramp SSR SSRAMP"):
                 self.assertIn(line, inner)
+
+
+class Row9(unittest.TestCase):
+    def test_complete_unique_regulator_grid_at_each_width(self):
+        units = run.units("row9")
+        axes = ("cc", "mos", "res", "temp", "vin", "load", "cout", "esr")
+        expected = set(product((0.8, 1.0, 1.2), ("tt", "ff", "ss", "sf", "fs"),
+                               ("bcs", "typ", "wcs"), (-40, 27, 125), (2.97, 3.30, 3.63),
+                               (0.0, 1e-3, 50e-3), (0.33e-6, 1e-6, 4.7e-6), (0.0, 0.5)))
+        self.assertEqual({tuple(u[k] for k in axes) for u in units}, expected)
+        self.assertEqual(len({u["id"] for u in units}), len(units))
+        self.assertEqual(len(units), len(expected))
+
+    def test_strict_psrr_thresholds_and_verified_ac_point(self):
+        u = unit("row9")
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout = Path(tmp) / "stdout.log"
+            # One resolved unity crossing, bounded at the ceiling.
+            (stdout.parent / "loopgain.dat").write_text("".join(
+                f"{10**(n/20)} {100-n} {10**(n/20)} -90\n" for n in range(201)))
+            readings = dict(dc_load=0, v_load=0, i_load=0, psrr_load=0, dc_vout=1.8,
+                            v_out=1.8, i_out=1.8, psrr_vout=1.8, f1_hz=1000, f2_hz=100000,
+                            psrr_1khz_db=50, psrr_100khz_db=20, iq_a=26e-6)
+
+            def grade(**changes):
+                stdout.write_text("".join(f"{k} = {v}\n" for k, v in (readings | changes).items()))
+                return reduce.matched_return_row(u, stdout)
+
+            equal = grade()
+            self.assertFalse(equal["psrr_1khz_pass"])
+            self.assertFalse(equal["psrr_100khz_pass"])
+            above = grade(psrr_1khz_db=50.000000001, psrr_100khz_db=20.000000001)
+            self.assertTrue(above["psrr_1khz_pass"])
+            self.assertTrue(above["psrr_100khz_pass"])
+            for bad in ({"psrr_vout": 1.81}, {"psrr_load": 0.001}, {"f2_hz": 10000}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    grade(**bad)
 
 
 class Candidate7(unittest.TestCase):
