@@ -96,7 +96,9 @@ stderr and exits 1. A recorded run still writes its error record first.
   anchored to an absolute, lexically normalized path (`os.path.abspath`; no
   symlink resolution) against the cwd at discovery time, so a relative root
   such as `PDK_ROOT=../pdks` keeps working when ngspice runs in its own
-  workdir. The `.include`/`.lib` lines in the deck are always absolute.
+  workdir. A deck names `design_include`, if configured, by that absolute
+  path; the model libraries and the netlist fragment it names by relative
+  path, from copies staged beside it.
 - `sim/pdk.local.json` — optional, git-ignored, same shape, overrides
   `pdk.json` per-machine.
 - `sim/toolchain.json` — optional. `{"pdk_version": "...",
@@ -323,12 +325,15 @@ fragment once; parsing, validation, the recorded `netlist_sha256` /
 `manifest_sha256` and the `netlist-snapshots/<record-id>.spice` header and
 body all derive from those captured bytes. Before any point launches, `run`
 and `selftest` write them to a run-owned `frozen/` directory (exclusive
-create, verified, read-only best effort) and every composed deck
-`.include`s that absolute path, so editing `testbench/` mid-run cannot mix
-circuit revisions into a grid or make a record hash later bytes. A recorded
-run's retained decks therefore point into its own bundle, not scratch. The
-include path is absolute at run time; replaying a retained deck from a
-moved checkout needs that path rewritten. Invalid manifests or fragments are
+create, verified, read-only best effort). Those files are evidence, referenced
+by the record's provenance; decks do not include them. Before a point runs, the
+same captured bytes are written beside its executable deck, which `.include`s
+that copy by basename, so editing `testbench/` mid-run cannot mix circuit
+revisions into a grid or make a record hash later bytes. Local and batch runs
+do this the same way. A retained deck in a bundle has no staged files beside
+it: to replay one, copy it to a scratch directory together with the fragment
+from `frozen/` and the PDK's `models/` and `osdi/` files (the layout
+`stage_inputs` writes). Invalid manifests or fragments are
 rejected inside `load()`, before a workspace, bundle or simulator exists.
 
 **Retention and cleanup.** Workspaces are never deleted automatically, so a

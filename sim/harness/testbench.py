@@ -470,7 +470,8 @@ class Testbench:
     manifest_bytes: bytes | None = field(default=None, repr=False, compare=False)
     netlist_bytes: bytes | None = field(default=None, repr=False, compare=False)
     #: Run-owned immutable copies written by :func:`freeze`; ``None`` until
-    #: then. When set, composed decks include ``frozen_netlist``.
+    #: then. Kept as evidence and referenced by :meth:`provenance`; decks
+    #: include the copy that ``runner.stage_inputs`` places beside them.
     frozen_netlist: Path | None = field(default=None, repr=False, compare=False)
     frozen_manifest: Path | None = field(default=None, repr=False, compare=False)
 
@@ -495,12 +496,6 @@ class Testbench:
         if self.manifest_bytes is None:
             return (self.directory / MANIFEST_NAME).read_bytes()
         return self.manifest_bytes
-
-    @property
-    def include_path(self) -> Path:
-        """What composed decks ``.include``: the frozen copy once
-        :func:`freeze` has run, else the live fragment."""
-        return self.frozen_netlist if self.frozen_netlist is not None else self.netlist
 
     @property
     def netlist_sha256(self) -> str:
@@ -869,8 +864,11 @@ def _write_frozen(path: Path, data: bytes) -> None:
 def freeze(tb: Testbench, directory: str | Path) -> Path:
     """Write the captured manifest and netlist fragment into ``directory``
     (created if missing; files are created exclusively, never overwritten) and
-    point ``tb`` at them: every deck composed afterwards includes the frozen
-    fragment, so editing the original files mid-run changes nothing.
+    point ``tb`` at them, for :meth:`Testbench.provenance` to reference.
+
+    Decks do not include these files. ``runner.stage_inputs`` writes the same
+    captured bytes beside each deck, which includes that copy by basename, so
+    editing the original files mid-run changes nothing.
 
     Call before launching any point. A recorded run freezes into its reserved
     evidence bundle (``corners/<record-id>/frozen/``); a disposable run into

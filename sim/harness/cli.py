@@ -345,8 +345,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"error: could not reserve an evidence bundle: {exc}", file=sys.stderr)
         return 1
     try:
-        # Freeze before any point launches: every deck includes this copy,
-        # and the bundle keeps the exact inputs beside the evidence.
+        # Freeze before any point launches: the bundle keeps the exact inputs
+        # beside the evidence (decks include a staged copy of the same bytes).
         if not _freeze_inputs(tb, bundle / FROZEN_DIRNAME):
             mark_incomplete(bundle, "could not freeze testbench inputs")
             return 1
