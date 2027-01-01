@@ -1,9 +1,45 @@
 # Row 14 stability evidence (issue #27)
 
-## Open findings on the production circuit
+## Compact split-mirror compensation
 
-The review at `9c7450a` found that the circuit below does not yet close #27.
-Rows 14 and 15 are both open.
+The two long high-poly resistors are replaced by long-channel HV NMOS
+devices biased in weak inversion. An HV PMOS bias device feeds a
+diode-connected HV NMOS referenced to the mirror diode node. This sets the
+gate voltage for the two high-resistance NMOS devices. The circuit keeps
+the two AC dividers and the gate clamp. The coupling plates are 52 × 10 µm
+and the shunt plates are 60 × 48 µm. An 8 × 1 µm high-poly resistor in series
+with the amplifier input uses its input capacitance to roll off GHz
+feedthrough. It carries essentially no DC current.
+
+The pinned PDK PCell bounding boxes for the four damping transistors,
+two pairs of MoM plates and input resistor sum to 7,295 µm² (0.00730 mm²).
+`Mrbd` uses nine 9.44 µm fingers. This is unplaced device area. Row 15
+still requires the complete routed macro, including the pass device,
+protection and soft start, and an extracted replay.
+
+The regulator bench measures the same loaded Middlebrook return ratio at
+FB using two current drives and the complex port voltages. For port
+admittances Y, the ratio is (Yab − Yba) / (Yaa + 2Yba + Ybb). The reciprocal
+DC link adds equal diagonal admittances and subtracts equal cross
+admittances, which cancel in that expression. In port-impedance form the
+ratio is (Zba − Zab) / (Zaa + Zbb − 2Zba). This computes the small cross
+terms directly, avoiding cancellation in the earlier voltage/current
+form near its numerical floor. The bench uses ngspice's KLU solver for
+the outer run. The regulator-loop ceiling, last-decade rule and limits
+are the same as in the 10 GHz records below.
+
+At 500 samples/decade, both review points regulate and retain two
+critical-phase crossings. Over 1–10 GHz the gain is non-increasing.
+At FF/Typ, 125 °C, 2.97 V, 0 mA, 0.33 µF and 0.5 Ω it falls 26.42 dB
+to −189.63 dB. At FS/Bcs, 125 °C, 2.97 V, 0 mA, 4.7 µF and zero ESR
+it falls 51.99 dB to −295.30 dB. Both results agree with the 50- and
+200-sample replays to 0.001 dB at the ceiling and 0.002° on phase margin.
+The closed-loop 49.95→50 mA kick settled at 1.799400 V at both maximum
+timesteps in the 80–100 µs window.
+
+## Archived split-mirror circuit at `a2bad21`
+
+The review at `9c7450a` identified two circuit defects in this earlier design.
 
 - **The grid was read only to 100 MHz on the regulator loop.** Read to 10 GHz,
   each nominal trace has one more critical-phase crossing. Margins still pass,
@@ -31,7 +67,7 @@ overshoot after release. It now takes both extremes over both edges
 (measurement version 4). The records below are version 3; the review checked
 both polarities on their 810 production transients and found at most 79.22 mV.
 
-## Production circuit
+### Earlier production results
 
 The gate-clamped two-stage amplifier uses AC-coupled feedback through a split
 NMOS mirror. The pass gate drives one auxiliary gate and VIN drives the
@@ -80,9 +116,9 @@ segments, together 0.0912 mm² of resistor stripes before bends and spacing;
 see the open findings above. Extracted parasitics and mismatch remain
 unverified.
 
-### Replay
+## Replay
 
-Use ngspice 47 and the SG13CMOS5L PDK at `f7bca326`. Build the four OSDI
+Use ngspice 47 with KLU and the SG13CMOS5L PDK at `f7bca326`. Build the four OSDI
 models using the [simulation setup](../README.md). From a clean checkout:
 
 ```bash
@@ -338,9 +374,8 @@ The nominal grid crosses five MOS corners, three resistor corners, −40/27/125 
 own deck. At 0 Ω the capacitor connects directly to ground. The two
 intermediate-load points appear separately from the 2,430 nominal grid points.
 
-The regulator loop uses Middlebrook double injection at FB, from 0.01 Hz to
-10 GHz at 50 samples per decade (100 MHz for records before the review at
-`9c7450a`). The reducer checks every crossing and applies
+The regulator loop runs from 0.01 Hz to 10 GHz at 50 samples per decade
+(100 MHz for records before the review at `9c7450a`). The reducer checks every crossing and applies
 the PM ≥ 45° and GM ≥ 10 dB limits and the non-increasing last-decade bound.
 The earlier inherited amplifier's local Miller loop uses double injection at the
 second-stage NMOS gate. The replacement's local loop is broken at the sense

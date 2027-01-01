@@ -11,9 +11,9 @@ ESR {0, 0.5 ohm} = 2,430 points of the committed netlist. Each ESR has its own
 deck so the zero-ESR capacitor connects directly to ground. Two benches run
 for each corner and ESR:
 
-  outer  the regulator loop broken at FB, by Middlebrook double injection (a
-         series voltage and a shunt current, two AC analyses), so the loading
-         at the break is accounted for: T = (Tv*Ti - 1) / (Tv + Ti + 2).
+  outer  the regulator loop broken at FB. Two AC current injections measure
+         the impedance matrix at the break and recover the loaded Middlebrook
+         return ratio without cancellation between terms near unity.
   inner  the local Miller loop broken at the second-stage NMOS gate, or the
          follower's load-sense loop for the experimental amplifier. The
          regulator loop remains closed at DC and open at AC.
@@ -59,6 +59,7 @@ N_FREQ = PER_DECADE * round(math.log10(F_HI / F_LO)) + 1
 # and the outer ceiling of stages that predate "outer_ceiling_hz".
 OUTER_F_HI = 1e10
 OUTER_AC = f"ac dec {PER_DECADE} {F_LO} {OUTER_F_HI:g}"
+OUTER_PORTS = "Ldc FB FBAMP 1e10\nIport1 0 FB dc 0 ac 1\nIport2 0 FBAMP dc 0 ac 0"
 AC_DAMPED_F_HI = 1e9
 SENSE_GATE = "XMsns S OUT VDD VDD "
 MILLER_GATE = re.compile(r"(?m)^XMn3 (OUT|N3D) G1 VSS VSS (?=sg13_hv_nmos\b)")
@@ -122,6 +123,22 @@ def double_injection(vsrc: str, isrc: str, before: str, after: str,
     ]
 
 
+def outer_return_ratio() -> list[str]:
+    # For port admittances Y, the loaded Middlebrook ratio is
+    # (Yab - Yba) / (Yaa + 2*Yba + Ybb). The reciprocal DC link changes
+    # Yaa and Ybb by +Ylink and Yab and Yba by -Ylink, so it cancels.
+    # Inverting Z algebraically also cancels the determinant. Measuring the
+    # cross terms directly avoids subtracting nearly equal unit ratios when
+    # deep stopband gain is much smaller than either double-injection ratio.
+    return [
+        "alter @iport1[acmag] = 1", "alter @iport2[acmag] = 0", OUTER_AC,
+        "let zaa = v(fb)", "let zba = v(fbamp)",
+        "alter @iport1[acmag] = 0", "alter @iport2[acmag] = 1", OUTER_AC,
+        "let zab = v(fb)", "let zbb = v(fbamp)",
+        "let lg = (ac1.zba-zab)/(ac1.zaa+zbb-2*ac1.zba)",
+    ]
+
+
 def corner_points(corner: tuple) -> list[tuple[float, float, float]]:
     grid = points()
     if corner in REVIEW_POINTS:
@@ -139,9 +156,7 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
     body = run.core_body(netlist).splitlines()
     at = body.index("Vbreak FB FBAMP 0 ac 1")
     if bench == "outer":
-        # Vsense carries the current into the amplifier input.
-        body[at] = "Vbreak FB FBAMP 0 ac 1\nVsense FBAMP FBG 0\nIinj 0 FBAMP dc 0 ac 0"
-        body = [line.replace("Xamp FBAMP ", "Xamp FBG ") for line in body]
+        body[at] = OUTER_PORTS
     else:
         if method in REPLICA_LOCAL_OP:
             # A closed, unexcited copy supplies the DC feedback voltage. The
@@ -168,8 +183,7 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
         if bench == "outer":
             control += ["let iq = -i(vin) - i(vload)",
                         f"echo OP {n} $&v(vout) $&v(fb) $&v(eaout) $&i(vload) $&iq"]
-            control += double_injection("vbreak", "iinj", "fb", "fbamp", "vbreak", "vsense",
-                                        ac=OUTER_AC)
+            control += outer_return_ratio()
         elif method in MATCHED_LOCAL_OP:
             control += ["let iq = -i(vin) - i(vload)",
                         f"echo OP {n} $&v(vout) $&v(fbamp) $&v(eaout) $&i(vload) $&iq"]
@@ -204,7 +218,7 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
         f'.lib "models/cornerMOShv.lib" mos_{mos}',
         f'.lib "models/cornerRES.lib" res_{res}',
         '.lib "models/cornerCAP.lib" cap_typ',
-        f".options temp={temp} tnom=27", tolerances,
+        f".options temp={temp} tnom=27", ".options klu" if bench == "outer" else "", tolerances,
         f'.include "{netlist.name}"',
         f"Vin VIN 0 dc {vin:.2f}", f"Vref VREF 0 dc {VREF} ac 0", "Ibias IBIAS 0 dc 2u",
         "Vload VOUT VLOAD 0", "Iload VLOAD 0 dc 0",
@@ -253,7 +267,7 @@ def stage(work: Path, cc: float, core: Path = run.NETLIST) -> Path:
     (work / "provenance.json").write_text(json.dumps(
         {"pdk_version": pdk.version, "cc_scale": cc, "netlist_sha256": hashlib.sha256(source).hexdigest(),
          "exact_esr": True, "inner_method": method,
-         "outer_ceiling_hz": OUTER_F_HI,
+         "outer_ceiling_hz": OUTER_F_HI, "outer_method": "middlebrook-impedance",
          "inner_ceiling_hz": AC_DAMPED_F_HI if method == "ac-damped-miller" else F_HI,
          "file_sha256": pdk.file_hashes()}, indent=1) + "\n")
     request = work / "request.json"

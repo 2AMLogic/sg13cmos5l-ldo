@@ -12,10 +12,11 @@ import row14
 def check(stage: Path) -> bool:
     corner = ("tt", "typ", 27, 3.30)
     uid = row14.deck_id("outer", corner, 0)
-    # The 0 V input break and current probes in the AC deck are transparent
-    # in transient analysis. Keep its models, loads, supplies and connections.
+    # Restore the direct feedback connection for transient analysis. The
+    # impedance probes connect the loop at DC only.
     source = (stage / f"{uid}.spice").read_text()
     circuit, control = source.split(".control\n")
+    circuit = circuit.replace(row14.OUTER_PORTS, "Vfb FB FBAMP 0")
     circuit = circuit.replace("Iload VLOAD 0 dc 0", "Iload VLOAD 0 dc 49.95m "
                               "pwl(0 49.95m 10u 49.95m 10.1u 50m 100u 50m)")
     circuit = circuit.replace("Cout VOUT 0 1u", "Cout VOUT 0 0.33u")

@@ -16,14 +16,20 @@ where they mention the divider.
 
 ## Loop compensation
 
-`Mac` shares the reference-side NMOS mirror leg. `Rhp1` ties its gate to the
-diode-connected device at DC. `Chp` and `Chp2` couple pass-gate motion into
-that leg during transients. The opposite mirror leg uses the same resistor,
-capacitor divider and device dimensions, with `Chp3` coupled to VIN for
-supply rejection. The Miller network still connects the second-stage output
-to its input, and `Cdiv` adds phase lead across the upper feedback resistor.
-The load-step, PSRR and stability measurements use the generated core
-netlist. [Row 14 simulation report](../sim/ldo-cmos5l-pvt-sweep/ROW14.md)
+The split NMOS mirror provides AC damping. `Mac` shares the reference-side
+mirror leg. `Chp` and `Chp2` couple pass-gate motion into that leg, and the
+matched divider on the other leg couples VIN for supply rejection. The
+long-channel HV NMOS devices `Mhp1` and `Mhp2` restore both gates to the diode
+node at DC. The diode-connected `Mrbd` and the small PMOS current mirror
+`Mrbp` bias them in weak inversion, using the diode node as their reference.
+This provides the required high incremental resistance in a small area.
+
+The Miller network still connects the second-stage output to its input.
+`Cdiv` adds phase lead across the upper feedback resistor. The poly resistor
+`Rin` is in series with the high-impedance amplifier input. It works with the
+input capacitance to attenuate the regulator's GHz feedthrough. The load
+step, PSRR and stability measurements use the generated core netlist.
+[Row 14 simulation report](../sim/ldo-cmos5l-pvt-sweep/ROW14.md)
 
 ## Pass-gate clamp
 

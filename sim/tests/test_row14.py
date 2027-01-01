@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -94,6 +95,33 @@ class Row14(unittest.TestCase):
             self.assertEqual(scored({0: dict(ops[0], vout=1.81)})["verdict"], "invalid")
             path.write_text("0 40 0 180\n" + (prefix + swept).split("\n", 1)[1])
             self.assertEqual(scored(ops)["inner_ok"], 0)
+
+    @unittest.skipUnless(shutil.which("ngspice"), "ngspice is needed for the AC deck")
+    def test_outer_ratio_resolves_gain_below_the_double_injection_noise_floor(self):
+        version = subprocess.check_output(["ngspice", "--version"], text=True)
+        if "KLU" not in version:
+            self.skipTest("ngspice with KLU is needed for the stopband regression")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            deck = work / "ports.spice"
+            # At very high frequency this drops below -300 dB. The resistor
+            # and capacitor on each port contribute to the loaded result.
+            admittance = 1e-3 + 1j * (2 * math.pi * 1e10 * 1e-12)
+            expected = 1e-17 / (2 * admittance)
+            deck.write_text("\n".join([
+                "* Analytic loaded loop with nonzero forward and reverse transfer",
+                ".options klu", "Ra FB 0 1k", "Rb FBAMP 0 1k", "Ca FB 0 1p", "Cb FBAMP 0 1p",
+                "Ga FB 0 FBAMP 0 2e-17", "Gb FBAMP 0 FB 0 1e-17",
+                "Ldc FB FBAMP 1e10", "Iport1 0 FB dc 0 ac 1", "Iport2 0 FBAMP dc 0 ac 0",
+                ".control", "set numdgt=12", *row14.outer_return_ratio(),
+                "wrdata loop.dat real(lg) imag(lg)", ".endc", ".end", "",
+            ]))
+            result = subprocess.run(["ngspice", "-b", deck.name], cwd=work,
+                                    capture_output=True, text=True, timeout=15)
+            path = work / "loop.dat"
+            self.assertTrue(path.is_file(), result.stdout + result.stderr)
+            _, real, _, imag = map(float, path.read_text().splitlines()[-1].split())
+            self.assertAlmostEqual(complex(real, imag) / expected, 1.0, places=8)
 
     def test_inner_loop_preserves_the_clamp_resistor_and_drain(self):
         for netlist, method in ((row14_side.CLAMPED_BASELINE, "clamped-miller"),
