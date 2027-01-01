@@ -4,6 +4,11 @@ Schematic-level simulation of the pass device `XMpass`. The campaign grades
 peak `abs(V(VIN) - V(EAOUT))` against the **3.3 V** rating in row 1. The
 regulating DC cases also verify the output window and the row 10 current limit.
 
+For row 11, [the shutdown record](records/20270101-142954-a4e0821.shutdown/README.md)
+reports settled VIN current on the same 135-point grid, separates pass-device
+and clamp-stack leakage and checks settling at the three highest currents.
+It includes the local run command for `shutdown.py`.
+
 ## The repair
 
 | Part | Where | What it does |
