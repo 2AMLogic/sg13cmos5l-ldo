@@ -13,6 +13,10 @@ Rows 14 and 15 are both open.
   [10 GHz nominal record](records/20270101-doctor38-mirror-10g.row14/20270101-doctor38-mirror-10g.row14.md)
   has **2,403 passes, 0 misses and 27 unresolved points**, all unresolved ones
   at 0 mA and 0.5 Ω. It keeps every crossing in its CSV, without trace files.
+  A [rerun with both loops' traces](records/20270101-doctor38-mirror-10g-traces.row14/20270101-doctor38-mirror-10g-traces.row14.md)
+  (batch job `klt-sim-3aef2a6a74e3`) produced a byte-identical CSV and
+  provenance. Its header reports the 10 GHz ceiling; the first record's header
+  says 100 MHz, although its data extend to 10 GHz.
   The records further down predate the change and their pass counts cover
   100 MHz only, including the 0.8× and 1.2× width sweeps.
 - **The damping resistors do not fit row 15 (< 0.1 mm²).** Rhp1 and Rhp2 each
