@@ -12,11 +12,11 @@ netlists, models and OSDI binaries. All bounds are those of DR-0002.
 At VIN = 3.63 V and EN = 0, the campaign requests one nominal solve and 500
 mismatch solves at each of 45 MOS/resistor/temperature corners. Each solve includes
 both references and grades the seven soft-start devices. 33/45 nominal
-corners produced static operating points. 3/45 mismatch groups produced all
-500 draws. Of 3,000 reference-specific mismatch results graded, 3,000 met the 3.3 V limit.
-The largest stress across all graded groups was 2.907220 V.
+corners produced static operating points. 17/45 mismatch groups produced all
+500 draws. Of 17,000 reference-specific mismatch results graded, 17,000 met the 3.3 V limit.
+The largest stress across all graded groups was 2.907660 V.
 12 mismatch groups failed static convergence.
-27 further mismatch groups had no completed receipt in this record.
+16 further mismatch groups had no completed receipt in this record.
 The full 45,000-draw claim remains open.
 
 The former bench allowed ngspice to accept a short transient as the operating
