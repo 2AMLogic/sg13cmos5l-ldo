@@ -59,7 +59,11 @@ def deck(unit, pdk, mm: bool) -> str:
     control = (SOLVER + "\n.control\nset num_threads=1\nset numdgt=7\n"
                + "".join(f"pre_osdi osdi/{p.name}\n" for p in pdk.osdi)
                + f"setseed {unit['seed']}\nlet n = 0\nwhile n < {DRAWS if mm else 1}\n"
-               + "  reset\n" + unsets + "  op\n" + lets
+               + "  reset\n" + unsets
+               # A transient operating-point fallback can end long before the disabled
+               # circuit settles. Keep Newton, gmin and source stepping for DC.
+               + "  optran 1 1 1 0 0 0\n  op\n" + lets
+               + f"  if $?p{len(NODES) - 1} = 0\n    quit 1\n  end\n"
                + f"  echo {int(mm)} {values} >> {'draws' if mm else 'nominal'}.txt\n"
                + "  destroy all\n  let const.n = const.n + 1\nend\n"
                + "option\n.endc\n.end\n")

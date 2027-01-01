@@ -115,6 +115,13 @@ class GateSettled(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "zero spread"):
             gate_settled.summarize(draws, "i", True, "draws.txt")
 
+    def test_settled_requires_a_static_solve_on_every_draw(self):
+        for mismatch in (False, True):
+            text = gate_settled.deck(gate_settled.units()[0], PDK, mm=mismatch)
+            loop = text[text.index("while n < "):text.index("  destroy all")]
+            self.assertLess(loop.index("  reset"), loop.index("  optran 1 1 1 0 0 0\n  op\n"))
+            self.assertLess(loop.index("    quit 1"), loop.index("  echo "))
+
     def test_solver_options_survive_reset(self):
         text = gate_settled.deck(gate_settled.units()[0], PDK, mm=True)
         self.assertLess(text.index(gate_settled.SOLVER), text.index(".control"))
@@ -127,7 +134,7 @@ class GateSettled(unittest.TestCase):
         self.assertIn('cornerMOShv.lib" mos_tt_mismatch', text)
         self.assertIn('cornerRES.lib" res_typ_mismatch', text)
         self.assertIn('bandgap_mm1.spice"', text)
-        self.assertNotIn("tran ", text)
+        self.assertNotRegex(text, r"(?im)^\s*\.?tran\s")
         self.assertNotIn("_mismatch", gate_settled.deck(units[0], PDK, mm=False))
 
     def test_values_map_onto_the_device_terminals(self):
