@@ -9,6 +9,9 @@ netlists, models and OSDI binaries. All bounds are those of DR-0002.
 
 ## Settled disabled gate stress
 
+The [completed mismatch campaign](../20270101-settled-clamp/README.md) supersedes
+the partial coverage below. It also records the 200 ms and 100 s holds on this core.
+
 At VIN = 3.63 V and EN = 0, the campaign requests one nominal solve and 500
 mismatch solves at each of 45 MOS/resistor/temperature corners. Each solve includes
 both references and grades the seven soft-start devices. 33/45 nominal

@@ -87,6 +87,10 @@ class SimulationReceipts(unittest.TestCase):
         return directory, receipt
 
     def test_settled_rejects_results_from_superseded_core(self):
+        check = self.work / "cold-check"
+        check.mkdir()
+        for name in (*self.netlists, "models", "osdi", "provenance.json"):
+            (check / name).symlink_to(self.work / name)
         unit = gate_settled.units()[0]
         uid = unit["id"] + "-nom"
         text = gate_settled.deck(unit, self.pdk, False)

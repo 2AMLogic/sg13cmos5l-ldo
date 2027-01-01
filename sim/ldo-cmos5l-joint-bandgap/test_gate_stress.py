@@ -127,6 +127,38 @@ class GateSettled(unittest.TestCase):
         self.assertLess(text.index(gate_settled.SOLVER), text.index(".control"))
         self.assertNotIn("\noption reltol", text)
 
+    def test_cold_cross_check_changes_only_newton_voltage_tolerance(self):
+        for unit in gate_settled.units():
+            for mismatch in (False, True):
+                primary = gate_settled.deck(unit, PDK, mm=mismatch)
+                if unit["temp"] != -40:
+                    self.assertNotIn("vntol", primary)
+                    continue
+                check = gate_settled.deck(unit, PDK, mm=mismatch, cold_check=True)
+                tol = "1.5e-3" if unit["mos"] == "mos_ss" else "1e-3"
+                self.assertIn(gate_settled.SOLVER + f" vntol={tol}\n.control", primary)
+                self.assertEqual(primary.replace(f"vntol={tol}", "vntol=2e-3"), check)
+
+    def test_cold_cross_check_compares_each_seeded_draw(self):
+        nominal = [0.0] * len(gate_settled.NODES)
+        nominal[0] = 3.63
+        high = nominal.copy()
+        high[gate_settled.NODES.index("xj.xamp.tail")] = 0.02
+        with self.assertRaisesRegex(ValueError, r"draw 1: xj.xamp.tail differs"):
+            gate_settled.check_cold_draws([nominal, high], [high, nominal], "cold")
+        self.assertEqual(gate_settled.check_cold_draws([nominal, high], [nominal, high], "cold"), 0)
+        with self.assertRaises(ValueError):
+            gate_settled.check_cold_draws([nominal, high], [nominal], "cold")
+
+    def test_cold_cross_check_rejects_a_limit_crossing_inside_voltage_tolerance(self):
+        primary = [0.0] * len(gate_settled.NODES)
+        index = gate_settled.NODES.index("xj.xamp.ssen")
+        primary[index] = gate_stress.LIMIT
+        check = primary.copy()
+        check[index] += gate_settled.COLD_NODE_AGREEMENT / 2
+        with self.assertRaisesRegex(ValueError, r"changes verdict"):
+            gate_settled.check_cold_draws([primary], [check], "cold")
+
     def test_every_corner_draws_with_mismatch_sections(self):
         units = gate_settled.units()
         self.assertEqual(len({u["seed"] for u in units}), 45)

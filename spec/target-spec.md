@@ -70,7 +70,7 @@ section. No stretch value is ratified, and no stretch value is a pass gate.
 
 | # | Evidence held (schematic simulations unless stated) | Missing before the row can be ratified or met |
 |---|---|---|
-| 1 | Inherited core: pass-gate V_SG up to 3.628 V in startup, and the disable device sees V_IN (3.63 V) with EN = 0 [G2-SU]. [L] uses the core netlist, in which by inspection every MOSFET is HV, the shortest PMOS gate is 0.5 µm and the shortest NMOS gate 1 µm; gate stress was not measured | An automated netlist check of device class and both gate lengths, and a bench that records the worst gate stress of every HV device in every listed state at 3.63 V and shows ≤ 3.3 V. The published rating is stated at 27 °C only, so reliability evidence is also needed for −40 and 125 °C; a higher limit needs foundry data adopted by a new record |
+| 1 | Inherited core: pass-gate V_SG up to 3.628 V in startup, and the disable device sees V_IN (3.63 V) with EN = 0 [G2-SU]. [L] uses the core netlist, in which by inspection every MOSFET is HV, the shortest PMOS gate is 0.5 µm and the shortest NMOS gate 1 µm; gate stress was not measured. On the integrated circuit, the seven soft-start devices remain within 3.3 V in the settled disabled mismatch campaign and the measured transient sweeps [M]. The enabled line rise is limiting at 3.05384 V [S] | An automated netlist check of device class and both gate lengths, and a bench that records the worst gate stress of every HV device in every listed state at 3.63 V and shows ≤ 3.3 V. The published rating is stated at 27 °C only, so reliability evidence is also needed for −40 and 125 °C; a higher limit needs foundry data adopted by a new record |
 | 2a | [C] 1.80003–1.80053 V over 405 DC points (45 corners, three supplies and loads of 0, 1 and 50 mA). At 3.30 V, 27 °C and no load, 0 of 2,000 ideal-reference `jointrt` draws miss ±2 % [J]. On the integrated circuit [S], all 405 ideal-reference DC points fall within 1.79981–1.80033 V. | Statistical coverage of the load and supply range, with the model limits in [J] accounted for |
 | 2b | [J] 1.7821–1.7979 V over the same 405 DC points. With untrimmed reference spread, 1,210 of 2,000 draws miss the row 2a window at 3.30 V, 27 °C, no load. See DR-0002 for the simulated output distribution | A delivered tolerance set by decision record and a joint Monte Carlo covering the missing bipolar mismatch contribution. Claiming ±2 % would also require a characterized trim |
 | 3 | 1.19696 V nominal; 1.18874–1.20039 V over corners [BG] | None for the interface value. Accuracy is rows 2a and 2b |
@@ -89,6 +89,7 @@ section. No stretch value is ratified, and no stretch value is a pass gate.
 | 16 | none | Layout, DRC, LVS and extraction of this block |
 
 [S]: ../sim/ldo-cmos5l-joint-bandgap/records/20270101-clamp-soft-start/README.md
+[M]: ../sim/ldo-cmos5l-joint-bandgap/records/20270101-settled-clamp/README.md
 
 ## Sources
 

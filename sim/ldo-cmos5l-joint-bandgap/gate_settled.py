@@ -1,6 +1,6 @@
 """Settled disabled state at VIN = 3.63 V with transistor and resistor mismatch.
 
-    gate_settled.py stage  <work>           # 45 decks and the klt request
+    gate_settled.py stage  <work>           # main and cold-check KLT requests
     gate_settled.py reduce <work> <record>  # <work>/results -> record/gate_settled.csv
 
 Each draw is a DC operating point with EN low, which is the limit of a disabled hold
@@ -24,6 +24,10 @@ SEED = 20261231
 #: A netlist card, because `reset` restores the defaults of a `.control` `option`.
 #: abstol below 1e-15 made some mismatch solves fail.
 SOLVER = ".options reltol=1e-5 abstol=1e-15 gmin=1e-18 itl1=500"
+# The disabled pass-clamp junctions CL1/CL2 are near VIN and have very
+# little conductance at -40 C. Check the effect of their Newton voltage
+# tolerance on every recorded terminal of the unchanged circuit.
+COLD_NODE_AGREEMENT = 1e-3  # V, between independently converged static solves
 NODES = ("vin", "ibi", "vrefi", "xi.xamp.ssr", "xi.xamp.ssx", "xi.xamp.ssc", "xi.xamp.ssen", "xi.xamp.tail",
          "xi.xamp.n1", "ibj", "vrefj", "xj.xamp.ssr", "xj.xamp.ssx", "xj.xamp.ssc", "xj.xamp.ssen",
          "xj.xamp.tail", "xj.xamp.n1")
@@ -47,16 +51,21 @@ def units() -> list[dict]:
             for k, u in enumerate(corners)]
 
 
-def deck(unit, pdk, mm: bool) -> str:
+def deck(unit, pdk, mm: bool, *, cold_check: bool = False) -> str:
     """One deck with mismatch off (the reference row) or on (the draws)."""
     text = run.render({**unit, "bench": "startup", "mm": 1}, pdk)
-    if mm:
-        unit = {**unit, "mos": f"{unit['mos']}_mismatch", "res": f"{unit['res']}_mismatch"}
+    section_suffix = "_mismatch" if mm else ""
     lets = "".join(f"  let p{i} = v({n})\n  set p{i} = $&p{i}\n" for i, n in enumerate(NODES))
     # A failed solve must not leave the previous draw's values behind.
     unsets = "".join(f"  unset p{i}\n" for i in range(len(NODES)))
     values = " ".join(f"$p{i}" for i in range(len(NODES)))
-    control = (SOLVER + "\n.control\nset num_threads=1\nset numdgt=7\n"
+    solver = SOLVER
+    if unit["temp"] == -40:
+        primary_vntol = "1.5e-3" if unit["mos"] == "mos_ss" else "1e-3"
+        solver += " vntol=" + ("2e-3" if cold_check else primary_vntol)
+    elif cold_check:
+        raise ValueError("the voltage-tolerance cross-check is for -40 C")
+    control = (solver + "\n.control\nset num_threads=1\nset numdgt=7\n"
                + "".join(f"pre_osdi osdi/{p.name}\n" for p in pdk.osdi)
                + f"setseed {unit['seed']}\nlet n = 0\nwhile n < {DRAWS if mm else 1}\n"
                + "  reset\n" + unsets
@@ -68,8 +77,8 @@ def deck(unit, pdk, mm: bool) -> str:
                + "  destroy all\n  let const.n = const.n + 1\nend\n"
                + "option\n.endc\n.end\n")
     head, n = re.subn(r"(?ms)^\* Order.*\Z", lambda _: SOURCES + control, text)
-    swaps = ((r'^(\.lib "models/cornerMOShv\.lib") \S+$', rf"\1 {unit['mos']}"),
-             (r'^(\.lib "models/cornerRES\.lib") \S+$', rf"\1 {unit['res']}"))
+    swaps = ((r'^(\.lib "models/cornerMOShv\.lib") \S+$', rf"\1 {unit['mos']}{section_suffix}"),
+             (r'^(\.lib "models/cornerRES\.lib") \S+$', rf"\1 {unit['res']}{section_suffix}"))
     for pattern, repl in swaps:
         head, m = re.subn(pattern, repl, head, flags=re.M)
         n += m
@@ -82,7 +91,7 @@ def deck(unit, pdk, mm: bool) -> str:
     return head
 
 
-def stage(work: Path) -> None:
+def stage_request(work: Path, *, cold_check: bool) -> None:
     run.stage(work, first_start=True)
     pdk = run.pdk_mod.find_pdk(run.SIM)
     path = work / "startup0.request.json"
@@ -90,13 +99,22 @@ def stage(work: Path) -> None:
     inputs = request["decks"][0]["inputs"]
     request["decks"] = []
     for unit in units():
+        if cold_check and unit["temp"] != -40:
+            continue
         for mm in (False, True):
             uid = f"{unit['id']}-{'mm' if mm else 'nom'}"
-            (work / f"{uid}.spice").write_text(deck(unit, pdk, mm))
+            (work / f"{uid}.spice").write_text(deck(unit, pdk, mm, cold_check=cold_check))
             request["decks"].append({"id": uid, "deck": f"{uid}.spice", "inputs": inputs,
                                      "timeout_s": 900,
                                      "outputs": ["draws.txt" if mm else "nominal.txt"]})
     path.write_text(json.dumps(request, indent=1) + "\n")
+
+
+def stage(work: Path) -> None:
+    stage_request(work, cold_check=False)
+    check = work / "cold-check"
+    check.mkdir()
+    stage_request(check, cold_check=True)
 
 
 def stresses(values: list[float], core: str) -> dict[str, float]:
@@ -136,25 +154,58 @@ def summarize(draws, core, mismatch, path):
             "verdict": "PASS" if passed == len(draws) else "FAIL"}, passed
 
 
+def verified_draws(inputs, unit, mm, *, cold_check=False):
+    uid = f"{unit['id']}-{'mm' if mm else 'nom'}"
+    output = "draws.txt" if mm else "nominal.txt"
+    result = inputs.verify(uid, output,
+                           {f"{uid}.spice": deck(unit, inputs.pdk, mm, cold_check=cold_check)},
+                           bandgap="bandgap_mm1.spice" if mm else "bandgap_wrapped.spice")
+    draws = read_draws(inputs.work / "results" / uid / output, DRAWS if mm else 1, data=result.data)
+    return result, draws
+
+
+def check_cold_draws(draws, check_draws, uid):
+    """Require the same seeded part to agree on every terminal and every device verdict."""
+    largest = 0.0
+    for index, (primary, check) in enumerate(zip(draws, check_draws, strict=True), 1):
+        for node, a, b in zip(NODES, primary, check, strict=True):
+            delta = abs(a - b)
+            if delta > COLD_NODE_AGREEMENT:
+                raise ValueError(f"{uid} draw {index}: {node} differs by {delta:g} V between DC solves")
+            largest = max(largest, delta)
+        for core in gate_stress.CORES:
+            measured, repeated = stresses(primary, core), stresses(check, core)
+            for dev, voltage in measured.items():
+                if (voltage <= gate_stress.LIMIT) != (repeated[dev] <= gate_stress.LIMIT):
+                    raise ValueError(f"{uid} draw {index}: {core} {dev} changes verdict between DC solves")
+    return largest
+
+
 def campaign(work: Path, record: Path) -> bool:
     inputs = receipts.CampaignInputs(work)
+    check_inputs = receipts.CampaignInputs(work / "cold-check")
+    if check_inputs.osdi != inputs.osdi:
+        raise ValueError("cold-check OSDI binaries differ from the primary campaign")
     rows, passed, total = [], 0, 0
     for unit in units():
-        for suffix, name, count in (("nom", "nominal", 1), ("mm", "draws", DRAWS)):
-            uid = f"{unit['id']}-{suffix}"
-            mm = suffix == "mm"
-            result = inputs.verify(uid, f"{name}.txt", {f"{uid}.spice": deck(unit, inputs.pdk, mm)},
-                                   bandgap="bandgap_mm1.spice" if mm else "bandgap_wrapped.spice")
-            path = work / "results" / uid / f"{name}.txt"
-            draws = read_draws(path, count, data=result.data)
+        for mm in (False, True):
+            count = DRAWS if mm else 1
+            uid = f"{unit['id']}-{'mm' if mm else 'nom'}"
+            result, draws = verified_draws(inputs, unit, mm)
+            delta, check_deck, check_output = "", "", ""
+            if unit["temp"] == -40:
+                check, check_draws = verified_draws(check_inputs, unit, mm, cold_check=True)
+                delta = check_cold_draws(draws, check_draws, uid)
+                check_deck, check_output = check.deck_sha256, check.output_sha256
             for core, label in (("i", "ideal"), ("j", "bandgap")):
-                summary, n_pass = summarize(draws, core, mm, path)
+                summary, n_pass = summarize(draws, core, mm, uid)
                 if mm:
                     total += count
                     passed += n_pass
                 rows.append({"case": unit["id"], "reference": label, "mismatch": mm,
                              "draws": count, **summary, "deck_sha256": result.deck_sha256,
-                             "output_sha256": result.output_sha256})
+                             "output_sha256": result.output_sha256, "check_deck_sha256": check_deck,
+                             "check_output_sha256": check_output, "max_node_delta_V": delta})
     record.mkdir(parents=True, exist_ok=True)
     reduce.write_csv(record / "gate_settled.csv", rows, digits=6)
     for dev in gate_stress.DEVICES:

@@ -28,7 +28,9 @@ With the amplifier soft start and the pass-gate clamp from #31, all 90
 ideal-reference first starts pass at 3.30 V, no load, 1 µF and zero ESR.
 Worst peak is 1.8074925 V, and latest settling is 58.58 µs. The
 [integrated-circuit record](records/20270101-clamp-soft-start/README.md)
-includes the DC, loop-gain, PSRR, load-step and gate-stress results.
+includes the DC, loop-gain, PSRR and load-step grids. The [settled mismatch
+and transient stress record](records/20270101-settled-clamp/README.md) covers
+the seven soft-start devices on the same circuit.
 The [earlier line-step record](records/20261231-line-step/README.md) used
 the core before the pass-gate clamp.
 
@@ -73,8 +75,25 @@ as above, then run `gate_stress.py reduce <work> <record> [mode]`.
 | `--long` | Hold disabled for 100 s at cold and room temperatures |
 | `--refoff` | Switch off the reference supplies before or during disable |
 
-For settled disabled operating points with mismatch use
-`gate_settled.py stage <work>` and `gate_settled.py reduce <work> <record>`.
+For settled disabled operating points, stage both KLT requests with
+`gate_settled.py stage <work>`. Run each into its own results directory, then
+grade with `gate_settled.py reduce <work> <record>`.
+
+```bash
+for campaign in "$work" "$work/cold-check"; do
+  mkdir -p "$campaign/results"
+  klt sim "$campaign/startup0.request.json" --backend local-parallel --max-workers 6 \
+    -o "$campaign/results" --format json > "$campaign/report.json"
+done
+```
+
+At −40 °C, each nominal point and each mismatch draw gets two static solves
+with identical seeds. The primary Newton voltage tolerance is 1 mV (1.5 mV at
+the slow/slow MOS corner). The second solve uses 2 mV. The reducer
+requires agreement within 1 mV on every recorded voltage and the same 3.3 V
+verdict for every device in both cores. All temperatures use `gmin=1e-18`,
+`abstol=1e-15`, `reltol=1e-5` and disable transient operating-point fallback.
+
 Both reducers require each KLT `results/<case>/unit.json`, its output, and the
 original staged inputs. Keep the whole work directory until reduction. A
 single-case solver retry can replace the failed unit in a batch result. For
