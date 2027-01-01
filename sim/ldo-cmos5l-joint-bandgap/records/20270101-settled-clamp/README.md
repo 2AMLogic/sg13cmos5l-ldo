@@ -83,6 +83,36 @@ all 3,109 clamp-only passes. Fifteen previously unresolved cases passed,
 3,998 failures persisted and 168 cases remained unresolved.
 [Integrated and clamp-only grids](../20270101-clamp-soft-start/README.md#matched-return-ratio)
 
+### Effect of the amplifier soft start
+
+The matched control is the pass-gate-clamp core on `main` at
+`0f6e557bbdd2f225866564d5762d5a4b69cec518`. The 675 joint-bench decks use
+the same stimuli, models, references and ngspice version. On the 405 DC
+points, adding the soft start lowered VOUT by at most 0.12 mV for either
+reference. Regulator current rose by at most 0.10 µA at the reported precision.
+
+At 1 kHz the largest absolute PSRR shift was 0.0016 dB with the ideal reference and 0.0017 dB with the bandgap. Limit verdicts changed at 0 and 0 points respectively.
+At 100 kHz the largest absolute PSRR shift was 0.0046 dB with the ideal reference and 0.0069 dB with the bandgap. Limit verdicts changed at 0 and 0 points respectively.
+
+Each load-step comparison below has 270 matched points. A recovery miss includes
+failure to settle within the simulated hold.
+
+| Reference | Edge | Peak pass → fail | Peak fail → pass | Recovery pass → fail | Recovery fail → pass |
+|---|---|---:|---:|---:|---:|
+| Ideal | Rising | 0 | 0 | 0 | 0 |
+| Ideal | Falling | 0 | 0 | 1 | 1 |
+| Bandgap | Rising | 0 | 0 | 0 | 0 |
+| Bandgap | Falling | 0 | 1 | 3 | 3 |
+
+All four new falling-edge recovery misses occurred at −40 °C, 0.33 µF and
+zero ESR. They were tt/typ, ff/wcs and ss/wcs with the bandgap, and sf/wcs
+with the ideal reference. At ff/wcs the measured bandgap recovery moved
+from 3.62 to 31.56 µs. Four other falling-edge cases moved inside the 20 µs
+limit. Row 8 remains open.
+
+[Clamp-only DC](clamp-only-dc.csv) · [PSRR](clamp-only-psrr.csv) ·
+[Load steps](clamp-only-loadstep.csv) · [Control decks, receipts, logs and load-step waveforms](clamp-only-raw.tar.zst)
+
 ## Reproduction
 
 Follow the [joint-bench setup and commands](../../README.md#first-start-replay-for-issue-30).
@@ -96,3 +126,10 @@ and output bytes against the receipts. The archive includes the successful
 room and hot receipts from the earlier campaign wherever the deck and
 inputs matched exactly. Regrade each transient archive in its own staged
 work directory using the corresponding mode of `gate_stress.py reduce`.
+
+
+To repeat the matched control, use the integrated joint-bench staging inputs,
+extract the control archive into a separate directory with those model files,
+OSDI binaries and `bandgap_wrapped.spice`, then run KLT on `matched.json`.
+The archive supplies the clamp-only core and the exact decks. Use the joint
+reducer's `dc_rows`, `psrr_rows` and `loadstep_rows` on each successful case.
