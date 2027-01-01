@@ -73,10 +73,11 @@ the full operating window. [Line-rise results](../20270101-clamp-soft-start/gate
 
 On the integrated circuit, all 405 DC points met the regulation window with
 both references. Regulator-only PSRR met both limits throughout the matched
-grid. The bandgap-fed grid missed 50 dB at 1 kHz at 16 points. All 270 load-step
-cases met the 150 mV peak limit for both references and both edges. The
-20 µs recovery limit was missed on 27 ideal and 28 bandgap rising edges,
-and on 3 ideal and 5 bandgap falling edges.
+grid. The bandgap-fed grid missed 50 dB at 1 kHz at 16 points. In the 270
+load-step cases at **100 ns maximum step and 250 µs release**, neither edge
+exceeded 150 mV with either reference. At that setting the 20 µs recovery
+limit was missed on 27 ideal and 28 bandgap rising edges, and on 3 ideal
+and 5 bandgap falling edges. Finer steps expose peak violations below.
 
 Across all 7,290 matched loop-gain points the integrated circuit retained
 all 3,109 clamp-only passes. Fifteen previously unresolved cases passed,
@@ -94,8 +95,10 @@ reference. Regulator current rose by at most 0.10 µA at the reported precision.
 At 1 kHz the largest absolute PSRR shift was 0.0016 dB with the ideal reference and 0.0017 dB with the bandgap. Limit verdicts changed at 0 and 0 points respectively.
 At 100 kHz the largest absolute PSRR shift was 0.0046 dB with the ideal reference and 0.0069 dB with the bandgap. Limit verdicts changed at 0 and 0 points respectively.
 
-Each load-step comparison below has 270 matched points. A recovery miss includes
-failure to settle within the simulated hold.
+Each load-step comparison below has 270 matched points at 100 ns with
+release at 250 µs. The arrows compare the clamp-only and integrated cores
+at that setting. A recovery miss includes failure to settle within the
+simulated hold.
 
 | Reference | Edge | Peak pass → fail | Peak fail → pass | Recovery pass → fail | Recovery fail → pass |
 |---|---|---:|---:|---:|---:|
@@ -104,11 +107,27 @@ failure to settle within the simulated hold.
 | Bandgap | Rising | 0 | 0 | 0 | 0 |
 | Bandgap | Falling | 0 | 1 | 3 | 3 |
 
-All four new falling-edge recovery misses occurred at −40 °C, 0.33 µF and
-zero ESR. They were tt/typ, ff/wcs and ss/wcs with the bandgap, and sf/wcs
-with the ideal reference. At ff/wcs the measured bandgap recovery moved
-from 3.62 to 31.56 µs. Four other falling-edge cases moved inside the 20 µs
-limit. Row 8 remains open.
+The four falling-edge recovery changes from pass to fail at 100 ns occurred
+at −40 °C, 0.33 µF and zero ESR. They were tt/typ, ff/wcs and ss/wcs with
+the bandgap, and sf/wcs with the ideal reference. Four other cases moved
+inside 20 µs. These counts depend on the phase of the high-load oscillation.
+At ff/wcs the bandgap recovery times were 3.62 and 31.56 µs at 100 ns.
+At 25 ns **both** cores missed, taking 25.29 and 29.66 µs respectively.
+At that step three of the four pairs missed on both cores and one passed
+on both. At the original release time, two ideal-reference regressions
+persisted at 12.5, 6.25 and 3.125 ns. At 3.125 ns recovery at fs/typ
+took 18.78 µs on the control and 21.53 µs with soft start. At ss/wcs
+the times were 17.53 and 22.03 µs.
+
+The [matched refinement record](../20270101-loadstep-refinement/README.md)
+shows a peak regression at the original 250 µs release. At ff/wcs with
+the ideal reference the integrated core exceeded 150 mV at 12.5, 6.25
+and 3.125 ns while the control stayed below 104 mV. At 6.25 ns delaying
+release by 1.44375 µs made **both** miss (165.77 and 153.95 mV).
+At sf/wcs with the bandgap and a 50 ns step the control reached 76.75 mV
+and the integrated core reached 157.17 mV. At 6.25 ns with a 251.03125 µs
+release they reached 169.52 and 162.19 mV respectively. Row 8 remains
+open for peak and recovery.
 
 [Clamp-only DC](clamp-only-dc.csv) · [PSRR](clamp-only-psrr.csv) ·
 [Load steps](clamp-only-loadstep.csv) · [Control decks, receipts, logs and load-step waveforms](clamp-only-raw.tar.zst)

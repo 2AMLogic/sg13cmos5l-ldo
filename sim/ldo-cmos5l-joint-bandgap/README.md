@@ -10,6 +10,7 @@ reference (issue #6). Every figure is **simulated**, at schematic level.
 | `reduce.py` | Raw outputs to `records/` |
 | `testbench/` | Bench templates (`head.spice.tmpl` is shared) |
 | `first_start.py`, `gate_stress.py` | Startup grading; 3.63 V gate stress of the soft-start devices |
+| `loadstep_refine.py` | Matched timestep and release-time sweep of the limiting load steps |
 | `trim_study.py` | Ideal trim applied to the Monte Carlo parts |
 | `records/` | Append-only results |
 
@@ -28,7 +29,9 @@ With the amplifier soft start and the pass-gate clamp from #31, all 90
 ideal-reference first starts pass at 3.30 V, no load, 1 µF and zero ESR.
 Worst peak is 1.8074925 V, and latest settling is 58.58 µs. The
 [integrated-circuit record](records/20270101-clamp-soft-start/README.md)
-includes the DC, loop-gain, PSRR and load-step grids. The [settled mismatch
+includes the DC, loop-gain, PSRR and load-step grids. The 100 ns load-step
+grid missed peak violations revealed by the [timestep and release-time sweep](records/20270101-loadstep-refinement/README.md).
+The [settled mismatch
 and transient stress record](records/20270101-settled-clamp/README.md) covers
 the seven soft-start devices on the same circuit.
 The [earlier line-step record](records/20261231-line-step/README.md) used

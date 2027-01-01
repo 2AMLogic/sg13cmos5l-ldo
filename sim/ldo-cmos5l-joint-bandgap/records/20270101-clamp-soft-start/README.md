@@ -70,14 +70,27 @@ Fifteen previously unresolved points pass on the integrated circuit.
 ## Load step and startup
 
 At VIN = 3.30 V, the 270 cases step between 1 and 50 mA with 1 µs edges,
-three output capacitances and two ESRs. All peaks meet 150 mV.
-Recovery is graded against 20 µs, including failures to recover within
-the 200 µs hold. [Per-case load steps](loadstep.csv)
+three output capacitances and two ESRs. The table reports the **100 ns**
+transient step and maximum step, with the load released at **250 µs**.
+At those settings no peak exceeded 150 mV. Recovery misses include
+traces still outside the band at the end of the 200 µs hold.
+[Per-case load steps](loadstep.csv)
 
 | Reference | Rising peak (mV) | Rising recovery misses | Falling peak (mV) | Falling recovery misses |
 |---|---:|---:|---:|---:|
 | Ideal | 119.39 | 27 | 144.76 | 3 |
 | Bandgap | 129.59 | 28 | 148.77 | 5 |
+
+**Row 8 misses both limits.** At −40 °C, 0.33 µF and zero ESR, VOUT was
+oscillating at 50 mA before release. At sf/wcs the bandgap-fed falling peak
+rose from 148.77 to **157.17 mV** when the step was halved to 50 ns.
+At ff/wcs the ideal-reference falling peak was **153.34 mV** at 12.5 ns.
+Changing the release time also changes the pre-edge voltage from which
+the peak is measured. At 6.25 ns, delaying the sf/wcs release by
+1.03125 µs raised the integrated bandgap-fed peak from 121.01 to
+**162.19 mV**. The control also missed at **169.52 mV**.
+The [matched timestep and release checks](../20270101-loadstep-refinement/README.md)
+compare these misses with the clamp-only control.
 
 All 90 ideal-reference first starts pass at 3.30 V, no load, 1 µF and zero ESR.
 The highest peak was 1.8074925 V and the longest settling time was 58.5757 µs.
