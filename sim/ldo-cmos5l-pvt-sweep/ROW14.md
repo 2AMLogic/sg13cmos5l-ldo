@@ -37,6 +37,24 @@ it falls 51.99 dB to −295.30 dB. Both results agree with the 50- and
 The closed-loop 49.95→50 mA kick settled at 1.799400 V at both maximum
 timesteps in the 80–100 µs window.
 
+### Verification
+
+| Capacitor widths | Nominal points | Pass | Miss | Unresolved | Invalid | Worst PM | Worst GM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [Nominal](records/20270101-doctor38-compact-mirror.row14/20270101-doctor38-compact-mirror.row14.md) | 2430 | 2430 | 0 | 0 | 0 | 48.66° | 16.27 dB |
+| [0.8× screen](records/20270101-doctor38-compact-mirror-cc080-screen.row14/20270101-doctor38-compact-mirror-cc080-screen.row14.md) | 198 | 198 | 0 | 0 | 0 | 48.56° | 17.01 dB |
+| [1.2× screen](records/20270101-doctor38-compact-mirror-cc120-screen.row14/20270101-doctor38-compact-mirror-cc120-screen.row14.md) | 198 | 198 | 0 | 0 | 0 | 48.42° | 15.72 dB |
+
+The nominal record retains both loops' traces and per-point operating points
+and crossings. The simulated source differs from the generated export by a
+trailing blank line. Both digests are in the record provenance.
+
+The width screens each use 11 selected PVT/supply corners spanning all
+five MOS corners and both review points, with all 18 load, capacitance
+and ESR combinations per corner. The full-grid width sweeps are pending.
+
+The [side screen](records/20270101-doctor38-compact-mirror-partial.row14-side/20270101-doctor38-compact-mirror-partial.row14-side.md) compares both designs over 114 completed corners. Rows 7–11 had zero failures in that screen.
+
 ## Archived split-mirror circuit at `a2bad21`
 
 The review at `9c7450a` identified two circuit defects in this earlier design.
