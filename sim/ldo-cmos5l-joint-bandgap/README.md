@@ -24,11 +24,13 @@ python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 
 ## First-start replay for issue #30
 
-With the 4 × 4 µm VIN-to-SSX capacitor, all 90 ideal-reference, supply-first,
-no-load cases pass at 3.30 V, 1 µF and zero ESR. The highest peak is 1.80750 V
-and the longest settling time is 58.64 µs. The
-[line-step record](records/20261231-line-step/README.md) gives the gate-stress
-results for this circuit and identifies the sweeps that remain open.
+With the amplifier soft start and the pass-gate clamp from #31, all 90
+ideal-reference first starts pass at 3.30 V, no load, 1 µF and zero ESR.
+Worst peak is 1.8074925 V, and latest settling is 58.58 µs. The
+[integrated-circuit record](records/20270101-clamp-soft-start/README.md)
+includes the DC, loop-gain, PSRR, load-step and gate-stress results.
+The [earlier line-step record](records/20261231-line-step/README.md) used
+the core before the pass-gate clamp.
 
 From the repo root, install the pinned PDK and compiled models using the
 [simulation setup](../README.md#from-a-clean-checkout). The local deck runner
