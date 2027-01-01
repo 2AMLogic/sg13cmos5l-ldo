@@ -1,5 +1,6 @@
 """The row 14 grid (#27): complete axes, and no pass without complete evidence."""
 
+import io
 import json
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -287,6 +289,20 @@ class Row14(unittest.TestCase):
             self.assertEqual(row14.read_trace(path, ceiling=row14.OUTER_F_HI)[0], axis)
             with self.assertRaises(ValueError):
                 row14.read_trace(path)
+
+    def test_record_header_reports_the_staged_regulator_ceiling(self):
+        for ceiling in (row14.F_HI, row14.OUTER_F_HI):
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                (work / "records").mkdir()
+                (work / "provenance.json").write_text(json.dumps(
+                    {"exact_esr": True, "cc_scale": 1.0, "pdk_version": "x", "netlist_sha256": "x",
+                     "inner_method": "ac-damped-miller", "outer_ceiling_hz": ceiling,
+                     "inner_ceiling_hz": row14.AC_DAMPED_F_HI}))
+                with patch.object(row14, "HERE", work), redirect_stdout(io.StringIO()):
+                    row14.reduce(work, "header", traces=False)
+                note = (work / "records/header.row14/header.row14.md").read_text()
+                self.assertIn(f"0.01 Hz to {ceiling:g} Hz, 50 points per decade", note)
 
     def test_review_points_are_extra_and_have_exact_zero_esr(self):
         pdk = SimpleNamespace(osdi=[])

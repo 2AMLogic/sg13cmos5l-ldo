@@ -559,7 +559,7 @@ def reduce(work: Path, record: str, traces: bool = True) -> int:
         note = (f"# Row 14 grid, record {record}\n\nSimulated, schematic level. XCc width x "
                 f"{prov['cc_scale']}. PDK {prov['pdk_version']}, netlist sha256 "
                 f"`{prov['netlist_sha256']}`. PM >= 45 deg and GM >= 10 dB over every crossing, "
-                f"{F_LO:g} Hz to {F_HI:g} Hz, {PER_DECADE} points per decade. "
+                f"{F_LO:g} Hz to {outer_ceiling:g} Hz, {PER_DECADE} points per decade. "
                 f"Zero ESR is a direct connection. Local loop {prov['inner_method']} measured through "
                 f"{inner_ceiling:g} Hz.\n\n")
         Path(f"{base}.md").write_text(note + summarize(rows, outer_ceiling))
