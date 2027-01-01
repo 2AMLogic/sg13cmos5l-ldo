@@ -1,12 +1,41 @@
-"""Shared AC-bench parsers for tb_loopgain_cmos5l / tb_psrr_cmos5l wrdata.
-
-Extracted verbatim from the inline Python in run_sweep.sh (issue #64) so the
-legacy 45-point post-processing and dynamic_doe.py read AC data with ONE
-interpretation. Behaviour is unchanged.
-"""
+"""Shared AC trace decoding, two-injection return ratio, and loop-gain / PSRR metrics."""
 import math
 
 from dc_metrics import read_wrdata
+
+
+def check_axis(freqs: list[float], analysis: str, *, rel_tol: float = 1e-6) -> None:
+    """Require the complete frequency grid for an ``ac dec N fstart fstop`` sweep."""
+    analysis = analysis.removeprefix("ac ")
+    _, per_dec, start, stop = analysis.split()
+    lo, hi = (float(x.replace("meg", "e6").replace("g", "e9")) for x in (start, stop))
+    density = int(per_dec)
+    count = round(math.log10(hi / lo) * density) + 1
+    if len(freqs) != count or not all(
+            math.isclose(f, lo * 10 ** (k / density), rel_tol=rel_tol)
+            for k, f in enumerate(freqs)):
+        raise ValueError(f"sweep axis is not '{analysis}' ({len(freqs)} of {count} points)")
+
+
+def complex_sweep(rows: list[list[float]], name: str, analysis: str, *,
+                  rel_tol: float) -> tuple[list[float], list[list[complex]]]:
+    """Decode finite, width-checked wrdata rows of (f, real, f, imag) groups."""
+    freqs = [row[0] for row in rows]
+    check_axis(freqs, analysis, rel_tol=rel_tol)
+    if any(scale != row[0] for row in rows for scale in row[2::2]):
+        raise ValueError(f"{name}: columns are on different axes")
+    columns = [[complex(row[k], row[k + 2]) for row in rows]
+               for k in range(1, len(rows[0]), 4)]
+    return freqs, columns
+
+
+def two_injection(drv, gat, im, ix) -> tuple[list[complex], list[complex]]:
+    """(single-injection Tv, Middlebrook T). Current direction: ``im`` through
+    the voltage source from the driving side to the gate side, ``ix`` from
+    there into the gate; Ti = -im/ix."""
+    tv = [-d / g for d, g in zip(drv, gat)]
+    ti = [-a / b for a, b in zip(im, ix)]
+    return tv, [(v * i - 1) / (v + i + 2) for v, i in zip(tv, ti)]
 
 
 def unwrap_deg(phases):
@@ -24,8 +53,7 @@ def unwrap_deg(phases):
     return out
 
 
-def loopgain_metrics(path):
-    rows = read_wrdata(path, 4)
+def loopgain_metrics(rows):
     if not rows:
         return None
     freqs = [r[0] for r in rows]
@@ -83,8 +111,8 @@ def loopgain_metrics(path):
 # --------------------------------------------------------------------------- #
 # DR-0014 (proposed): row-10 margin classification
 # --------------------------------------------------------------------------- #
-# loopgain_metrics() above stays byte-for-byte what produced the committed
-# records (first 0 dB crossing, first -180 deg crossing). classify_margins()
+# loopgain_metrics() above uses the conventions of the committed records
+# (first 0 dB crossing, first -180 deg crossing). classify_margins()
 # below is the separate DR-0014 reading of the same trace: every crossing in
 # the sweep, an angular per-crossing margin, an explicit low-end and ceiling
 # premise, and a pass / fail / ambiguous verdict that is never a pass unless
@@ -305,18 +333,20 @@ def classify_margins_trace(freqs, dbs, phases, pm_bound=PM_BOUND_DEG,
     return out
 
 
-def classify_margins(path, **kw):
-    """classify_margins_trace() on a tb_loopgain_cmos5l wrdata file (4 columns:
-    f, dB, f, deg). None if the file is missing or has no usable rows."""
-    rows = read_wrdata(path, 4)
+def classify_margins_rows(rows, **kw):
+    """Classify parsed wrdata rows (frequency, dB, frequency, degrees)."""
     if not rows:
         return None
     return classify_margins_trace([r[0] for r in rows], [r[1] for r in rows],
                                   [r[3] for r in rows], **kw)
 
 
-def psrr_metrics(path):
-    rows = read_wrdata(path, 2)
+def classify_margins(path, **kw):
+    """Classify a loop-gain wrdata file. None if missing or without usable rows."""
+    return classify_margins_rows(read_wrdata(path, 4), **kw)
+
+
+def psrr_metrics(rows):
     if not rows:
         return None
     def nearest(freq_target):

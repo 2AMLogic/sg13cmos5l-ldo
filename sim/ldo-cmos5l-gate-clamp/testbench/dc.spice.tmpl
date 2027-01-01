@@ -1,0 +1,54 @@
+* DC states, unit @@ID@@: regulating at 0, 1 and 50 mA, disabled, output held short.
+* Five independent copies of the core. Rendered by ../campaign.py.
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" cap_typ
+.options temp=@@TEMP@@ tnom=27
+.include "@@NETLIST@@"
+
+Vref VREF 0 dc 1.2
+* regulating, no load
+Vin0 VIN0 0 dc @@VIN@@
+Ib0 IB0 0 dc 2u
+X0 VIN0 OUT0 0 VREF IB0 VIN0 ldo_core_cmos5l
+* regulating, 1 mA
+Vin1 VIN1 0 dc @@VIN@@
+Ib1 IB1 0 dc 2u
+Il1 OUT1 0 dc 1m
+X1 VIN1 OUT1 0 VREF IB1 VIN1 ldo_core_cmos5l
+* regulating, 50 mA
+Vin50 VIN50 0 dc @@VIN@@
+Ib50 IB50 0 dc 2u
+Il50 OUT50 0 dc 50m
+X50 VIN50 OUT50 0 VREF IB50 VIN50 ldo_core_cmos5l
+* disabled
+Vind VIND 0 dc @@VIN@@
+Ibd IBD 0 dc 2u
+Xd VIND OUTD 0 VREF IBD 0 ldo_core_cmos5l
+* enabled, output forced to ground
+Vins VINS 0 dc @@VIN@@
+Ibs IBS 0 dc 2u
+Vsh OUTS 0 dc 0
+Xs VINS OUTS 0 VREF IBS VINS ldo_core_cmos5l
+
+.nodeset v(out0)=1.8 v(out1)=1.8 v(out50)=1.8
+.control
+set num_threads=1
+set numdgt=17
+@@OSDI@@
+op
+let vsg_reg0 = abs(v(vin0) - v(x0.eaout))
+let vsg_reg1 = abs(v(vin1) - v(x1.eaout))
+let vsg_reg50 = abs(v(vin50) - v(x50.eaout))
+let vsg_dis = abs(v(vind) - v(xd.eaout))
+let vsg_short = abs(v(vins) - v(xs.eaout))
+let vout_reg0 = v(out0)
+let vout_reg1 = v(out1)
+let vout_reg50 = v(out50)
+let vout_dis = v(outd)
+let iq_reg0 = -i(vin0)
+let iq_reg50 = -i(vin50) - 0.05
+print vsg_reg0 vsg_reg1 vsg_reg50 vsg_dis vsg_short
+print vout_reg0 vout_reg1 vout_reg50 vout_dis iq_reg0 iq_reg50
+.endc
+.end

@@ -94,7 +94,8 @@ def found_units(work: Path, manifest: str, staged: dict[str, str], local: bool =
     for directory, data, members, digest in member_reports(work, manifest, staged, local):
         env = data.get("environment")
         if local:
-            jobs.add(f"{directory.name} (KLT {env.get('klt_version')}, ngspice {env.get('engine_version')}, "
+            runner = f"KLT {env['klt_version']}" if "klt_version" in env else "local runner"
+            jobs.add(f"{directory.name} ({runner}, ngspice {env.get('engine_version')}, "
                      f"report sha256 {digest})")
         remote = env.get("remote") if isinstance(env, dict) else None
         fleet = remote.get("fleet") if isinstance(remote, dict) else None
@@ -429,6 +430,15 @@ def rload_loop_row(unit: dict, stdout: Path) -> dict:
             "after_pulse_pp_v": peak_to_peak(90e-6, 110e-6)}
 
 
+def read_inner_complex(path: Path) -> tuple[list[float], list[list[complex]]]:
+    with path.open() as f:
+        rows = numeric_rows(f, tuple("abcdefgh"), path.name)
+    try:
+        return ac_metrics.complex_sweep(rows, path.name, run.INNER_AC, rel_tol=1e-7)
+    except ValueError as exc:
+        raise ValueError(f"{path.name}: expected the complete 1 Hz to 100 GHz frequency grid") from exc
+
+
 def inner_row(unit: dict, stdout: Path) -> dict:
     """The loop inside the amplifier: two-injection loop gain T, its margins at
     every crossing, and the Nyquist encirclements of -1.
@@ -440,22 +450,9 @@ def inner_row(unit: dict, stdout: Path) -> dict:
     vout = dc_values(stdout.read_text(errors="replace"), ("v(vout)",))["v(vout)"]
     if not startup_eval.BAND_LO <= vout <= startup_eval.BAND_HI:
         raise ValueError(f"out-of-band AC operating point ({vout:g} V)")
-    complex_pairs = {}
-    for name, columns in (("v.dat", ("drv", "gat")), ("i.dat", ("im", "ix"))):
-        with (stdout.parent / name).open() as f:
-            rows = numeric_rows(f, tuple("abcdefgh"), name)
-        # dec 20, 1 Hz to 100 GHz. A partial sweep can omit a crossing.
-        if len(rows) != 221 or any(
-                not math.isclose(r[0], 10 ** (i / 20), rel_tol=1e-7) or r[2::2] != [r[0]] * 3
-                for i, r in enumerate(rows)):
-            raise ValueError(f"{name}: expected the complete 1 Hz to 100 GHz frequency grid")
-        freqs = [r[0] for r in rows]
-        for k, column in enumerate(columns):
-            complex_pairs[column] = [complex(r[4 * k + 1], r[4 * k + 3]) for r in rows]
-    drv, gat, im, ix = (complex_pairs[k] for k in ("drv", "gat", "im", "ix"))
-    tv = [-d / g for d, g in zip(drv, gat)]
-    ti = [-a / b for a, b in zip(im, ix)]
-    t = [(v * i - 1) / (v + i + 2) for v, i in zip(tv, ti)]
+    _, (drv, gat) = read_inner_complex(stdout.parent / "v.dat")
+    freqs, (im, ix) = read_inner_complex(stdout.parent / "i.dat")
+    tv, t = ac_metrics.two_injection(drv, gat, im, ix)
     res = inner_margins(freqs, t)
     low = max(abs(b - a) / abs(a) for f, a, b in zip(freqs, tv, t) if f <= 1e3 and abs(a) > 0)
 

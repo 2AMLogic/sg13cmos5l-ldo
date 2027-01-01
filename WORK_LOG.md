@@ -10,6 +10,25 @@ Entries are grouped by date, newest first. Each entry references the merged PR o
 
 ## Entries
 
+### 2026-12-31
+
+- **PR #46**: Share two-injection reconstruction across simulation reducers
+- **PR #45**: Parse each PVT loop-gain and PSRR trace once
+- **PR #44**: fix: finalize simulation bundles after writing their records
+- **PR #43**: Remove the stale Testbench.include_path accessor
+- **PR #42**: refactor: pass the core key to the soft-start DC filename helper
+- **PR #36**: Row 1: clamp the pass-gate V_SG within 3.3 V
+- **PR #33**: fix: raise no-load supply rejection across regulator corners
+- **PR #7**: spec: target specification and partial ratification of the reference interface (#1)
+- **Issue #40** (closed): Share two-injection return-ratio reconstruction between simulation reducers
+- **Issue #35** (closed): Parse each PVT loop-gain and PSRR trace once
+- **Issue #41** (closed): Finalize a simulation bundle only after writing its record
+- **Issue #39** (closed): Remove the stale Testbench.include_path accessor
+- **Issue #23** (closed): Pass the core name directly to the soft-start DC filename helper
+- **Issue #31** (closed): Row 1: keep the pass-gate V_SG within 3.3 V (3.628 V measured)
+- **Issue #29** (closed): Row 9: raise PSRR at 1 kHz above 50 dB (45.7 dB measured)
+- **Issue #1** (closed): Take the draft target specification through EE and market review
+
 ### 2026-12-30
 
 - **PR #24**: Select a test-only soft start that survives quick re-enable

@@ -36,13 +36,13 @@ class TwoInjection(unittest.TestCase):
 class Candidates(unittest.TestCase):
     def test_unmodified_control_is_the_committed_netlist(self):
         self.assertEqual(z.candidate_netlist(z.candidates("screen1")["base"], 1.0, False),
-                         run.NETLIST.read_text())
+                         z.NETLIST.read_text())
 
     def test_edits_stay_in_the_copy(self):
-        before = run.NETLIST.read_bytes()
+        before = z.NETLIST.read_bytes()
         for spec in z.candidates("screen1").values():
             z.candidate_netlist(spec, 0.65, True)
-        self.assertEqual(run.NETLIST.read_bytes(), before)
+        self.assertEqual(z.NETLIST.read_bytes(), before)
 
     def test_inner_break_and_cc_scale(self):
         text = z.candidate_netlist(z.candidates("screen1")["dio-l8-r8"], 0.65, True)
@@ -65,9 +65,11 @@ class Evidence(unittest.TestCase):
     def test_partial_or_shifted_sweeps_are_rejected(self):
         full = [10 ** (k / 20) for k in range(201)]
         path = self.dir / "v.dat"
-        sweep(path, full, 4)
-        self.assertEqual(len(z.read_complex(path, 2)[0]), 201)
-        for freqs in (full[:3], full[:-1], [f * 2 for f in full], []):
+        for freqs in (full, [f * (1 + 0.9e-6) for f in full]):
+            sweep(path, freqs, 4)
+            self.assertEqual(z.read_complex(path, 2)[0], freqs)
+        for freqs in (full[:3], full[:-1], [f * 2 for f in full],
+                      [f * (1 + 1.1e-6) for f in full], []):
             sweep(path, freqs, 4)
             with self.assertRaises(ValueError):
                 z.read_complex(path, 2)

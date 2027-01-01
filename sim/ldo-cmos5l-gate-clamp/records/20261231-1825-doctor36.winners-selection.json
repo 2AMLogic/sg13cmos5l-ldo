@@ -1,0 +1,185 @@
+[
+ {
+  "mos": "ss",
+  "res": "bcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.05,
+  "cout": 4.7e-06,
+  "esr": 0.5,
+  "kind": "en",
+  "dt": 5e-07,
+  "cc": 0.8,
+  "id": "cc-cc80-en-ss-bcs--40c-363-i50-c4700-e500",
+  "prior_peaks_v": {
+   "startup": 3.1111244701030834,
+   "en_rise": 3.1114870323031347
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "ss",
+  "res": "wcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.05,
+  "cout": 3.3e-07,
+  "esr": 0.0,
+  "kind": "en",
+  "dt": 5e-07,
+  "cc": 1.0,
+  "id": "en-en-ss-wcs--40c-363-i50-c330-e0",
+  "prior_peaks_v": {
+   "en_fall": 2.684635383289429
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "ss",
+  "res": "bcs",
+  "temp": 125,
+  "vin": 3.3,
+  "load": 0.05,
+  "cout": 4.7e-06,
+  "esr": 0.0,
+  "kind": "en",
+  "dt": 5e-07,
+  "cc": 1.0,
+  "id": "en-en-ss-bcs-125c-330-i50-c4700-e0",
+  "prior_peaks_v": {
+   "disabled": 1.849915850860029e-05
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "ss",
+  "res": "bcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.05,
+  "cout": 1e-06,
+  "esr": 0.0,
+  "kind": "en",
+  "dt": 5e-07,
+  "cc": 1.0,
+  "id": "en-en-ss-bcs--40c-363-i50-c1000-e0",
+  "prior_peaks_v": {
+   "quick_reenable": 3.0975717188187635
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "ss",
+  "res": "bcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.0,
+  "cout": 4.7e-06,
+  "esr": 0.5,
+  "kind": "en",
+  "dt": 5e-07,
+  "cc": 1.0,
+  "id": "en-en-ss-bcs--40c-363-i0-c4700-e500",
+  "prior_peaks_v": {
+   "short_apply": 3.1127977491074152
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "ss",
+  "res": "bcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.0,
+  "cout": 4.7e-06,
+  "esr": 0.5,
+  "kind": "en",
+  "dt": 5e-07,
+  "cc": 1.2,
+  "id": "cc-cc120-en-ss-bcs--40c-363-i0-c4700-e500",
+  "prior_peaks_v": {
+   "short_held": 3.112747143454607
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "ss",
+  "res": "bcs",
+  "temp": -40,
+  "vin": 2.97,
+  "load": 0.001,
+  "cout": 4.7e-06,
+  "esr": 0.0,
+  "kind": "step",
+  "dt": 5e-07,
+  "cc": 1.0,
+  "id": "step-step-ss-bcs--40c-297-i1-c4700-e0",
+  "prior_peaks_v": {
+   "regulating": 0.806380729752274
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "ss",
+  "res": "wcs",
+  "temp": -40,
+  "vin": 3.63,
+  "load": 0.001,
+  "cout": 3.3e-07,
+  "esr": 0.0,
+  "kind": "step",
+  "dt": 5e-07,
+  "cc": 1.2,
+  "id": "cc-cc120-step-ss-wcs--40c-363-i1-c330-e0",
+  "prior_peaks_v": {
+   "step_up": 2.7083952048546722
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "fs",
+  "res": "wcs",
+  "temp": -40,
+  "vin": 3.3,
+  "load": 0.001,
+  "cout": 3.3e-07,
+  "esr": 0.0,
+  "kind": "step",
+  "dt": 5e-07,
+  "cc": 1.0,
+  "id": "step-step-fs-wcs--40c-330-i1-c330-e0",
+  "prior_peaks_v": {
+   "step_down": 2.534707291214577
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ },
+ {
+  "mos": "tt",
+  "res": "typ",
+  "temp": 27,
+  "vin": 3.63,
+  "load": 0.05,
+  "cout": 3.3e-07,
+  "esr": 0.0,
+  "kind": "base",
+  "cc": 1.0,
+  "core": "repaired",
+  "profile": "off5us",
+  "dt": 1e-06,
+  "id": "base-repaired-off5us-tt-typ-27c-363-i50-c330-e0",
+  "prior_peaks_v": {
+   "whole": 2.9408634722511
+  },
+  "netlist_sha256": "bf981c8912c7013a6346e969a24e43371d8d0265bb8b6441cca691e9794bb5d3",
+  "source": "20261231-1711.dc-en-step-cc-base.summary.md"
+ }
+]

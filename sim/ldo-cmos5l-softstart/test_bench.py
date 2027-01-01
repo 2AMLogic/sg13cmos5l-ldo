@@ -214,7 +214,7 @@ class Candidate2(unittest.TestCase):
         self.assertIn(".nodeset v(outc)=1.8 v(outs)=1.8", text)
         self.assertIn(f"v(xs.ssr)={d['vin']:.2f}", text)
         self.assertIn('.include "softstart2_renamed.spice"', text)
-        self.assertEqual(run.renamed(unit("dc")), "softstart_renamed.spice")
+        self.assertEqual(run.renamed("ss"), "softstart_renamed.spice")
 
     def test_candidate_2_trace_keeps_its_ramp_column(self):
         u = unit("seven2")
@@ -528,6 +528,23 @@ class InnerLoop(unittest.TestCase):
         self.assertEqual((low["verdict"], low["encirclements"]), ("stable", 0))
         self.assertEqual((high["verdict"], abs(high["encirclements"])), ("unstable", 2))
         self.assertEqual(reduce.inner_margins(freqs, [2 + 0j] * 221)["verdict"], "unresolved")
+
+    def test_inner_complex_columns_follow_the_deck_sweep(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(run, "INNER_AC", "ac dec 1 1 10"):
+            path = Path(tmp) / "i.dat"
+
+            def write(last, scale):
+                path.write_text(f"1 1 1 2 1 3 1 4\n{last} -1 {last} -2 {last} -3 {scale} -4\n")
+
+            near = 10 * (1 + 0.9e-7)
+            write(near, near)
+            self.assertEqual(reduce.read_inner_complex(path),
+                             ([1, near], [[1+2j, -1-2j], [3+4j, -3-4j]]))
+            far = 10 * (1 + 1.1e-7)
+            for last, scale in ((far, far), (near, 10)):
+                write(last, scale)
+                with self.assertRaisesRegex(ValueError, "i.dat: expected the complete"):
+                    reduce.read_inner_complex(path)
 
 
 class Staged(unittest.TestCase):

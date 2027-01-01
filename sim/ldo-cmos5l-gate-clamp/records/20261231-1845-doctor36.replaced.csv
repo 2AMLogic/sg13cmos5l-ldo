@@ -1,0 +1,8 @@
+id,stimulus,state,mos,res,temp_c,vin_v,load_a,cout_f,esr_ohm,cc_scale,peak_vsg_v,t_peak_s,vout_v,iq_a,verdict,voavg_before_enable,vomin_before_enable,vomax_before_enable,voavg_enabled,vomin_enabled,vomax_enabled,voavg_before_short,vomin_before_short,vomax_before_short,voavg_shorted,vomin_shorted,vomax_shorted,voavg_light,vomin_light,vomax_light,voavg_heavy,vomin_heavy,vomax_heavy,voavg_whole,vomin_whole,vomax_whole
+en-en-fs-wcs--40c-363-i50-c330-e0,en,startup,fs,wcs,-40,3.63,0.05,3.3e-07,0.0,1.0,2.936175063583596,5.227447272183027e-05,,,pass,1.83618e-13,0.0,1.89585e-13,1.84089,1.76723,1.90305,1.84086,1.76733,1.90106,0.00417266,0.00417266,0.00417266,,,,,,,,,
+en-en-fs-wcs--40c-363-i50-c330-e0,en,en_fall,fs,wcs,-40,3.63,0.05,3.3e-07,0.0,1.0,1.2098806271413864,0.0005999999999999998,,,pass,,,,,,,,,,,,,,,,,,,,,
+en-en-fs-wcs--40c-363-i50-c330-e0,en,disabled,fs,wcs,-40,3.63,0.05,3.3e-07,0.0,1.0,3.857155772557519e-07,0.0008500855895998863,,,pass,,,,,,,,,,,,,,,,,,,,,
+en-en-fs-wcs--40c-363-i50-c330-e0,en,en_rise,fs,wcs,-40,3.63,0.05,3.3e-07,0.0,1.0,2.936180293524443,0.0009025511763940917,,,pass,,,,,,,,,,,,,,,,,,,,,
+en-en-fs-wcs--40c-363-i50-c330-e0,en,quick_reenable,fs,wcs,-40,3.63,0.05,3.3e-07,0.0,1.0,2.935573737413951,0.0012067439160787518,,,pass,,,,,,,,,,,,,,,,,,,,,
+en-en-fs-wcs--40c-363-i50-c330-e0,en,short_apply,fs,wcs,-40,3.63,0.05,3.3e-07,0.0,1.0,2.952152813864865,0.001549954774852614,,,pass,,,,,,,,,,,,,,,,,,,,,
+en-en-fs-wcs--40c-363-i50-c330-e0,en,short_held,fs,wcs,-40,3.63,0.05,3.3e-07,0.0,1.0,2.952256874081954,0.0016514547748526275,,,pass,,,,,,,,,,,,,,,,,,,,,

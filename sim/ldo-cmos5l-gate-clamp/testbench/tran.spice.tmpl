@@ -1,0 +1,33 @@
+* @@TITLE@@, unit @@ID@@. Rendered by ../campaign.py.
+.lib "models/cornerMOShv.lib" @@MOS@@
+.lib "models/cornerRES.lib" @@RES@@
+.lib "models/cornerCAP.lib" cap_typ
+.options temp=@@TEMP@@ tnom=27@@TRTOL@@
+.include "@@NETLIST@@"
+
+Vin VIN 0 dc @@VIN@@
+Vref VREF 0 dc 1.2
+Ibias IBIAS 0 dc 2u
+Ven EN 0 @@EN@@
+@@LOAD@@
+Cout VOUT @@COUT_BOTTOM@@ @@COUT@@
+@@ESR_LINE@@
+@@SHORT@@
+@@IC@@
+Xtop VIN VOUT 0 VREF IBIAS EN ldo_core_cmos5l
+
+.control
+set num_threads=1
+set numdgt=17
+set wr_singlescale
+set wr_vecnames
+@@OSDI@@
+save time v(vin) v(en) v(vout) v(xtop.eaout)
+tran @@DT@@ @@TSTOP@@ 0 @@DT@@
+let vsg = abs(v(vin) - v(xtop.eaout))
+let tend = time[length(time) - 1]
+print tend
+@@MEAS@@
+@@WRDATA@@
+.endc
+.end

@@ -7,12 +7,12 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-30T23:45:35Z (snapshot; compare against live labels)_
+_Generated: 2027-01-01T02:19:41Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#7**: spec: target specification and partial ratification of the reference interface (#1) *(held: champion ratification hold)*
+- **#34**: fix: limit LDO first-start overshoot with an amplifier ramp *(held: champion merge-risk hold)*
 
 ## Very Important
 
@@ -24,7 +24,7 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-- **#1**: Take the draft target specification through EE and market review
+- **#28**: Row 8: bring load-transient peak under 150 mV and recovery under 20 us at every corner *(held)*
 
 ## Ready
 
@@ -42,7 +42,8 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#1**: Take the draft target specification through EE and market review
+- **#27**: Row 14: stabilise the loop at 0.33 uF / 0 ohm ESR (1,334 of 2,430 points miss margin)
+- **#30**: Row 13: meet start-up overshoot and 3 ms settling (90 of 90 runs miss)
 
 ## PRs Awaiting Review
 
@@ -54,17 +55,21 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides), and PRs marked `*(draft: not queued)*` are drafts the Champion queue skips.
 
-- **#7**: spec: target specification and partial ratification of the reference interface (#1) — closes #1 *(held: champion ratification hold)*
+- **#34**: fix: limit LDO first-start overshoot with an amplifier ramp — closes #30 *(held: champion merge-risk hold)*
 
 ## Proposed
 
 Issues carrying `loom:curated`.
 
-- **#1**: Take the draft target specification through EE and market review *(curated)*
+- **#27**: Row 14: stabilise the loop at 0.33 uF / 0 ohm ESR (1,334 of 2,430 points miss margin) *(curated)*
+- **#28**: Row 8: bring load-transient peak under 150 mV and recovery under 20 us at every corner *(curated)* *(held)*
+- **#30**: Row 13: meet start-up overshoot and 3 ms settling (90 of 90 runs miss) *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#23**: Pass the core name directly to the soft-start DC filename helper *(hermit)*
+- **#26**: Remove the unused _cross_down helper from the soft-start evaluator *(hermit)* *(held)*
+- **#37**: Share one model/OSDI staging function between the harness and the bench stagers *(hermit)* *(held)*
+- **#47**: Share SPICE deck placeholder expansion across the four campaign renderers *(hermit)*
 
 ## Epics
 
@@ -78,11 +83,11 @@ _None._
 | Very important | 0 |
 | Important | 1 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 1 |
+| In Progress (`loom:building`) | 2 |
+| Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 1 |
-| Curated | 1 |
-| Architect / Hermit proposals | 1 |
+| Curated | 3 |
+| Architect / Hermit proposals | 3 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->

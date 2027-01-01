@@ -345,12 +345,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"error: could not reserve an evidence bundle: {exc}", file=sys.stderr)
         return 1
     try:
-        # Freeze before any point launches: every deck includes this copy,
-        # and the bundle keeps the exact inputs beside the evidence.
+        # Freeze before any point launches: the bundle keeps the exact inputs
+        # beside the evidence (decks include a staged copy of the same bytes).
         if not _freeze_inputs(tb, bundle / FROZEN_DIRNAME):
             mark_incomplete(bundle, "could not freeze testbench inputs")
             return 1
-        rc = _simulate_and_record(
+        return _simulate_and_record(
             args, tb, pdk, points, workdir, bundle, started, git, ngspice, tc_summary,
             record_id=record_id, raw_evidence=raw_evidence,
         )
@@ -359,21 +359,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         # bundle has no finished record, and let the exception propagate.
         mark_incomplete(bundle, f"run aborted: {type(exc).__name__}: {exc}")
         raise
-    if rc is None:
-        mark_incomplete(bundle, "record could not be written (see stderr of that run)")
-        return 1
-    finalize_bundle(bundle)
-    return rc
 
 
 def _simulate_and_record(
     args, tb, pdk, points, workdir, log_dir, started, git, ngspice, tc_summary, record_id,
     raw_evidence=RAW_EVIDENCE_COMMITTED,
-) -> int | None:
-    """Run the grid and, for a recorded run (``record_id`` set), write its
-    snapshot and record. Returns the exit code, or ``None`` if a reserved
-    record could not be written. ``raw_evidence`` (report.load_raw_evidence)
-    decides whether the record may carry simulator output."""
+) -> int:
+    """Run the grid and return the CLI exit code. Finalize a recorded run's
+    bundle once its snapshot and record are written. ``raw_evidence``
+    (report.load_raw_evidence) decides whether the record may carry simulator output."""
     batch_info: dict = {}
     if default_backend(args.backend, len(points)) == "batch":
         try:
@@ -424,7 +418,9 @@ def _simulate_and_record(
         path = write_record(record, tb.experiment_dir)
     except RecordExists as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return None
+        mark_incomplete(log_dir, "record could not be written (see stderr of that run)")
+        return 1
+    finalize_bundle(log_dir)
     print(f"wrote {path}")
     print(f"raw logs and decks: {log_dir}")
     # The exit status is the record's verdict, so the two cannot disagree.

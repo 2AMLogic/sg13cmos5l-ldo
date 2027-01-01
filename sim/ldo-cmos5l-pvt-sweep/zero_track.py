@@ -32,6 +32,7 @@ sys.path.insert(0, str(HERE))
 
 import ac_metrics  # noqa: E402
 import run  # noqa: E402
+from ac_metrics import check_axis, two_injection  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import toolchain  # noqa: E402
 
@@ -50,6 +51,8 @@ LOW_FREQ_TOL = 0.01          # |T - Tv| / |Tv| at low frequency
 PSRR_BAR = 50.0              # PM / GM bars: ac_metrics (DR-0014)
 
 RZ_LINE = "XRz MZ G1 VSS rhigh w=1e-6 l=28.81e-6 m=1 b=39 mm_ok=1"
+#: The screen (DR-0003) ran on the core before the gate clamp of issue #31.
+NETLIST = Path(__file__).resolve().parents[1] / "ldo-cmos5l-softstart/fixtures/dr0011/ldo_core_cmos5l.spice"
 MN3_LINE = "XMn3 OUT G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1"
 
 # Load-current sense: a PMOS with the pass device's gate and source.
@@ -85,7 +88,7 @@ def candidates(screen: str) -> dict[str, dict]:
 
 
 def candidate_netlist(spec: dict, cc: float, inner: bool) -> str:
-    text = run.NETLIST.read_text()
+    text = NETLIST.read_text()
     if text.count(RZ_LINE) != 1 or text.count(MN3_LINE) != 1:
         raise SystemExit("core netlist changed: XRz / XMn3 line not found")
     rz, node = [], "MZ"
@@ -122,7 +125,7 @@ def complex_wrdata(name: str, vectors: dict[str, str]) -> list[str]:
 def render(spec: dict, point: str, cc: float, bench: str, netlist: str, pdk) -> tuple[str, list[str]]:
     mos, temp, res, load, cout, esr = POINTS[point]
     inner = bench == "inner"
-    body = run.core_body(run.NETLIST).splitlines()
+    body = run.core_body(NETLIST).splitlines()
     at = body.index("Vbreak FB FBAMP 0 ac 1")
     if inner:
         # Outer loop: closed at DC (inductor), amplifier input AC-grounded.
@@ -217,17 +220,6 @@ def submit(work: Path, wait: str = "600") -> int:
 # Reduction
 # --------------------------------------------------------------------------- #
 
-def check_axis(freqs: list[float], analysis: str) -> None:
-    """Raise unless ``freqs`` is the whole sweep of ``ac dec N fstart fstop``."""
-    _, _, per_dec, start, stop = ["ac", *analysis.split()]
-    lo, hi = (float(x.replace("meg", "e6").replace("g", "e9")) for x in (start, stop))
-    want = [lo * 10 ** (k / int(per_dec))
-            for k in range(round(math.log10(hi / lo) * int(per_dec)) + 1)]
-    if len(freqs) != len(want) or not all(
-            math.isclose(f, w, rel_tol=1e-6) for f, w in zip(freqs, want)):
-        raise ValueError(f"sweep axis is not '{analysis}' ({len(freqs)} of {len(want)} points)")
-
-
 def read_complex(path: Path, n: int) -> tuple[list[float], list[list[complex]]]:
     """wrdata of 2n real vectors: (scale, value) pairs -> f and n complex lists.
 
@@ -235,31 +227,18 @@ def read_complex(path: Path, n: int) -> tuple[list[float], list[list[complex]]]:
     rows = [[float(x) for x in line.split()] for line in path.read_text().splitlines()]
     if any(len(r) != 4 * n or not all(map(math.isfinite, r)) for r in rows):
         raise ValueError(f"{path.name}: short or non-finite row")
-    freqs = [r[0] for r in rows]
-    check_axis(freqs, run.LG_AC.removeprefix("ac "))
-    if any(r[k] != r[0] for r in rows for k in range(0, 4 * n, 2)):
-        raise ValueError(f"{path.name}: columns are on different axes")
-    return freqs, [[complex(r[4 * k + 1], r[4 * k + 3]) for r in rows] for k in range(n)]
+    return ac_metrics.complex_sweep(rows, path.name, run.LG_AC, rel_tol=1e-6)
 
 
 def psrr_1khz(path: Path) -> float | None:
     """PSRR at 1 kHz; None unless the whole PSRR sweep is there."""
     try:
         rows = ac_metrics.read_wrdata(path, 2)
-        check_axis([r[0] for r in rows], run.PSRR_AC.removeprefix("ac "))
+        check_axis([r[0] for r in rows], run.PSRR_AC)
     except (OSError, ValueError, IndexError):
         return None
     value = min(rows, key=lambda r: abs(math.log10(r[0]) - 3))[1]
     return value if math.isfinite(value) else None
-
-
-def two_injection(drv, gat, im, ix) -> tuple[list[complex], list[complex]]:
-    """(single-injection Tv, Middlebrook T). Current direction: ``im`` through
-    the voltage source from the driving side to the gate side, ``ix`` from
-    there into the gate; Ti = -im/ix."""
-    tv = [-d / g for d, g in zip(drv, gat)]
-    ti = [-a / b for a, b in zip(im, ix)]
-    return tv, [(v * i - 1) / (v + i + 2) for v, i in zip(tv, ti)]
 
 
 def margins(freqs, trace) -> dict:

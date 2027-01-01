@@ -301,6 +301,12 @@ v {xschem version=3.4.7 file_version=1.3
 *    from the enable alone, and the flattened core copies (loop-gain bench,
 *    LVS reference) only gain one pin on Xamp.
 *
+* CHANGED IN 2AMLogic/sg13cmos5l-ldo (issue #31): XMn3's drain reaches
+* OUT through Rclamp (rhigh w=1u l=7u, about 10.5 kOhm). It bounds the current
+* XMn3 can pull from OUT when the loop saturates, so the core's VIN-referred
+* clamp (Mcl1..3 in ldo_core_cmos5l) can hold the pass gate within 3.3 V of
+* VIN. "drain OUT" for Mn3 elsewhere in this header means through Rclamp.
+*
 * Current limiting is a separate design task.
 * DR-0001's carried-forward |Vsg| <= 3.3 V constraint binds whatever
 * current-limit loop this branch eventually grows, not this cell.
@@ -375,13 +381,18 @@ N 1120 1000 1170 1000 {}
 C {lab_pin.sym} 1170 1000 0 0 {name=l28 lab=VSS}
 C {sg13cmos5l_pr/sg13_hv_nmos.sym} 1400 1000 0 0 {name=Mn3 model=sg13_hv_nmos w=20u l=1u ng=1 m=1}
 N 1420 970 1420 910 {}
-C {lab_pin.sym} 1420 910 0 0 {name=l29 lab=OUT}
+C {lab_pin.sym} 1420 910 0 0 {name=l29 lab=N3D}
 N 1420 1030 1420 1090 {}
 C {lab_pin.sym} 1420 1090 0 0 {name=l30 lab=VSS}
 N 1380 1000 1340 1000 {}
 C {lab_pin.sym} 1340 1000 0 0 {name=l31 lab=G1}
 N 1420 1000 1470 1000 {}
 C {lab_pin.sym} 1470 1000 0 0 {name=l32 lab=VSS}
+C {sg13cmos5l_pr/rhigh.sym} 1550 850 0 0 {name=Rclamp model=rhigh body=VSS w=1e-6 l=7e-6 b=0 m=1}
+N 1550 820 1550 760 {}
+C {lab_pin.sym} 1550 760 0 0 {name=l49 lab=OUT}
+N 1550 880 1550 940 {}
+C {lab_pin.sym} 1550 940 0 0 {name=l50 lab=N3D}
 C {sg13cmos5l_pr/cap_cmomi.sym} 1700 600 0 0 {name=Cc model=cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1}
 N 1700 570 1700 510 {}
 C {lab_pin.sym} 1700 510 0 0 {name=l33 lab=OUT}
