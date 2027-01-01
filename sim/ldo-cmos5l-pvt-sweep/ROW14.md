@@ -53,7 +53,7 @@ The width screens each use 11 selected PVT/supply corners spanning all
 five MOS corners and both review points, with all 18 load, capacitance
 and ESR combinations per corner. The full-grid width sweeps are pending.
 
-The [side screen](records/20270101-doctor38-compact-mirror-partial.row14-side/20270101-doctor38-compact-mirror-partial.row14-side.md) compares both designs over 114 completed corners. Rows 7–11 had zero failures in that screen.
+The [side screen](records/20270101-doctor38-compact-mirror.row14-side/20270101-doctor38-compact-mirror.row14-side.md) compares both designs over all 135 corners.
 
 ## Archived split-mirror circuit at `a2bad21`
 
