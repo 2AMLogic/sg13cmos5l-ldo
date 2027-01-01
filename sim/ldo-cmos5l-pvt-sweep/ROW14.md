@@ -1,6 +1,36 @@
 # Row 14 stability evidence (issue #27)
 
-## Compact split-mirror compensation
+## Production split-mirror bias
+
+`Rbias` feeds the diode-connected `Mrbd` from VIN. This removes the
+`Mrbp` gate-to-drain path that exceeded 3.3 V in shutdown and on enable
+and disable. `Mrbd` uses the 0.6 µm minimum HV NMOS gate length and keeps
+the earlier width-to-length ratio with twelve 8.5 µm fingers. The bias
+sets the resistance of both damping branches.
+
+The high-poly bias resistor uses 36 straight segments, each 380 µm × 0.5 µm.
+Its straight stripes occupy 0.00684 mm², or about 0.00930 mm² with the PDK's
+0.18 µm minimum spacing and before bends and contacts. The PCell allows
+up to 100 bends and this resistor uses 35. Row 15 still requires placement,
+routing, and extraction of the complete regulator.
+
+Both loop decks start their DC iteration near regulation and use
+`reltol=1e-6 vntol=1e-9 abstol=1e-14`. At TT/Bcs, −40 °C, 3.63 V and
+50 mA, the default solver path differed by 180 µV between the two breaks.
+The tighter solve preserves the 100 µV operating-point agreement check.
+
+At SS/Bcs, 125 °C and 3.63 V with 1 µF and zero ESR, the 85 µm trial
+exceeded the 1.818 V recovery limit. The 102 µm device brings the worst
+post-recovery voltage for that 1→50→1 mA step to 1.81720 V.
+
+The [10 GHz nominal grid](records/20270101-doctor38-resistor-bias.row14/20270101-doctor38-resistor-bias.row14.md)
+passes all 2,430 points and both intermediate loads. The worst nominal
+phase margin is 49.10° and the worst gain margin is 16.74 dB. At 10 GHz,
+the largest regulator loop gain is −180.2 dB, and the final decade is
+non-increasing at every point. The record retains both loops' traces,
+the regulating operating points and all measured crossings.
+
+## Archived compact split-mirror compensation at `62d63b1`
 
 The two long high-poly resistors are replaced by long-channel HV NMOS
 devices biased in weak inversion. An HV PMOS bias device feeds a
@@ -153,7 +183,7 @@ for scale in 1.0 0.8 1.2; do
     fi
 done
 python3 row14_side.py local "$work/side" --clamped-baseline
-python3 row14_side.py reduce "$work/side" replay --check-reviewed-rows
+python3 row14_side.py reduce "$work/side" replay --check-reviewed-rows --check-new-device-stress
 ```
 
 ## Archived gate-clamped core at `1ada6f5`
@@ -412,7 +442,7 @@ python3 row14.py local /tmp/row14-production
 python3 row14_kick.py /tmp/row14-production
 python3 row14.py reduce /tmp/row14-production <loop-record-id>
 python3 row14_side.py local /tmp/row14-side-production --clamped-baseline
-python3 row14_side.py reduce /tmp/row14-side-production <side-record-id> --check-reviewed-rows
+python3 row14_side.py reduce /tmp/row14-side-production <side-record-id> --check-reviewed-rows --check-new-device-stress
 python3 row14.py local /tmp/row14-replacement --replacement-amp
 python3 row14.py reduce /tmp/row14-replacement <record-id>
 ```
@@ -421,8 +451,12 @@ python3 row14.py reduce /tmp/row14-replacement <record-id>
 directory. Reduction exits 1 if any point misses a margin, is unresolved, or
 has invalid evidence. `--cc 0.8` and `--cc 1.2` scale the widths of all six production MoM capacitors together. Use a fresh stage per scale.
 New reductions publish all files in one directory under `records/<record-id>.row14/`
-or `records/<record-id>.row14-side/`. The optional side-effect check returns 1 if any measured point of the staged
-new circuit fails rows 7 through 11 and publishes the measurements either way.
+or `records/<record-id>.row14-side/`. The side-effect checks publish the
+measurements even when a limit fails. `--check-reviewed-rows` gates rows 7
+through 11. `--check-new-device-stress` gates the 3.3 V limit for every
+gate-to-source, gate-to-drain and gate-to-body pair on devices added relative
+to the staged baseline. The report gives each pair's worst corner in
+settled shutdown and during enable and disable.
 The local runs in the exact-zero-ESR table use nominal
 width and ngspice 47.
 

@@ -45,6 +45,7 @@ CLAMPED_BASELINE = HERE / "fixtures/pre-row14-clamped/ldo_core_cmos5l.spice"
 CORES = {"pre": run.PRE_ROW14, "new": run.NETLIST}
 CAPS = [(c, e) for c in run.COUTS for e in run.ESRS]
 MEASUREMENT_VERSION = 4
+GATE_LIMIT_V = 3.3
 # Transient stop times. ngspice can end a run early, exit 0 and still return
 # finite measurements over the samples it has, so each row records its last time.
 STEP_STOP_S, EN_STOP_S = 500e-6, 4.1e-3
@@ -226,7 +227,31 @@ def step_violations(v0: float, lo: float, hi: float, *recovery: float) -> tuple[
     return peak, late
 
 
-def reduce(work: Path, record: str, *, check_reviewed_rows: bool = False) -> int:
+def new_gate_stress(rows: list[list[str]], baseline_probes: set[str]) -> tuple[list[str], int]:
+    """Report each added device's terminal pairs against DR-0002."""
+    groups = {}
+    for core, corner, _, kind, *fields in rows:
+        if core == "new" and kind == "gate":
+            state, probe, value = fields
+            if probe not in baseline_probes:
+                groups.setdefault((probe, state), []).append((float(value), corner))
+    if not groups:
+        return [], 0
+
+    lines = ["", "Gate stress on devices added relative to the staged baseline:",
+             "", "| terminal pair | state | worst V | corner | points above 3.3 V |",
+             "|---|---|---:|---|---:|"]
+    failures = 0
+    for (probe, state), samples in sorted(groups.items()):
+        worst, corner = max(samples)
+        excess = sum(value > GATE_LIMIT_V for value, _ in samples)
+        lines.append(f"| {probe} | {state} | {worst:.6g} | {corner} | {excess}/{len(samples)} |")
+        failures += excess
+    return lines, failures
+
+
+def reduce(work: Path, record: str, *, check_reviewed_rows: bool = False,
+           check_new_device_stress: bool = False) -> int:
     prov = json.loads((work / "provenance.json").read_text())
     if prov.get("exact_esr") is not True:
         raise SystemExit("this run predates exact ESR staging; replay it with its original revision")
@@ -240,14 +265,14 @@ def reduce(work: Path, record: str, *, check_reviewed_rows: bool = False) -> int
         raise ValueError(f"invalid supply axis: {supplies}")
     corners = [corner for corner in row14.corners() if corner[3] in supplies]
     out, missing = [], 0
+    probes = {core: [name for name, _ in gate_probes(work / f"{core}.spice")] for core in CORES}
     for core in CORES:
-        probe_names = [name for name, _ in gate_probes(work / f"{core}.spice")]
         for corner in corners:
             for esr in run.ESRS:
                 uid = row14.deck_id(core, corner, esr)
                 unit = units.get(uid)
                 try:
-                    rows = measurements(row14.unit_log(unit) if unit else "", esr, probe_names)
+                    rows = measurements(row14.unit_log(unit) if unit else "", esr, probes[core])
                 except ValueError as exc:
                     print(f"{uid}: {exc}", file=sys.stderr)
                     missing += 1
@@ -332,18 +357,21 @@ def reduce(work: Path, record: str, *, check_reviewed_rows: bool = False) -> int
             gate = [r for r in out if r[0] == core and r[3:5] == ["gate", state]]
             if gate:
                 worst = max(gate, key=lambda r: float(r[6]))
-                excess = sum(float(r[6]) > 3.3 for r in gate)
+                excess = sum(float(r[6]) > GATE_LIMIT_V for r in gate)
                 lines.append(f"- {core}, {state}: {excess}/{len(gate)} terminal pairs above 3.3 V. "
                              f"Worst {worst[5]} = {float(worst[6]):.3f} V at {worst[1]}.")
     lines.extend(["", "Side-effect checks on the staged new circuit (failures over the measured cases):"])
     lines.extend(f"- Row {row}: {new_misses[row]} failures." for row in sorted(new_misses))
+    stress_table, stress_failures = new_gate_stress(out, set(probes["pre"]))
+    lines.extend(stress_table)
     with row14.record_bundle(HERE / "records", record, "row14-side") as bundle:
         base = bundle / f"{record}.row14-side"
         Path(f"{base}.csv.xz").write_bytes(lzma.compress(text.getvalue().encode()))
         Path(f"{base}.md").write_text("\n".join(lines) + "\n")
         Path(f"{base}.provenance.json").write_text(json.dumps(prov, indent=1) + "\n")
     print("\n".join(lines))
-    return sum(new_misses.values()) if check_reviewed_rows else 0
+    reviewed_failures = sum(new_misses.values()) if check_reviewed_rows else 0
+    return reviewed_failures + (stress_failures if check_new_device_stress else 0)
 
 
 def main() -> None:
@@ -372,14 +400,18 @@ def main() -> None:
     ap.set_defaults(core=run.NETLIST)
     ap.add_argument("--check-reviewed-rows", action="store_true",
                     help="on reduction, fail if the new circuit misses a row 7–11 limit")
+    ap.add_argument("--check-new-device-stress", action="store_true",
+                    help="on reduction, fail if a gate terminal pair on an added device exceeds 3.3 V")
     opts = ap.parse_args()
     work = opts.dir.resolve()
     if opts.command == "reduce":
         if not opts.record:
             ap.error("reduce needs a record id")
-        sys.exit(1 if reduce(work, opts.record, check_reviewed_rows=opts.check_reviewed_rows) else 0)
-    if opts.check_reviewed_rows:
-        ap.error("--check-reviewed-rows is for reduce")
+        failures = reduce(work, opts.record, check_reviewed_rows=opts.check_reviewed_rows,
+                          check_new_device_stress=opts.check_new_device_stress)
+        sys.exit(1 if failures else 0)
+    if opts.check_reviewed_rows or opts.check_new_device_stress:
+        ap.error("check flags are for reduce")
     request = stage(work, vin=opts.vin, core=opts.core, baseline=opts.baseline)
     if opts.command == "run":
         sys.exit(row14.submit(work, request, opts.wait))

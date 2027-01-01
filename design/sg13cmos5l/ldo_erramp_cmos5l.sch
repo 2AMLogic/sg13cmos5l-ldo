@@ -489,16 +489,12 @@ N 2020 1800 2020 1860 {}
 C {lab_pin.sym} 2020 1860 0 0 {name=l_Mhp2_s lab=HPG2}
 N 2020 1770 2080 1770 {}
 C {lab_pin.sym} 2080 1770 0 0 {name=l_Mhp2_b lab=VSS}
-C {sg13cmos5l_pr/sg13_hv_pmos.sym} 2450 1420 0 0 {name=Mrbp model=sg13_hv_pmos w=0.3u l=10u ng=1 m=1}
+C {sg13cmos5l_pr/rhigh.sym} 2470 1420 0 0 {name=Rbias model=rhigh body=VSS w=0.5e-6 l=380e-6 b=35 m=1}
 N 2470 1450 2470 1510 {}
-C {lab_pin.sym} 2470 1510 0 0 {name=l_Mrbp_d lab=RBG}
-N 2430 1420 2370 1420 {}
-C {lab_pin.sym} 2370 1420 0 0 {name=l_Mrbp_g lab=IBIAS}
+C {lab_pin.sym} 2470 1510 0 0 {name=l_Rbias_out lab=RBG}
 N 2470 1390 2470 1330 {}
-C {lab_pin.sym} 2470 1330 0 0 {name=l_Mrbp_s lab=VDD}
-N 2470 1420 2530 1420 {}
-C {lab_pin.sym} 2530 1420 0 0 {name=l_Mrbp_b lab=VDD}
-C {sg13cmos5l_pr/sg13_hv_nmos.sym} 2450 1770 0 0 {name=Mrbd model=sg13_hv_nmos w=85u l=0.5u ng=9 m=1}
+C {lab_pin.sym} 2470 1330 0 0 {name=l_Rbias_in lab=VDD}
+C {sg13cmos5l_pr/sg13_hv_nmos.sym} 2450 1770 0 0 {name=Mrbd model=sg13_hv_nmos w=102u l=0.6u ng=12 m=1}
 N 2470 1740 2470 1680 {}
 C {lab_pin.sym} 2470 1680 0 0 {name=l_Mrbd_d lab=RBG}
 N 2430 1770 2370 1770 {}

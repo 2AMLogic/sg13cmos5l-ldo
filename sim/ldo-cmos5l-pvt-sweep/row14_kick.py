@@ -16,6 +16,9 @@ def check(stage: Path) -> bool:
     # impedance probes connect the loop at DC only.
     source = (stage / f"{uid}.spice").read_text()
     circuit, control = source.split(".control\n")
+    # Keep the kick's transient integration settings independent of the
+    # loop sweep's tighter DC operating-point solve.
+    circuit = circuit.replace(row14.OP_TOLERANCES + "\n", "")
     circuit = circuit.replace(row14.OUTER_PORTS, "Vfb FB FBAMP 0")
     circuit = circuit.replace("Iload VLOAD 0 dc 0", "Iload VLOAD 0 dc 49.95m "
                               "pwl(0 49.95m 10u 49.95m 10.1u 50m 100u 50m)")

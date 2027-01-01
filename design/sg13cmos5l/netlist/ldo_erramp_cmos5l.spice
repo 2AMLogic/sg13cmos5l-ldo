@@ -25,6 +25,6 @@ XMac2 G1 HPG2 VSS VSS sg13_hv_nmos w=0.64u l=1u ng=1 m=1 mm_ok=1
 XChp3 VDD HPG2 cap_cmomi w=52e-6 l=10e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
 XChp4 HPG2 VSS cap_cmomi w=60e-6 l=48e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
 XMhp2 N1 RBG HPG2 VSS sg13_hv_nmos w=0.3u l=10u ng=1 m=1 mm_ok=1
-XMrbp RBG IBIAS VDD VDD sg13_hv_pmos w=0.3u l=10u ng=1 m=1 mm_ok=1
-XMrbd RBG RBG N1 VSS sg13_hv_nmos w=85u l=0.5u ng=9 m=1 mm_ok=1
+XRbias VDD RBG VSS rhigh w=0.5e-6 l=380e-6 m=1 b=35 mm_ok=1
+XMrbd RBG RBG N1 VSS sg13_hv_nmos w=102u l=0.6u ng=12 m=1 mm_ok=1
 .ends

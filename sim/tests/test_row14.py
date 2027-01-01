@@ -271,6 +271,27 @@ class Row14(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             row14_side.measurements(bad, esr, ["x.gs"])
 
+    def test_added_device_gate_stress_checks_each_terminal_and_state(self):
+        corner = "tt-typ-27c-363"
+        inherited = "xmen.gs"
+        added = "xamp.xmrbp"
+        rows = [
+            ["pre", corner, 3.63, "gate", "edges", inherited, "3.63"],
+            ["new", corner, 3.63, "gate", "edges", inherited, "3.63"],
+            ["new", corner, 3.63, "gate", "off", f"{added}.gs", "3.3"],
+            ["new", corner, 3.63, "gate", "off", f"{added}.gd", "3.3424"],
+            ["new", corner, 3.63, "gate", "edges", f"{added}.gd", "3.47547"],
+            ["new", corner, 3.63, "gate", "edges", f"{added}.gb", "3.30001"],
+        ]
+        report, failures = row14_side.new_gate_stress(rows, {inherited})
+        self.assertEqual(failures, 3)
+        for pair, state, value, count in (
+            ("gs", "off", "3.3", 0), ("gd", "off", "3.3424", 1),
+            ("gd", "edges", "3.47547", 1), ("gb", "edges", "3.30001", 1),
+        ):
+            self.assertIn(f"| {added}.{pair} | {state} | {value} | {corner} | {count}/1 |", report)
+        self.assertNotIn(inherited, "\n".join(report))
+
     def test_load_step_violations_check_peak_and_the_entire_recovery_window(self):
         self.assertEqual(row14_side.step_violations(
             1.8, 1.65, 1.95, 1.782, 1.818, 1.8), (False, False))
@@ -436,6 +457,11 @@ class Row14(unittest.TestCase):
         method = row14.inner_method(net.read_text())
         inner, _ = row14.render("inner", corner, net, pdk, 0, method)
         outer, _ = row14.render("outer", corner, net, pdk, 0, method)
+        for deck in (inner, outer):
+            self.assertIn(".options reltol=1e-6 vntol=1e-9 abstol=1e-14", deck)
+            (hint,) = [line for line in deck.splitlines() if line.startswith(".nodeset")]
+            self.assertIn("v(vout)=1.8 v(fb)=1.2", hint)
+            self.assertNotIn("v(fbamp)", hint)  # No DC diagonal in the outer KLU matrix.
         self.assertIn("ac dec 50 0.01 1e+09", inner)
         self.assertIn(row14.OUTER_AC, outer)
         with tempfile.TemporaryDirectory() as tmp:

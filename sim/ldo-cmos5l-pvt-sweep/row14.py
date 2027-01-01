@@ -77,6 +77,7 @@ REVIEW_POINTS = {
     ("tt", "typ", 27, 3.30): (0.015, 4.7e-6, 0.0),
 }
 OP = ("vout", "fb", "eaout", "iload", "iq")
+OP_TOLERANCES = ".options reltol=1e-6 vntol=1e-9 abstol=1e-14"
 
 
 def points() -> list[tuple[float, float, float]]:
@@ -170,6 +171,12 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
             body[at] = "Lopen FB FBAMP 1e9\nCopen FBAMP 0 1"
         if method != "sense":
             body.append("Iinj 0 xamp.g1x dc 0 ac 0")
+    if method == "ac-damped-miller":
+        # Start both DC solves in the regulating region. The default gmin
+        # path can stop at different pass-gate voltages for the two breaks.
+        # FBAMP has no DC diagonal entry in the outer KLU matrix.
+        body.append(f".nodeset v(vout)=1.8 v(fb)=1.2 v(eaout)={vin - 0.9:g} "
+                    f"v(xamp.n1)=0.72 v(xamp.g1)=0.72 v(ibias)={vin - 0.88:g}")
     control = ["set num_threads=1", "set numdgt=12",
                *[f"pre_osdi osdi/{p.name}" for p in pdk.osdi]]
     outputs = []
@@ -212,7 +219,7 @@ def render(bench: str, corner: tuple, netlist: Path, pdk, esr: float,
     bottom = run.esr_fields(esr)
     # The isolated replica and measured core must agree to 100 uV at their
     # operating points, including at the high-impedance pass-gate node.
-    tolerances = ".options reltol=1e-6 vntol=1e-9 abstol=1e-14" if method in REPLICA_LOCAL_OP else ""
+    tolerances = OP_TOLERANCES if method in MATCHED_LOCAL_OP else ""
     deck = "\n".join([
         f"* row 14 {bench}: {corner_id(*corner)}; rendered by row14.py",
         f'.lib "models/cornerMOShv.lib" mos_{mos}',

@@ -20,9 +20,11 @@ The split NMOS mirror provides AC damping. `Mac` shares the reference-side
 mirror leg. `Chp` and `Chp2` couple pass-gate motion into that leg, and the
 matched divider on the other leg couples VIN for supply rejection. The
 long-channel HV NMOS devices `Mhp1` and `Mhp2` restore both gates to the diode
-node at DC. The diode-connected `Mrbd` and the small PMOS current mirror
-`Mrbp` bias them in weak inversion, using the diode node as their reference.
-This provides the required high incremental resistance in a small area.
+node at DC. `Rbias` feeds the diode-connected `Mrbd` from VIN. `Mrbd` uses a
+0.6 µm gate and references the bias to the mirror diode node. This keeps
+`Mhp1` and `Mhp2` in weak inversion for high incremental resistance. The
+resistive feed removes the bias PMOS whose gate-to-drain voltage exceeded
+3.3 V during shutdown and enable.
 
 The Miller network still connects the second-stage output to its input.
 `Cdiv` adds phase lead across the upper feedback resistor. The poly resistor

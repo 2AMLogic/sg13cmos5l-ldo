@@ -55,6 +55,15 @@ class GateClamp(unittest.TestCase):
         self.assertEqual(dev["XRclamp"][:2], ["OUT", drain])
         self.assertNotEqual(drain, "OUT")
 
+    def test_damping_bias_uses_a_resistive_feed_and_drawable_nmos(self):
+        dev = devices()
+        self.assertEqual(dev["XRbias"][:4], ["VDD", "RBG", "VSS", "rhigh"])
+        nmos = dev["XMrbd"]
+        self.assertEqual(nmos[:5], ["RBG", "RBG", "N1", "VSS", "sg13_hv_nmos"])
+        dims = dict(field.split("=", 1) for field in nmos[5:])
+        # The pinned SG13CMOS5L nmosHV PCell accepts up to 10 µm per finger.
+        self.assertLessEqual(float(dims["w"].removesuffix("u")) / int(dims["ng"]), 10)
+
 
 class CampaignGrading(unittest.TestCase):
     @classmethod
