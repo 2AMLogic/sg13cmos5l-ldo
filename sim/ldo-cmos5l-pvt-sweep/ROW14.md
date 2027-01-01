@@ -30,6 +30,25 @@ the largest regulator loop gain is −180.2 dB, and the final decade is
 non-increasing at every point. The record retains both loops' traces,
 the regulating operating points and all measured crossings.
 
+The width sweeps scale all six on-chip compensation plates together and
+cover the full matrix at each scale.
+
+| Capacitor widths | Pass | Miss | Unresolved | Invalid | Worst PM | Worst GM |
+|---|---:|---:|---:|---:|---:|---:|
+| [Nominal](records/20270101-doctor38-resistor-bias.row14/20270101-doctor38-resistor-bias.row14.md) | 2,430/2,430 | 0 | 0 | 0 | 49.10° | 16.74 dB |
+| [0.8×](records/20270101-doctor38-resistor-bias-cc080.row14/20270101-doctor38-resistor-bias-cc080.row14.md) | 2,430/2,430 | 0 | 0 | 0 | 48.37° | 17.47 dB |
+| [1.2×](records/20270101-doctor38-resistor-bias-cc120.row14/20270101-doctor38-resistor-bias-cc120.row14.md) | 2,430/2,430 | 0 | 0 | 0 | 49.83° | 16.18 dB |
+
+The [side screen](records/20270101-doctor38-resistor-bias.row14-side/20270101-doctor38-resistor-bias.row14-side.md) ran rows 7–11 and measured
+gate stress at every added transistor terminal pair. The worst added-device
+stress is 1.35455 V in settled shutdown and 1.63252 V during enable and
+disable. The two row 8 misses occur at FS/Bcs, 125 °C, 4.7 µF and zero ESR.
+After the rising load step, VOUT dips to 1.78197 V at 3.30 V and 1.78175 V
+at 3.63 V inside the recovery window. Both dips reproduce at 50 ns and
+25 ns maximum timesteps. The inherited gate-stress and startup limits and
+the complete macro layout are still open. The closed-loop 49.95→50 mA
+kick settles at 1.798990 V at both 5 ns and 2.5 ns maximum timesteps.
+
 ## Archived compact split-mirror compensation at `62d63b1`
 
 The two long high-poly resistors are replaced by long-channel HV NMOS
