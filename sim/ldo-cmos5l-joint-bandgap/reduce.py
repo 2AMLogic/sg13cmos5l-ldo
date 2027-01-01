@@ -13,6 +13,7 @@ import json
 import math
 import statistics as st
 import tarfile
+from itertools import pairwise
 from pathlib import Path
 
 import run
@@ -47,12 +48,14 @@ def tagged(text: str, tag: str) -> list[list[str]]:
     return [line.split()[1:] for line in text.splitlines() if line.startswith(tag + " ")]
 
 
-def wave(path: Path) -> dict[str, list[float]]:
-    with open(path) as f:
+def wave(source: Path | bytes) -> dict[str, list[float]]:
+    """Read ngspice wrdata from a file or a snapshot verified against its receipt."""
+    stream = io.StringIO(source.decode()) if isinstance(source, bytes) else open(source)
+    with stream as f:
         names = f.readline().split()
         cols = [[] for _ in names]
         for line in f:
-            for col, word in zip(cols, line.split()):
+            for col, word in zip(cols, line.split(), strict=True):
                 col.append(float(word))
     return dict(zip(names, cols))
 
@@ -108,7 +111,8 @@ def startup_metrics(t, v, t_en):
         if v[i] >= VOUT * (1 - BAND):
             reached = True
             break
-    outside = [i for i in idx if abs(v[i] - VOUT) > VOUT * BAND]
+    low, high = VOUT * (1 - BAND), VOUT * (1 + BAND)
+    outside = [i for i in idx if not low <= v[i] <= high]
     if outside and outside[-1] == len(t) - 1:
         t_in = None
     else:
@@ -157,10 +161,21 @@ def edge_metrics(t, v, t0, t1):
 def loadstep_rows(unit, waves):
     d = wave(waves)
     t = d["time"]
-    if t[-1] < 440e-6:
-        raise ValueError(f"waveform ends at {t[-1]} s")
+    step_ns, release_us, stop_us = run.loadstep_timing(unit)
+    # Parse the same decimal breakpoints as wrdata. A rounded-up float
+    # would put the release sample itself in the pre-edge baseline.
+    release, stop = float(f"{release_us}e-6"), float(f"{stop_us}e-6")
+    if not t or t[0] != 0 or t[-1] != stop:
+        raise ValueError(f"expected a complete load-step trace from 0 to {stop} s")
+    if not all(math.isfinite(x) for col in d.values() for x in col):
+        raise ValueError("nonfinite load-step waveform")
+    # wrdata with numdgt=7 rounds timestamps above 100 µs to 10 ps.
+    if any(not 0 < b - a <= step_ns * 1e-9 + 1.01e-11 for a, b in pairwise(t)):
+        raise ValueError("non-increasing time or missing load-step samples")
     row = {**base(unit), "cout": unit["cout"], "esr_ohm": unit["esr"]}
-    for edge, t0, t1 in (("up", 50e-6, 250e-6), ("down", 250e-6, 450e-6)):
+    if "step_ns" in unit or "release_us" in unit:
+        row.update(step_ns=step_ns, release_us=release_us)
+    for edge, t0, t1 in (("up", 50e-6, release), ("down", release, stop)):
         for tag, col in (("joint", "v(voutj)"), ("ideal", "v(vouti)")):
             for key, value in edge_metrics(t, d[col], t0, t1).items():
                 row[f"{edge}_{tag}_{key}"] = value
@@ -187,12 +202,12 @@ def mc_rows(unit, text):
                "vout_joint_50ma_v": d, "vout_ideal_50ma_v": e}
 
 
-def write_csv(path: Path, rows: list[dict]) -> None:
+def write_csv(path: Path, rows: list[dict], digits: int = 7) -> None:
     buf = io.StringIO()
     out = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator="\n")
     out.writeheader()
     for row in rows:
-        out.writerow({k: (f"{v:.7g}" if isinstance(v, float) else v) for k, v in row.items()})
+        out.writerow({k: (f"{v:.{digits}g}" if isinstance(v, float) else v) for k, v in row.items()})
     path.write_text(buf.getvalue())
 
 
@@ -310,8 +325,15 @@ def summarize(data: dict[str, list[dict]], add) -> None:
 
     ls = data.get("loadstep")
     if ls:
+        timings = {run.loadstep_timing(row) for row in ls}
+        if len(timings) != 1:
+            raise ValueError("summarize each load-step timing separately")
+        step, release, _ = timings.pop()
         add("\n## Load step 1 <-> 50 mA, 1 us edges\n")
-        add("VIN 3.30 V. Recovery is the last time outside +/-18 mV of the settled value; "
+        add(f"VIN 3.30 V. These counts use a {step} ns maximum step and a "
+            f"{release} us release. If VOUT is oscillating, check timestep and "
+            "release phase before drawing conclusions about peak or recovery. "
+            "Recovery is the last time outside +/-18 mV of the settled value; "
             "`never` means still outside in the last 20 us of the 200 us hold. Draft row: "
             "peak <= 150 mV, back within +/-1 % in <= 20 us.\n")
         add("| edge | C | ESR | ref | worst peak mV | peak > 150 mV | recovery > 20 us or never | "

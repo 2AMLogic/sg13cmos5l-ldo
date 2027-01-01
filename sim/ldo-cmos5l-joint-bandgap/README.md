@@ -9,6 +9,8 @@ reference (issue #6). Every figure is **simulated**, at schematic level.
 | `run.py` | Renders decks, checks the bandgap hash, submits to the batch fleet |
 | `reduce.py` | Raw outputs to `records/` |
 | `testbench/` | Bench templates (`head.spice.tmpl` is shared) |
+| `first_start.py`, `gate_stress.py` | Startup grading; 3.63 V gate stress of the soft-start devices |
+| `loadstep_refine.py` | Matched timestep and release-time sweep of the limiting load steps |
 | `trim_study.py` | Ideal trim applied to the Monte Carlo parts |
 | `records/` | Append-only results |
 
@@ -21,7 +23,98 @@ python3 run.py submit /tmp/joint                 # all benches, batch fleet
 python3 run.py reduce /tmp/joint <record-id>     # write records/<record-id>.*
 ```
 
-## Result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
+## First-start replay for issue #30
+
+With the amplifier soft start and the pass-gate clamp from #31, all 90
+ideal-reference first starts pass at 3.30 V, no load, 1 µF and zero ESR.
+Worst peak is 1.8074925 V, and latest settling is 58.58 µs. The
+[integrated-circuit record](records/20270101-clamp-soft-start/README.md)
+includes the DC, loop-gain, PSRR and load-step grids. The 100 ns load-step
+grid missed peak violations revealed by the [timestep and release-time sweep](records/20270101-loadstep-refinement/README.md).
+The [settled mismatch
+and transient stress record](records/20270101-settled-clamp/README.md) covers
+the seven soft-start devices on the same circuit.
+The [earlier line-step record](records/20261231-line-step/README.md) used
+the core before the pass-gate clamp.
+
+From the repo root, install the pinned PDK and compiled models using the
+[simulation setup](../README.md#from-a-clean-checkout). The local deck runner
+is KLT at the commit in [layout/toolchain.json](../../layout/toolchain.json).
+Install KLT in a fresh Python environment with `uv`.
+
+```bash
+uv venv sim/build/klt-env
+uv pip install --python sim/build/klt-env/bin/python \
+  'git+https://github.com/2AMLogic/klayout-tools@a14b44f112950352b0c3ee8b27615917e21b952c'
+export PATH="$PWD/sim/build/klt-env/bin:$PATH"
+```
+
+Use a fresh work directory for each run. These commands stage the historical
+decks, simulate all 90 locally, and write the per-case CSV and compressed
+ngspice traces under `sim/build/first-start/record/`. On a shared dispatch
+host, use `--backend batch --wait-for-capacity 600` instead of
+`--backend local-parallel --max-workers 6`.
+
+```bash
+source sim/env.sh
+python3 sim/ldo-cmos5l-joint-bandgap/run.py stage sim/build/first-start first-start
+mkdir sim/build/first-start/results
+klt sim sim/build/first-start/startup0.request.json --backend local-parallel \
+  --max-workers 6 -o sim/build/first-start/results --format json \
+  > sim/build/first-start/results/report.json
+python3 sim/ldo-cmos5l-joint-bandgap/first_start.py sim/build/first-start \
+  sim/build/first-start/record
+```
+
+Use a separate work directory for each gate-stress campaign. Stage it with
+`gate_stress.py stage <work> [mode]`, run KLT on its `startup0.request.json`
+as above, then run `gate_stress.py reduce <work> <record> [mode]`.
+
+| Mode | Gate-stress stimulus |
+|---|---|
+| default | Enable and disable at 3.63 V |
+| `--line` | Start in regulation at 2.97 V with EN tied to VIN, then raise VIN to 3.63 V in 5 ns |
+| `--hold` | Hold disabled at 3.63 V for 200 ms |
+| `--long` | Hold disabled for 100 s at cold and room temperatures |
+| `--refoff` | Switch off the reference supplies before or during disable |
+
+For settled disabled operating points, stage both KLT requests with
+`gate_settled.py stage <work>`. Run each into its own results directory, then
+grade with `gate_settled.py reduce <work> <record>`.
+
+```bash
+for campaign in "$work" "$work/cold-check"; do
+  mkdir -p "$campaign/results"
+  klt sim "$campaign/startup0.request.json" --backend local-parallel --max-workers 6 \
+    -o "$campaign/results" --format json > "$campaign/report.json"
+done
+```
+
+At −40 °C, each nominal point and each mismatch draw gets two static solves
+with identical seeds. The primary Newton voltage tolerance is 1 mV (1.5 mV at
+the slow/slow MOS corner). The second solve uses 2 mV. The reducer
+requires agreement within 1 mV on every recorded voltage and the same 3.3 V
+verdict for every device in both cores. All temperatures use `gmin=1e-18`,
+`abstol=1e-15`, `reltol=1e-5` and disable transient operating-point fallback.
+
+Both reducers require each KLT `results/<case>/unit.json`, its output, and the
+original staged inputs. Keep the whole work directory until reduction. A
+single-case solver retry can replace the failed unit in a batch result. For
+example, from the bench directory with `$work` pointing to a staged hold
+campaign and `$case` to its failed case ID, run the following commands.
+
+```bash
+python3 gate_stress.py retry-gear "$work" "$case" --hold
+klt sim "$work/$case.gear.request.json" --backend local -o "$work/results" \
+  --format json > "$work/$case.gear.report.json"
+python3 gate_stress.py reduce "$work" "$work/record" --hold
+```
+
+KLT writes the retry receipt under the original case ID. The CSV identifies
+the effective deck and its digest for each trace. Reduction retains each Gear
+deck under the record alongside that CSV.
+
+## Historical result (record [20261229-045414-751b8a4](records/20261229-045414-751b8a4.summary.md))
 
 Against the draft limits in the repo README. Simulated.
 

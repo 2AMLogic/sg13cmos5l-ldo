@@ -235,8 +235,9 @@ v {xschem version=3.4.7 file_version=1.3
 * device off. EN swings 0..VIN only (VIN-domain; a 1.2 V EN needs a level
 * shifter that is not part of this change). The external IBIAS sink is still
 * serviced while disabled (through Mbdis, ~IBIAS from VIN). No output
-* discharge and no soft start are included. Valid levels, bias handling,
-* stress and the off-state leakage measurement conditions: DR-0008.
+* discharge is included. Xamp now slews its target on enable (#30).
+* DR-0008 documents the enable levels, bias handling, stress and
+* off-state leakage measurement conditions.
 *
 * EN ALSO REACHES Xamp (issue #89, DR-0008 addendum "G1 disable pull-down").
 * With the bias cut, the amplifier's second-stage gate node G1 used to float
@@ -247,7 +248,7 @@ v {xschem version=3.4.7 file_version=1.3
 * pull-down (sizes and the option analysis: ldo_erramp_cmos5l.sch's header
 * and the DR-0008 addendum). This core's own port list is unchanged.
 *
-* NO CURRENT LIMIT, NO SOFT START, NO OUTPUT CAP, NO LOAD. Same scope
+* NO CURRENT LIMIT, NO OUTPUT CAP, NO LOAD. Same scope
 * boundary as the SG13G2 branch. Verification of the EN change is
 * schematic-level only (see DR-0008); no layout/DRC/LVS exists for it
 * (#68). PVT verification is phase 3 (#21); layout/DRC/LVS is phase 4 (#22).

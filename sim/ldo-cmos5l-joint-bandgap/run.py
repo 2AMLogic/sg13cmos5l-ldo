@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Joint bench: the SG13CMOS5L regulator core with the pinned real bandgap (issue #6).
 
-    run.py stage  <work>              # render every deck and the klt requests
+    run.py stage  <work> [first-start] # all decks, or the 90 no-load supply-first starts
     run.py probe  <work> <unit-id>    # one staged unit, local ngspice
     run.py submit <work> [bench ...]  # staged requests to the batch fleet
     run.py reduce <work> <record-id>  # raw outputs -> records/<record-id>.*
@@ -42,6 +42,8 @@ TEMPS = (-40, 27, 125)
 VINS = (2.97, 3.30, 3.63)
 COUTS = ("0.33u", "1u", "4.7u")
 ESRS = (0.0, 0.5)
+LOADSTEP_NS = 100
+RELEASE_US = 250
 ORDERS = ("supply-first", "together")
 RAMPS_US = (10, 200)
 STARTUP_LOADS = {"noload": None, "50mA": 36.0}
@@ -172,6 +174,12 @@ def esr_fields(suffix: str, out: str, esr: float) -> dict[str, str]:
     return {f"C{suffix}_BOTTOM": "0", f"ESR_{suffix}": "* ESR = 0"}
 
 
+def loadstep_timing(unit: dict) -> tuple[float, float, float]:
+    """Return the step cap (ns), load release and end of the low-load hold (µs)."""
+    release = unit.get("release_us", RELEASE_US)
+    return unit.get("step_ns", LOADSTEP_NS), release, release + 200
+
+
 def render(unit: dict, pdk) -> str:
     bench, mm = unit["bench"], unit["mm"]
     fields = {
@@ -203,7 +211,10 @@ def render(unit: dict, pdk) -> str:
             "RI": f"Rli VOUTI 0 {r}" if r else "* no load",
         })
     if bench == "loadstep":
-        fields["COUT"] = unit["cout"]
+        step, release, stop = loadstep_timing(unit)
+        fields.update({"COUT": unit["cout"], "RELEASE": str(release),
+                       "RELEASE_END": str(release + 1), "STOP": str(stop),
+                       "STEP": "0.1u" if step == 100 else f"{step}n"})
     if bench == "mc":
         fields.update({"SEED": str(unit["seed"]), "DRAWS": str(unit["draws"])})
     text = (HERE / "testbench/head.spice.tmpl").read_text()
@@ -216,39 +227,60 @@ def render(unit: dict, pdk) -> str:
     return text
 
 
-def stage(work: Path) -> None:
+def first_start_units() -> list[dict]:
+    return [u for u in units()
+            if u["bench"] == "startup" and u["order"] == "supply-first" and u["load"] == "noload"]
+
+
+def core_netlists(ldo: str | None = None) -> dict[str, str]:
+    wrapped = wrap_bandgap(pinned_bandgap())
+    if ldo is None:
+        ldo = LDO.read_text()
+    return {
+        "bandgap_wrapped.spice": wrapped, "bandgap_mm1.spice": set_mm_ok(wrapped, 1),
+        "ldo.spice": ldo, "ldo_mm0.spice": set_mm_ok(ldo, 0),
+    }
+
+
+def model_files(pdk):
+    models = pdk.path / "libs.tech/ngspice/models"
+    return [*pdk.model_closure(), *(models / n for n in PNP_FILES)]
+
+
+def stage(work: Path, *, first_start: bool = False) -> None:
+    if first_start and any(work.iterdir()):
+        raise SystemExit(f"{work}: stage first-start in an empty directory")
+    stage_units(work, first_start_units() if first_start else units())
+
+
+def stage_units(work: Path, selected: list[dict], *, ldo: str | None = None) -> None:
     pdk = pdk_mod.find_pdk(SIM)
     pins = toolchain.load_pins(SIM)
     if pdk.version != pins["pdk_version"]:
         raise SystemExit(f"PDK {pdk.version} is not the pin {pins['pdk_version']}")
     models = pdk.path / "libs.tech/ngspice/models"
-    closure = [*pdk.model_closure(), *(models / n for n in PNP_FILES)]
-    for sub, files in (("models", closure), ("osdi", pdk.osdi)):
+    for sub, files in (("models", model_files(pdk)), ("osdi", pdk.osdi)):
         (work / sub).mkdir(parents=True, exist_ok=True)
         for source in files:
             shutil.copyfile(source, work / sub / source.name)
     (work / "models/joint_mos_mc.lib").write_text(
         joint_mos_lib((models / "cornerMOShv.lib").read_text()))
 
-    wrapped = wrap_bandgap(pinned_bandgap())
-    ldo = LDO.read_text()
-    netlists = {
-        "bandgap_wrapped.spice": wrapped, "bandgap_mm1.spice": set_mm_ok(wrapped, 1),
-        "ldo.spice": ldo, "ldo_mm0.spice": set_mm_ok(ldo, 0),
-    }
+    netlists = core_netlists(ldo)
     for name, text in netlists.items():
         (work / name).write_text(text)
     diff = []
     for a, b in (("bandgap_wrapped.spice", "bandgap_mm1.spice"), ("ldo.spice", "ldo_mm0.spice")):
         diff += difflib.unified_diff(netlists[a].splitlines(True),
                                      netlists[b].splitlines(True), a, b, n=0)
-    wrapper = difflib.unified_diff(pinned_bandgap().splitlines(True), wrapped.splitlines(True),
-                                   "pinned bandgap_top.spice", "bandgap_wrapped.spice", n=0)
+    wrapper = difflib.unified_diff(
+        pinned_bandgap().splitlines(True), netlists["bandgap_wrapped.spice"].splitlines(True),
+        "pinned bandgap_top.spice", "bandgap_wrapped.spice", n=0)
     (work / "netlist-diffs.patch").write_text("".join([*wrapper, *diff]))
 
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
     decks: dict[str, list] = {b: [] for b in BENCHES}
-    for unit in units():
+    for unit in selected:
         (work / f"{unit['id']}.spice").write_text(render(unit, pdk))
         deck = {"id": unit["id"], "deck": f"{unit['id']}.spice", "inputs": inputs,
                 "timeout_s": 900}
@@ -262,11 +294,9 @@ def stage(work: Path) -> None:
                  "batch": {"job_timeout_s": 3000}, "options": {"max_workers": 8},
                  "decks": items[n:n + CHUNK]},
                 indent=1) + "\n")
-    (work / "units.json").write_text(json.dumps(units(), indent=1) + "\n")
-    hashes = pdk.file_hashes()
-    for name in PNP_FILES:
-        hashes[f"libs.tech/ngspice/models/{name}"] = hashlib.sha256(
-            (models / name).read_bytes()).hexdigest()
+    (work / "units.json").write_text(json.dumps(selected, indent=1) + "\n")
+    hashes = {p.relative_to(pdk.path).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in [*model_files(pdk), *pdk.osdi]}
     (work / "provenance.json").write_text(json.dumps({
         "pdk_version": pdk.version, "file_sha256": hashes,
         "bandgap_commit": lock_source()["commit"],
@@ -311,7 +341,9 @@ def main() -> None:
     work = opts.work.resolve()
     if opts.command == "stage":
         work.mkdir(parents=True, exist_ok=True)
-        stage(work)
+        if opts.args not in ([], ["first-start"]):
+            ap.error("stage accepts only the optional first-start campaign")
+        stage(work, first_start=bool(opts.args))
     elif opts.command == "probe":
         probe(work, opts.args[0])
     elif opts.command == "submit":
