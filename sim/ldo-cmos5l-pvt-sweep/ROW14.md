@@ -10,7 +10,11 @@ Rows 14 and 15 are both open.
   but the review counted 27 no-load points whose gain rises in the final decade,
   which leaves them unresolved. FF/Typ, 125 °C, 2.97 V, 0 mA, 0.33 µF, 0.5 Ω
   also crosses at 2.401 GHz and −163.72 dB. The bench now reads to 10 GHz. The
-  records below predate that change and their pass counts cover 100 MHz only.
+  [10 GHz nominal record](records/20270101-doctor38-mirror-10g.row14/20270101-doctor38-mirror-10g.row14.md)
+  has **2,403 passes, 0 misses and 27 unresolved points**, all unresolved ones
+  at 0 mA and 0.5 Ω. It keeps every crossing in its CSV, without trace files.
+  The records further down predate the change and their pass counts cover
+  100 MHz only, including the 0.8× and 1.2× width sweeps.
 - **The damping resistors do not fit row 15 (< 0.1 mm²).** Rhp1 and Rhp2 each
   request 239 bends; the pinned PDK lists 100 as the maximum. With 0.18 µm
   spacing the straight runs of the two take about 0.124 mm². Splitting each into
