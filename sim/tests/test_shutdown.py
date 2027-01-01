@@ -1,8 +1,15 @@
 """Row 11 grading, independent of ngspice and the PDK."""
 
+import hashlib
 import importlib
+import json
 import math
+import os
+import re
+import subprocess
 import sys
+import tempfile
+import threading
 import unittest
 from itertools import product
 from pathlib import Path
@@ -120,3 +127,144 @@ class Shutdown(unittest.TestCase):
                 shutdown.settling(bad, dc)
         trace[3600] = (3.6, 2.2e-6, 0.05)
         self.assertEqual(shutdown.settling(trace, dc)["status"], "unsettled")
+
+
+class PdkChangesDuringRun(unittest.TestCase):
+    """The full runner on a fake install and simulator. PDK_ROOT is a link that
+    moves to a second install with the same revision marker or another one."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        pins = json.loads((shutdown.SIM / "pdk.json").read_text())
+        self.variant, self.revision = pins["pdk"], pins["revision"]
+        self.files = [*pins["model_libs"].values(), *pins["osdi"]]
+        for name in ("old", "new"):
+            models = self.tmp / name / pins["sibling"] / "libs.tech/ngspice/models"
+            models.mkdir(parents=True)
+            for rel in self.files:
+                path = self.tmp / name / self.variant / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"* {name} {rel}\n")
+            self.mark(name, self.revision)
+        self.link = self.tmp / "root"
+        self.link.symlink_to("old")
+        self.seen = []
+        self.lock = threading.Lock()
+        self.out = self.tmp / "record"
+        env = {"SG13CMOS5L_PDK_PATH": str(self.link / self.variant)}
+        fake = mock.Mock(run=self.ngspice, TimeoutExpired=subprocess.TimeoutExpired)
+        for patch in (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(shutdown, "HERE", self.tmp),
+            mock.patch.object(shutdown.runner, "subprocess", fake),
+            mock.patch.object(
+                shutdown.runner, "ngspice_version", return_value="ngspice-47"
+            ),
+            mock.patch("builtins.print"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def mark(self, name, revision):
+        (self.tmp / name / ".pdk-revision").write_text(revision + "\n")
+
+    def reset(self, revision):
+        self.link.unlink()
+        self.link.symlink_to("old")
+        self.mark("new", revision)
+        self.seen.clear()
+
+    def swap(self):
+        self.link.unlink()
+        self.link.symlink_to("new")
+
+    def hashes(self, name):
+        root = self.tmp / name / self.variant
+        return {
+            rel: hashlib.sha256((root / rel).read_bytes()).hexdigest()
+            for rel in self.files
+        }
+
+    def ngspice(self, argv, cwd, **_):
+        """Hash the files staged beside this deck, then swap the install."""
+        deck = Path(argv[-1]).read_text()
+        self.seen.append(
+            {
+                rel: hashlib.sha256(
+                    (cwd / Path(rel).parent.name / Path(rel).name).read_bytes()
+                ).hexdigest()
+                for rel in self.files
+            }
+        )
+        self.assertIn(f"{self.variant}@{self.revision}", deck)
+        with self.lock:
+            if os.readlink(self.link) == "old":
+                self.swap()
+        if "wrdata" in deck:
+            lines = ["0 2.1e-6 0"]
+            lines += [f"{n / 1000} 2.1e-6 0.05" for n in range(1, 4001)]
+            (cwd / "wave.dat").write_text("\n".join(lines))
+        values = {**result(None).measurements, "end_s": 4}
+        names = re.findall(r"^  print m_(\w+)$", deck, re.MULTILINE)
+        log = "".join(f"m_{name} = {values[name]:.17e}\n" for name in names)
+        return mock.Mock(stdout=log, stderr="", returncode=0)
+
+    def test_every_batch_and_the_record_use_the_captured_files(self):
+        for revision in (self.revision, "0" * 40):
+            with self.subTest(revision=revision):
+                self.reset(revision)
+                out = self.out / revision
+                self.assertEqual(shutdown.run(out), 0)
+                self.assertEqual(os.readlink(self.link), "new")
+                self.assertEqual(len(self.seen), 135 + 3)
+                old = self.hashes("old")
+                self.assertTrue(all(staged == old for staged in self.seen))
+                report = json.loads((out / "result.json").read_text())
+                self.assertEqual(report["model_sha256"], old)
+                self.assertEqual(report["pdk"], self.revision)
+
+    def test_change_during_capture_is_refused(self):
+        copy, last = shutdown.shutil.copyfile, len(self.files)
+        other = "0" * 40
+        # Swap the install after this many files have been copied.
+        for count, revision in (
+            (1, self.revision),
+            (1, other),
+            (last, self.revision),
+            (last, other),
+        ):
+            with self.subTest(count=count, revision=revision):
+                self.reset(revision)
+                copied = []
+
+                def copyfile(source, target, copied=copied, count=count):
+                    copy(source, target)
+                    copied.append(source)
+                    if len(copied) == count:
+                        self.swap()
+
+                with (
+                    mock.patch.object(shutdown.shutil, "copyfile", copyfile),
+                    self.assertRaisesRegex(SystemExit, "PDK changed"),
+                ):
+                    shutdown.run(self.out)
+                self.assertEqual(self.seen, [])
+                self.assertFalse(self.out.exists())
+
+    def test_consistent_install_with_another_revision_is_refused(self):
+        """The install moves after the revision check but before the first copy."""
+        self.reset("0" * 40)
+        capture = shutdown.capture_models
+
+        def late(*args):
+            self.swap()
+            return capture(*args)
+
+        with (
+            mock.patch.object(shutdown, "capture_models", late),
+            self.assertRaisesRegex(SystemExit, "PDK changed"),
+        ):
+            shutdown.run(self.out)
+        self.assertEqual(self.seen, [])

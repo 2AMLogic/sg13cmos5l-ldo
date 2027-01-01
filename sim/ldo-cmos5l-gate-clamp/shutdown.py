@@ -6,6 +6,7 @@ import gzip
 import json
 import math
 import platform
+import shutil
 import sys
 import tempfile
 from collections import defaultdict
@@ -271,10 +272,32 @@ def assess(rows, traces):
     }
 
 
+def capture_models(installed, revision, root):
+    """Copy the model and OSDI files once, so an install that changes during the
+    run cannot reach a later deck or the recorded hashes."""
+    captured = replace(installed, path=root / installed.variant)
+    try:
+        for source in (*installed.model_closure(), *installed.osdi):
+            target = captured.path / source.relative_to(installed.path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        (root / ".pdk-revision").write_text(revision + "\n")
+        stable = (
+            captured.file_hashes() == installed.file_hashes()
+            and installed.version == revision
+        )
+    except OSError as exc:
+        raise SystemExit(f"cannot capture the PDK models: {exc}") from exc
+    if not stable:
+        raise SystemExit("the PDK changed while its models were being captured")
+    return captured
+
+
 def run(out):
-    models = pdk.find_pdk(SIM)
+    installed = pdk.find_pdk(SIM)
+    revision = installed.version
     version = runner.ngspice_version()
-    drifts = toolchain.check(models.version, version, platform.python_version())
+    drifts = toolchain.check(revision, version, platform.python_version())
     if drifts:
         raise SystemExit(toolchain.format_drifts(drifts))
     tb = testbench.Testbench(
@@ -287,10 +310,11 @@ def run(out):
     )
     dc = (probed_copy(tb.captured_netlist().decode()) + FIXTURE + PROBES).splitlines()
     git = report.git_provenance(SIM.parent)
-    out.mkdir(parents=True, exist_ok=False)
     scratch = HERE / "_build"
     scratch.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(dir=scratch, prefix="shutdown-"))
+    models = capture_models(installed, revision, work / "pdk")
+    out.mkdir(parents=True, exist_ok=False)
     print(f"Decks and logs in {work}")
     results = []
     for temps, options in [((-40, 27), OPTIONS), ((125,), HOT_OPTIONS)]:
