@@ -13,6 +13,7 @@ import json
 import math
 import statistics as st
 import tarfile
+from itertools import pairwise
 from pathlib import Path
 
 import run
@@ -160,10 +161,21 @@ def edge_metrics(t, v, t0, t1):
 def loadstep_rows(unit, waves):
     d = wave(waves)
     t = d["time"]
-    if t[-1] < 440e-6:
-        raise ValueError(f"waveform ends at {t[-1]} s")
+    step_ns, release_us, stop_us = run.loadstep_timing(unit)
+    # Parse the same decimal breakpoints as wrdata. A rounded-up float
+    # would put the release sample itself in the pre-edge baseline.
+    release, stop = float(f"{release_us}e-6"), float(f"{stop_us}e-6")
+    if not t or t[0] != 0 or t[-1] != stop:
+        raise ValueError(f"expected a complete load-step trace from 0 to {stop} s")
+    if not all(math.isfinite(x) for col in d.values() for x in col):
+        raise ValueError("nonfinite load-step waveform")
+    # wrdata with numdgt=7 rounds timestamps above 100 µs to 10 ps.
+    if any(not 0 < b - a <= step_ns * 1e-9 + 1.01e-11 for a, b in pairwise(t)):
+        raise ValueError("non-increasing time or missing load-step samples")
     row = {**base(unit), "cout": unit["cout"], "esr_ohm": unit["esr"]}
-    for edge, t0, t1 in (("up", 50e-6, 250e-6), ("down", 250e-6, 450e-6)):
+    if "step_ns" in unit or "release_us" in unit:
+        row.update(step_ns=step_ns, release_us=release_us)
+    for edge, t0, t1 in (("up", 50e-6, release), ("down", release, stop)):
         for tag, col in (("joint", "v(voutj)"), ("ideal", "v(vouti)")):
             for key, value in edge_metrics(t, d[col], t0, t1).items():
                 row[f"{edge}_{tag}_{key}"] = value
@@ -313,8 +325,15 @@ def summarize(data: dict[str, list[dict]], add) -> None:
 
     ls = data.get("loadstep")
     if ls:
+        timings = {run.loadstep_timing(row) for row in ls}
+        if len(timings) != 1:
+            raise ValueError("summarize each load-step timing separately")
+        step, release, _ = timings.pop()
         add("\n## Load step 1 <-> 50 mA, 1 us edges\n")
-        add("VIN 3.30 V. Recovery is the last time outside +/-18 mV of the settled value; "
+        add(f"VIN 3.30 V. These counts use a {step} ns maximum step and a "
+            f"{release} us release. If VOUT is oscillating, check timestep and "
+            "release phase before drawing conclusions about peak or recovery. "
+            "Recovery is the last time outside +/-18 mV of the settled value; "
             "`never` means still outside in the last 20 us of the 200 us hold. Draft row: "
             "peak <= 150 mV, back within +/-1 % in <= 20 us.\n")
         add("| edge | C | ESR | ref | worst peak mV | peak > 150 mV | recovery > 20 us or never | "

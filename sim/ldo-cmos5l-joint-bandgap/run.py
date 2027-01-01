@@ -42,6 +42,8 @@ TEMPS = (-40, 27, 125)
 VINS = (2.97, 3.30, 3.63)
 COUTS = ("0.33u", "1u", "4.7u")
 ESRS = (0.0, 0.5)
+LOADSTEP_NS = 100
+RELEASE_US = 250
 ORDERS = ("supply-first", "together")
 RAMPS_US = (10, 200)
 STARTUP_LOADS = {"noload": None, "50mA": 36.0}
@@ -172,6 +174,12 @@ def esr_fields(suffix: str, out: str, esr: float) -> dict[str, str]:
     return {f"C{suffix}_BOTTOM": "0", f"ESR_{suffix}": "* ESR = 0"}
 
 
+def loadstep_timing(unit: dict) -> tuple[float, float, float]:
+    """Return the step cap (ns), load release and end of the low-load hold (µs)."""
+    release = unit.get("release_us", RELEASE_US)
+    return unit.get("step_ns", LOADSTEP_NS), release, release + 200
+
+
 def render(unit: dict, pdk) -> str:
     bench, mm = unit["bench"], unit["mm"]
     fields = {
@@ -203,7 +211,10 @@ def render(unit: dict, pdk) -> str:
             "RI": f"Rli VOUTI 0 {r}" if r else "* no load",
         })
     if bench == "loadstep":
-        fields["COUT"] = unit["cout"]
+        step, release, stop = loadstep_timing(unit)
+        fields.update({"COUT": unit["cout"], "RELEASE": str(release),
+                       "RELEASE_END": str(release + 1), "STOP": str(stop),
+                       "STEP": "0.1u" if step == 100 else f"{step}n"})
     if bench == "mc":
         fields.update({"SEED": str(unit["seed"]), "DRAWS": str(unit["draws"])})
     text = (HERE / "testbench/head.spice.tmpl").read_text()
@@ -221,9 +232,10 @@ def first_start_units() -> list[dict]:
             if u["bench"] == "startup" and u["order"] == "supply-first" and u["load"] == "noload"]
 
 
-def core_netlists() -> dict[str, str]:
+def core_netlists(ldo: str | None = None) -> dict[str, str]:
     wrapped = wrap_bandgap(pinned_bandgap())
-    ldo = LDO.read_text()
+    if ldo is None:
+        ldo = LDO.read_text()
     return {
         "bandgap_wrapped.spice": wrapped, "bandgap_mm1.spice": set_mm_ok(wrapped, 1),
         "ldo.spice": ldo, "ldo_mm0.spice": set_mm_ok(ldo, 0),
@@ -238,7 +250,10 @@ def model_files(pdk):
 def stage(work: Path, *, first_start: bool = False) -> None:
     if first_start and any(work.iterdir()):
         raise SystemExit(f"{work}: stage first-start in an empty directory")
-    selected = first_start_units() if first_start else units()
+    stage_units(work, first_start_units() if first_start else units())
+
+
+def stage_units(work: Path, selected: list[dict], *, ldo: str | None = None) -> None:
     pdk = pdk_mod.find_pdk(SIM)
     pins = toolchain.load_pins(SIM)
     if pdk.version != pins["pdk_version"]:
@@ -251,7 +266,7 @@ def stage(work: Path, *, first_start: bool = False) -> None:
     (work / "models/joint_mos_mc.lib").write_text(
         joint_mos_lib((models / "cornerMOShv.lib").read_text()))
 
-    netlists = core_netlists()
+    netlists = core_netlists(ldo)
     for name, text in netlists.items():
         (work / name).write_text(text)
     diff = []

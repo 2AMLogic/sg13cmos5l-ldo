@@ -1,4 +1,4 @@
-"""Verify KLT deck-list results before grading the first-start and gate-stress benches."""
+"""Verify KLT deck-list results before grading a joint-bench campaign."""
 
 import hashlib
 import json
@@ -25,7 +25,7 @@ class VerifiedResult:
 class CampaignInputs:
     """Independently reconstruct the includes shared by this campaign's decks."""
 
-    def __init__(self, work: Path):
+    def __init__(self, work: Path, *, ldo: str | None = None):
         self.work = work
         self.pdk = run.pdk_mod.find_pdk(run.SIM)
         provenance = json.loads((work / "provenance.json").read_text())
@@ -43,7 +43,7 @@ class CampaignInputs:
                     for p, h in provenance["file_sha256"].items()}
         if recorded != files or any(digest((work / p).read_bytes()) != h for p, h in self.models.items()):
             raise ValueError("staged model files differ from PDK or provenance")
-        self.netlists = {p: digest(s.encode()) for p, s in run.core_netlists().items()}
+        self.netlists = {p: digest(s.encode()) for p, s in run.core_netlists(ldo).items()}
         if provenance["netlist_sha256"] != self.netlists or any(
                 digest((work / p).read_bytes()) != h for p, h in self.netlists.items()):
             raise ValueError("staged netlists differ from current circuit or provenance")

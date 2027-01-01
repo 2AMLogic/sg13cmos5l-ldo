@@ -86,6 +86,21 @@ class SimulationReceipts(unittest.TestCase):
         self.write_json(directory / "unit.json", receipt)
         return directory, receipt
 
+    def test_matched_control_cannot_be_substituted_for_current_core(self):
+        control = "* different control circuit\n"
+        with self.assertRaisesRegex(ValueError, "netlists differ"):
+            receipts.CampaignInputs(self.work, ldo=control)
+        for name, content in run.core_netlists(control).items():
+            (self.work / name).write_text(content)
+        provenance = self.work / "provenance.json"
+        data = json.loads(provenance.read_text())
+        data["netlist_sha256"] = {name: receipts.digest((self.work / name).read_bytes())
+                                  for name in self.netlists}
+        self.write_json(provenance, data)
+        receipts.CampaignInputs(self.work, ldo=control)
+        with self.assertRaisesRegex(ValueError, "netlists differ"):
+            receipts.CampaignInputs(self.work)
+
     def test_settled_rejects_results_from_superseded_core(self):
         check = self.work / "cold-check"
         check.mkdir()
