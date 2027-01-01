@@ -3,17 +3,28 @@
 .subckt ldo_erramp_cmos5l INP INN OUT VDD VSS IBIAS EN
 *.PININFO INP:I INN:I OUT:O VDD:B VSS:B IBIAS:B EN:I
 XMb0 IBIAS IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=1 mm_ok=1
-XMtail TAIL IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=3 mm_ok=1
-XMload2 OUT IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=6 mm_ok=1
-XMinp G1 INP TAIL TAIL sg13_hv_pmos w=20u l=1u ng=1 m=1 mm_ok=1
-XMinn N1 INN TAIL TAIL sg13_hv_pmos w=20u l=1u ng=1 m=1 mm_ok=1
-XMn2 G1 N1 VSS VSS sg13_hv_nmos w=5u l=1u ng=1 m=1 mm_ok=1
-XMn1 N1 N1 VSS VSS sg13_hv_nmos w=5u l=1u ng=1 m=1 mm_ok=1
-XMn3 N3D G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1
+XMtail TAIL IBIAS VDD VDD sg13_hv_pmos w=7u l=2u ng=1 m=3 mm_ok=1
+XMload2 OUT IBIAS VDD VDD sg13_hv_pmos w=4.7u l=2u ng=1 m=5 mm_ok=1
+XRin INP FIN VSS rhigh w=1e-6 l=8e-6 m=1 b=0 mm_ok=1
+XMinp G1 FIN TAIL TAIL sg13_hv_pmos w=34u l=1u ng=1 m=1 mm_ok=1
+XMinn N1 INN TAIL TAIL sg13_hv_pmos w=34u l=1u ng=1 m=1 mm_ok=1
+XMn2 G1 N1 VSS VSS sg13_hv_nmos w=4.36u l=1u ng=1 m=1 mm_ok=1
+XMn1 N1 N1 VSS VSS sg13_hv_nmos w=4.36u l=1u ng=1 m=1 mm_ok=1
+XMn3 N3D G1 VSS VSS sg13_hv_nmos w=12u l=1u ng=1 m=1 mm_ok=1
 XRclamp OUT N3D VSS rhigh w=1e-6 l=7e-6 m=1 b=0 mm_ok=1
-XCc OUT MZ cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
-XRz MZ G1 VSS rhigh w=1e-6 l=28.81e-6 m=1 b=39 mm_ok=1
+XCc OUT MZ cap_cmomi w=170e-6 l=22.8e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XRz MZ G1 VSS rhigh w=1e-6 l=8.5e-6 m=1 b=39 mm_ok=1
 XMinvp ENB EN VDD VDD sg13_hv_pmos w=1u l=1u ng=1 m=1 mm_ok=1
 XMinvn ENB EN VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
 XMpd G1 ENB VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XMac N1 HPG VSS VSS sg13_hv_nmos w=0.64u l=1u ng=1 m=1 mm_ok=1
+XChp OUT HPG cap_cmomi w=52e-6 l=10e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XChp2 HPG VSS cap_cmomi w=60e-6 l=48e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XMhp1 N1 RBG HPG VSS sg13_hv_nmos w=0.3u l=10u ng=1 m=1 mm_ok=1
+XMac2 G1 HPG2 VSS VSS sg13_hv_nmos w=0.64u l=1u ng=1 m=1 mm_ok=1
+XChp3 VDD HPG2 cap_cmomi w=52e-6 l=10e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XChp4 HPG2 VSS cap_cmomi w=60e-6 l=48e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XMhp2 N1 RBG HPG2 VSS sg13_hv_nmos w=0.3u l=10u ng=1 m=1 mm_ok=1
+XRbias VDD RBG VSS rhigh w=0.5e-6 l=380e-6 m=1 b=35 mm_ok=1
+XMrbd RBG RBG N1 VSS sg13_hv_nmos w=102u l=0.6u ng=12 m=1 mm_ok=1
 .ends

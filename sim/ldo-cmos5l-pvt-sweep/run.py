@@ -29,6 +29,9 @@ from harness import toolchain  # noqa: E402
 
 NETLIST = REPO / "design/sg13cmos5l/netlist/ldo_core_cmos5l.spice"
 INHERITED = HERE / "inherited/ldo_core_cmos5l.spice"
+#: Frozen 1.2 V control for the zero screen (#4) and historical row 9 replay.
+PRE_ROW14 = HERE / "fixtures/pre-row14/ldo_core_cmos5l.spice"
+REPLACEMENT_AMP = HERE / "fixtures/row14-replacement/ldo_core_cmos5l.spice"
 
 MOS = ("tt", "ff", "ss", "sf", "fs")
 RES = ("typ", "bcs", "wcs")
@@ -207,14 +210,16 @@ def units(campaign: str) -> list[dict]:
 
 
 def scale_cc_width(text: str, factor: float) -> str:
-    """Sweep only the compensation capacitor's width, keeping its PDK model."""
+    """Scale the compensation network's capacitor widths, keeping their PDK models."""
     if factor == 1.0:
         return text
-    scaled, n = re.subn(r"(?m)^(XCc .*? w=)170e-6 ",
-                        rf"\g<1>{CC_NOMINAL * factor:.4g} ", text)
-    if n != 1:
-        raise ValueError("expected one XCc with w=170e-6")
-    return scaled
+    caps = ["XCc", *re.findall(r"(?m)^(XCf|XCdiv|XChp[234]?) ", text)]
+    for name in caps:
+        text, n = re.subn(rf"(?m)^({name} .*? w=)(\S+) ",
+                          lambda m: f"{m[1]}{float(m[2]) * factor:.4g} ", text)
+        if n != 1:
+            raise ValueError(f"expected one {name} with a compensation width")
+    return text
 
 
 def stage(campaign: str, work: Path) -> Path:

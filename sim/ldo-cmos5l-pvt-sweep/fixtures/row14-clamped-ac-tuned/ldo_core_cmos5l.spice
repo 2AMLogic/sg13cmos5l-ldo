@@ -1,0 +1,46 @@
+** klt-netlist-inputs: {"pdk_variant": "ihp-sg13cmos5l", "rcfile": "xschemrc", "xschem_version": "3.4.7"}
+** sch_path: design/sg13cmos5l/ldo_core_cmos5l.sch
+.subckt ldo_core_cmos5l VIN VOUT VSS VREF IBIAS EN
+*.PININFO VIN:B VOUT:B VSS:B VREF:I IBIAS:B EN:I
+XMpass VOUT EAOUT VIN VIN sg13_hv_pmos w=2800u l=0.5u ng=1 m=1 mm_ok=1
+XRtop VOUT FB VSS rhigh w=1e-6 l=10e-6 m=1 b=7 mm_ok=1
+XRbot1 FB FBM VSS rhigh w=1e-6 l=10e-6 m=1 b=7 mm_ok=1
+XRbot2 FBM VSS VSS rhigh w=1e-6 l=10e-6 m=1 b=7 mm_ok=1
+XCdiv VOUT FB cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=0.2 mm_ok=1
+Xamp FB VREF EAOUT VIN VSS IBIAS EN ldo_erramp_cmos5l
+XMen EAOUT EN VIN VIN sg13_hv_pmos w=40u l=0.5u ng=1 m=1 mm_ok=1
+XMbdis IBIAS EN VIN VIN sg13_hv_pmos w=5u l=0.5u ng=1 m=1 mm_ok=1
+XMcl1 CL1 CL1 VIN VIN sg13_hv_pmos w=12u l=0.5u ng=1 m=1 mm_ok=1
+XMcl2 CL2 CL2 CL1 CL1 sg13_hv_pmos w=12u l=0.5u ng=1 m=1 mm_ok=1
+XMcl3 EAOUT EAOUT CL2 CL2 sg13_hv_pmos w=12u l=0.5u ng=1 m=1 mm_ok=1
+.ends
+
+* expanding   symbol:  ldo_erramp_cmos5l.sym # of pins=7
+** sym_path: design/sg13cmos5l/ldo_erramp_cmos5l.sym
+** sch_path: design/sg13cmos5l/ldo_erramp_cmos5l.sch
+.subckt ldo_erramp_cmos5l INP INN OUT VDD VSS IBIAS EN
+*.PININFO INP:I INN:I OUT:O VDD:B VSS:B IBIAS:B EN:I
+XMb0 IBIAS IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=1 mm_ok=1
+XMtail TAIL IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=3 mm_ok=1
+XMload2 OUT IBIAS VDD VDD sg13_hv_pmos w=5u l=2u ng=1 m=5 mm_ok=1
+XMinp G1 INP TAIL TAIL sg13_hv_pmos w=20u l=1u ng=1 m=1 mm_ok=1
+XMinn N1 INN TAIL TAIL sg13_hv_pmos w=20u l=1u ng=1 m=1 mm_ok=1
+XMn2 G1 N1 VSS VSS sg13_hv_nmos w=4.32u l=1u ng=1 m=1 mm_ok=1
+XMn1 N1 N1 VSS VSS sg13_hv_nmos w=4.32u l=1u ng=1 m=1 mm_ok=1
+XMn3 N3D G1 VSS VSS sg13_hv_nmos w=20u l=1u ng=1 m=1 mm_ok=1
+XRclamp OUT N3D VSS rhigh w=1e-6 l=7e-6 m=1 b=0 mm_ok=1
+XCc OUT MZ cap_cmomi w=170e-6 l=24e-6 mmin=1 mmax=4 feed=double subblock=0 m=1.35 mm_ok=1
+XRz MZ G1 VSS rhigh w=1e-6 l=8.5e-6 m=1 b=39 mm_ok=1
+XMinvp ENB EN VDD VDD sg13_hv_pmos w=1u l=1u ng=1 m=1 mm_ok=1
+XMinvn ENB EN VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XMpd G1 ENB VSS VSS sg13_hv_nmos w=1u l=1u ng=1 m=1 mm_ok=1
+XMac N1 HPG VSS VSS sg13_hv_nmos w=0.68u l=1u ng=1 m=1 mm_ok=1
+XChp OUT HPG cap_cmomi w=105.0000e-6 l=10e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XChp2 HPG VSS cap_cmomi w=27.3000e-6 l=48e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XMac2 G1 HPG2 VSS VSS sg13_hv_nmos w=0.68u l=1u ng=1 m=1 mm_ok=1
+XChp3 VDD HPG2 cap_cmomi w=105.0000e-6 l=10e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XChp4 HPG2 VSS cap_cmomi w=27.3000e-6 l=48e-6 mmin=1 mmax=4 feed=double subblock=0 m=1 mm_ok=1
+XRhp1 N1 HPG VSS rhigh w=0.5e-6 l=380.0000e-6 m=1 b=239 mm_ok=1
+XRhp2 N1 HPG2 VSS rhigh w=0.5e-6 l=380.0000e-6 m=1 b=239 mm_ok=1
+.ends
+

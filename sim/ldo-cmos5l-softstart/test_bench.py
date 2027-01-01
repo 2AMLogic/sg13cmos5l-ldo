@@ -392,6 +392,28 @@ class Row9(unittest.TestCase):
                         for name in netlists:
                             self.assertEqual(raw.extractfile(name).read(), (work / name).read_bytes())
 
+    def test_live_and_historical_row9_seed_their_own_amplifier_nodes(self):
+        pdk = mock.Mock(version="test-pin", osdi=[])
+        pdk.model_closure.return_value = []
+        pdk.file_hashes.return_value = {}
+        u = unit("row9")
+        with (mock.patch.object(run.pdk_mod, "find_pdk", return_value=pdk),
+              mock.patch.object(run.toolchain, "load_pins", return_value={"pdk_version": pdk.version}),
+              mock.patch.object(run, "units", return_value=[u])):
+            for netlist, expected, node in (
+                (None, run.sweep.NETLIST, "xamp.g1"),
+                (run.sweep.PRE_ROW14, run.sweep.PRE_ROW14, "xamp.g1"),
+                (run.sweep.REPLACEMENT_AMP, run.sweep.REPLACEMENT_AMP, "xamp.nsnk"),
+            ):
+                with self.subTest(netlist=netlist), tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp) / "work"
+                    with QUIET(io.StringIO()):
+                        run.stage(work, ["row9"], row9_netlist=netlist)
+                    name = run.netlist_name(u)
+                    self.assertEqual((work / name).read_text(),
+                                     run.sweep.scale_cc_width(expected.read_text(), u["cc"]))
+                    self.assertIn(f"v({node})", (work / f"{u['id']}.spice").read_text())
+
     def test_strict_psrr_thresholds_and_verified_ac_point(self):
         u = unit("row9")
         with tempfile.TemporaryDirectory() as tmp:
@@ -440,6 +462,12 @@ class Candidate7(unittest.TestCase):
             reduce.dc_row(heavy, values + "fraction = 0.9\nwrapped_load_a = 0.05\n")
         with self.assertRaisesRegex(ValueError, "wrapped load"):
             reduce.dc_row(heavy, values + "fraction = 1\nwrapped_load_a = 0.049\n")
+
+    def test_production_divider_bypass_is_inside_the_row9_break(self):
+        body = run.divider_probe("c", run.sweep.NETLIST)["CORE_BODY"]
+        self.assertIn("XRtop DIVIN FB ", body)
+        self.assertIn("XCdiv DIVIN FB ", body)
+        self.assertIn("XMpass VOUT EAOUT ", body)
 
     def test_return_break_routes_kick_sensor_but_keeps_output_bleeder_attached(self):
         with tempfile.TemporaryDirectory() as root:

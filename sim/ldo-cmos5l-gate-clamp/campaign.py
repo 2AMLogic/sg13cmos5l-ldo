@@ -350,13 +350,6 @@ def copy_models(work: Path, pdk) -> dict[str, str]:
     return hashes
 
 
-def scaled_netlist(text: str, scale: float) -> str:
-    scaled, n = re.subn(r"(?m)^(XCc .*? w=)170e-6 ", rf"\g<1>{170e-6 * scale:.4g} ", text)
-    if n != 1:
-        raise SystemExit("XCc w=170e-6 not found")
-    return scaled
-
-
 def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = ss.CHUNK,
           vins: tuple[float, ...] = VINS, netlist: Path = NETLIST,
           selection_files: list[Path] = (), model_build: dict | None = None) -> None:
@@ -397,7 +390,7 @@ def stage(work: Path, campaigns: list[str], done: list[Path] = (), chunk: int = 
         (work / BOUND_EVIDENCE).write_text(json.dumps(evidence, indent=1) + "\n")
     shutil.copyfile(CONTROL, work / "control.spice")
     for scale in CC_SCALES:
-        (work / f"core_cc{int(round(scale * 100))}.spice").write_text(scaled_netlist(text, scale))
+        (work / f"core_cc{int(round(scale * 100))}.spice").write_text(ss.sweep.scale_cc_width(text, scale))
     inputs = [{"path": f"osdi/{p.name}", "name": f"osdi/{p.name}"} for p in pdk.osdi]
     name, decks, staged_units = "-".join(campaigns), [], []
     for campaign in campaigns:
@@ -1056,7 +1049,7 @@ def select_bounds(summary: Path, pre: Path) -> tuple[list[dict], dict]:
     if ss.sha256(inputs / "core.spice") != match[1]:
         raise SystemExit("netlist changed while selecting phases")
     for scale in CC_SCALES:
-        (inputs / f"core_cc{int(round(scale * 100))}.spice").write_text(scaled_netlist(netlist, scale))
+        (inputs / f"core_cc{int(round(scale * 100))}.spice").write_text(ss.sweep.scale_cc_width(netlist, scale))
     evidence = {"netlist_sha256": match[1], "pdk_version": pdk.version, "models": models,
                 "source": summary.name, "ngspice_major": local_ngspice_major(), "edges": {}}
     out = []

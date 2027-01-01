@@ -20,7 +20,9 @@ Every figure here is **simulated**.
 
 All commands run from the repo root on Linux x86_64. Needed: `git`, `curl`,
 `dpkg-deb`, Python >= 3.10, and ngspice >= 43 built with OSDI support.
-ngspice 42 (Ubuntu 24.04 apt) cannot load these models.
+ngspice 42 (Ubuntu 24.04 apt) cannot load these models. Use ngspice 47 with
+SuiteSparse KLU for the row 14 regulator-loop replay. The sample build
+below disables KLU and can be used for the other benches.
 
 ### 1. ngspice (skip if `ngspice --version` says 43 or newer)
 
